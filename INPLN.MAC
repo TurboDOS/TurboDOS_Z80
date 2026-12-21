@@ -1,0 +1,118 @@
+;============================================================================
+; MODULE INPLN
+;============================================================================
+; Console input line editor used by CMDINT and C-function 10.
+;
+; Segment sizes: CSEG=139 bytes
+; Public symbols:
+;   INPLN
+; External references:
+;   CONIN   console input of one character to A
+;   CONOUT  console output of the character in C
+;   DMS     display the in-line message following the CALL (sign-bit terminated)
+;   ECHO
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	INPLN
+	NAME	('INPLN')
+	PUBLIC	?ORIG?,?UNIT?,INPLN
+	EXTRN	CONIN,CONOUT,DMS,ECHO
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	CSEG
+; ----------------------------------------------------------------------
+; INPLN
+; Uses: CONIN, CONOUT, ECHO
+; ----------------------------------------------------------------------
+INPLN::	LD	B,(HL)
+	INC	HL
+	LD	(HL),0
+	PUSH	HL
+	INC	HL
+	XOR	A
+	PUSH	AF
+LC0008:	CALL	LC007B
+	LD	C,A
+	CP	7FH
+	JR	Z,LC0046
+	CP	20H
+	JR	NC,LC0024
+	CP	8
+	JR	Z,LC0046
+	CP	0DH
+	JR	Z,LC004B
+	CP	15H
+	JR	Z,LC0052
+	CP	18H
+	JR	Z,LC0052
+LC0024:	POP	AF
+	PUSH	AF
+	CP	B
+	JR	NC,LC003F
+	LD	(HL),C
+	INC	HL
+	POP	AF
+	INC	A
+	PUSH	AF
+	LD	A,C
+	CP	20H
+	JR	NC,LC0041
+	ADD	A,40H
+	LD	C,A
+	PUSH	BC
+	LD	C,5EH
+	CALL	LC0083
+	POP	BC
+	JR	LC0041
+LC003F:	LD	C,7
+LC0041:	CALL	LC0083
+	JR	LC0008
+LC0046:	CALL	LC0059
+	JR	LC0008
+LC004B:	CALL	ECHO
+	POP	AF
+	POP	HL
+	LD	(HL),A
+	RET
+LC0052:	CALL	LC0059
+	JR	NZ,LC0052
+	JR	LC0008
+LC0059:	POP	DE
+	POP	AF
+	OR	A
+	JR	Z,LC006B
+	PUSH	AF
+	CALL	LC006E
+	DEC	HL
+	LD	A,(HL)
+	CP	20H
+	CALL	C,LC006E
+	POP	AF
+	DEC	A
+LC006B:	PUSH	AF
+	PUSH	DE
+	RET
+LC006E:	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	CALL	DMS	; display the in-line message following the CALL (sign-bit terminated)
+	DB	08H,' ',88H
+	POP	HL
+	POP	DE
+	POP	BC
+	RET
+LC007B:	PUSH	BC
+	PUSH	HL
+	CALL	CONIN	; console input of one character to A
+	POP	HL
+	POP	BC
+	RET
+LC0083:	PUSH	BC
+	PUSH	HL
+	CALL	CONOUT	; console output of the character in C
+	POP	HL
+	POP	BC
+	RET
+
+	END

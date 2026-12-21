@@ -1,0 +1,261 @@
+;============================================================================
+; MODULE MEMMGR
+;============================================================================
+; Memory manager: dynamic memory allocation and deallocation (T-functions 3
+; and 4).
+;
+; Segment sizes: CSEG=325 bytes, DSEG=12 bytes
+; Public symbols:
+;   MEMBAS
+;   AMFCN   T-function 3: Allocate Memory
+;   ALLOC   allocate a memory segment from the dynamic pool (MEMMGR)
+;   DMFCN   T-function 4: Deallocate Memory
+;   DEALOC  return a memory segment to the dynamic pool
+; External references:
+;   ?BEG?
+;   EXITA   return A to the caller as the function result (saved A)
+;   GETDER  get the caller's saved DE register (same entry as GETFA)
+;   LCLMET
+;   LNKEND  link node DE at the end of the list whose head is at HL
+;   RETHLR  store HL as the caller's returned HL
+;   UNLINK  unlink a node from a doubly-linked list (HL=node)
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	MEMMGR
+	NAME	('MEMMGR')
+	PUBLIC	?ORIG?,?UNIT?,MEMBAS,AMFCN,ALLOC,DMFCN
+	PUBLIC	DEALOC
+	EXTRN	?BEG?,EXITA,GETDER,LCLMET,LNKEND,RETHLR
+	EXTRN	UNLINK
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+MEMBAS::	DW	?BEG?
+LD0002:	DB	00H,00H
+LD0004:	DB	00H,00H
+LD0006:	DB	00H,00H
+LD0008:	DW	LD0008
+	DW	LD0008
+	CSEG
+; ----------------------------------------------------------------------
+; AMFCN - T-function 3: Allocate Memory
+; Uses: EXITA, GETDER, RETHLR
+; ----------------------------------------------------------------------
+AMFCN::	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	CALL	ALLOC
+	CALL	RETHLR	; store HL as the caller's returned HL
+	JP	EXITA	; return A to the caller as the function result (saved A)
+; ----------------------------------------------------------------------
+; ALLOC - allocate a memory segment from the dynamic pool (MEMMGR)
+; Uses: LCLMET, UNLINK
+; ----------------------------------------------------------------------
+ALLOC::	LD	(LD0002),HL
+	LD	DE,4
+	OR	A
+	SBC	HL,DE
+	JR	NC,LC001B
+	LD	(LD0002),DE
+LC001B:	LD	HL,0FFFFH
+	LD	(LD0006),HL
+	INC	HL
+	LD	(LD0004),HL
+	LD	HL,LD0008
+LC0028:	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	HL,LD0008
+	OR	A
+	SBC	HL,DE
+	JR	Z,LC005A
+	EX	DE,HL
+	PUSH	HL
+	DEC	HL
+	LD	D,(HL)
+	DEC	HL
+	LD	E,(HL)
+	LD	HL,(LD0002)
+	INC	HL
+	INC	HL
+	EX	DE,HL
+	OR	A
+	SBC	HL,DE
+	EX	DE,HL
+	POP	HL
+	JR	Z,LC007B
+	JR	C,LC0028
+	PUSH	HL
+	LD	HL,(LD0006)
+	SBC	HL,DE
+	POP	HL
+	JR	C,LC0028
+	LD	(LD0006),DE
+	LD	(LD0004),HL
+	JR	LC0028
+LC005A:	LD	HL,(LD0004)
+	LD	A,H
+	OR	L
+	JR	Z,LC0081
+	PUSH	HL
+	LD	HL,5
+	LD	DE,(LD0006)
+	SBC	HL,DE
+	POP	HL
+	JR	NC,LC007B
+	DEC	HL
+	LD	(HL),D
+	DEC	HL
+	LD	(HL),E
+	ADD	HL,DE
+	LD	DE,(LD0002)
+	INC	DE
+	INC	DE
+	JR	LC00A2
+LC007B:	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	EX	DE,HL
+	XOR	A
+	RET
+LC0081:	LD	HL,(MEMBAS)
+	LD	DE,(LD0002)
+	INC	DE
+	INC	DE
+	OR	A
+	SBC	HL,DE
+	LD	A,0FFH
+	RET	C
+	PUSH	HL
+	LD	BC,0100H
+	SBC	HL,BC
+	POP	HL
+	RET	C
+	LD	(MEMBAS),HL
+	PUSH	DE
+	PUSH	HL
+	CALL	LCLMET
+	POP	HL
+	POP	DE
+LC00A2:	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	XOR	A
+	RET
+; ----------------------------------------------------------------------
+; DMFCN - T-function 4: Deallocate Memory
+; Uses: GETDER
+; ----------------------------------------------------------------------
+DMFCN::	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+; ----------------------------------------------------------------------
+; DEALOC - return a memory segment to the dynamic pool
+; Uses: LNKEND, UNLINK
+; ----------------------------------------------------------------------
+DEALOC::	LD	(LD0004),HL
+LC00AE:	LD	HL,LD0008
+LC00B1:	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	HL,LD0008
+	OR	A
+	SBC	HL,DE
+	JR	Z,LC0111
+	DEC	DE
+	DEC	DE
+	LD	HL,(LD0004)
+	DEC	HL
+	LD	B,(HL)
+	DEC	HL
+	LD	C,(HL)
+	ADD	HL,BC
+	OR	A
+	SBC	HL,DE
+	INC	DE
+	INC	DE
+	EX	DE,HL
+	JR	Z,LC00E2
+	PUSH	HL
+	DEC	HL
+	LD	D,(HL)
+	DEC	HL
+	LD	E,(HL)
+	ADD	HL,DE
+	LD	BC,(LD0004)
+	DEC	BC
+	DEC	BC
+	OR	A
+	SBC	HL,BC
+	POP	HL
+	JR	Z,LC00F9
+	JR	LC00B1
+LC00E2:	DEC	HL
+	LD	D,(HL)
+	DEC	HL
+	LD	E,(HL)
+	INC	HL
+	INC	HL
+	EX	DE,HL
+	ADD	HL,BC
+	LD	B,H
+	LD	C,L
+	LD	HL,(LD0004)
+	DEC	HL
+	LD	(HL),B
+	DEC	HL
+	LD	(HL),C
+	EX	DE,HL
+	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	JR	LC00AE
+LC00F9:	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	LD	HL,(LD0004)
+	DEC	HL
+	LD	B,(HL)
+	DEC	HL
+	LD	C,(HL)
+	EX	DE,HL
+	DEC	HL
+	LD	D,(HL)
+	DEC	HL
+	LD	E,(HL)
+	EX	DE,HL
+	ADD	HL,BC
+	EX	DE,HL
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	JR	DEALOC
+LC0111:	LD	HL,(LD0004)
+	EX	DE,HL
+	CALL	LNKEND	; link node DE at the end of the list whose head is at HL
+LC0118:	LD	HL,LD0008
+LC011B:	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	HL,LD0008
+	XOR	A
+	SBC	HL,DE
+	RET	Z
+	DEC	DE
+	DEC	DE
+	LD	HL,(MEMBAS)
+	OR	A
+	SBC	HL,DE
+	INC	DE
+	INC	DE
+	EX	DE,HL
+	JR	NZ,LC011B
+	DEC	HL
+	LD	D,(HL)
+	DEC	HL
+	LD	E,(HL)
+	INC	HL
+	INC	HL
+	PUSH	DE
+	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	DEC	DE
+	DEC	DE
+	POP	HL
+	ADD	HL,DE
+	LD	(MEMBAS),HL
+	JR	LC0118
+
+	END

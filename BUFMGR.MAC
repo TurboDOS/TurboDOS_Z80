@@ -1,0 +1,684 @@
+;============================================================================
+; MODULE BUFMGR
+;============================================================================
+; Buffer manager called by FILMGR: maintains the pool of disk buffers used
+; to speed local file access.
+;
+; Segment sizes: CSEG=1145 bytes, DSEG=15 bytes
+; Public symbols:
+;   BUFSIZ  default disk buffer size code (0=128, 1=256, 2=512, 3=1K ... 7=16K bytes)
+;   NMBUFS  number of disk buffers
+;   MEMBLL  memory base lower limit: no dynamic memory below this address while bank 0 is selected (guarantees minimum 4K TPA)
+;   BMINIT
+;   BUFMGR
+;   BUFMGN
+;   SBPFCN  T-function 23: Set Buffer Parameters
+;   RBPFCN  T-function 24: Get Buffer Parameters
+;   FFBFCN  T-function 26: Flush/Free Buffers
+;   CKBMST
+; External references:
+;   ?BEND?
+;   ALLOC   allocate a memory segment from the dynamic pool (MEMMGR)
+;   CALCBV  compute bit vector: HL = 1 << (A and 0FH)
+;   CKDRVL
+;   CLROTE
+;   CURBNK
+;   DEALOC  return a memory segment to the dynamic pool
+;   DLSTBL
+;   DSKERR
+;   DSKMGR
+;   DSPIFR
+;   DSTPT
+;   ERRXIT  error exit: restores the saved caller SP, sets return code FFH (A for T/HL-A for C) and returns to the caller, via the process error address if one is set
+;   EXITA   return A to the caller as the function result (saved A)
+;   GETDER  get the caller's saved DE register (same entry as GETFA)
+;   GETXDR
+;   LNKBEG  link node DE at the beginning of the list whose head is at HL
+;   LOADER
+;   MEMBAS
+;   MEMRES  memory reserve: safety margin between base of dynamic memory and top of bank-0 TPA when loading a program (default 0100H)
+;   RETHLR  store HL as the caller's returned HL
+;   SELDRV
+;   SIGNAL  signal (increment) a semaphore, waking a waiter
+;   UNLINK  unlink a node from a doubly-linked list (HL=node)
+;   WAIT    wait on a semaphore
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	BUFMGR
+	NAME	('BUFMGR')
+	PUBLIC	?ORIG?,?UNIT?,BUFSIZ,NMBUFS,MEMBLL,BMINIT
+	PUBLIC	BUFMGR,BUFMGN,SBPFCN,RBPFCN,FFBFCN,CKBMST
+	EXTRN	?BEND?,ALLOC,CALCBV,CKDRVL,CLROTE,CURBNK
+	EXTRN	DEALOC,DLSTBL,DSKERR,DSKMGR,DSPIFR,DSTPT
+	EXTRN	ERRXIT,EXITA,GETDER,GETXDR,LNKBEG,LOADER
+	EXTRN	MEMBAS,MEMRES,RETHLR,SELDRV,SIGNAL,UNLINK
+	EXTRN	WAIT
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; BUFSIZ - default disk buffer size code (0=128, 1=256, 2=512, 3=1K ... 7=16K bytes)
+BUFSIZ::	DB	03H
+; NMBUFS - number of disk buffers
+NMBUFS::	DB	04H
+; MEMBLL - memory base lower limit: no dynamic memory below this address while bank 0 is selected (guarantees minimum 4K TPA)
+MEMBLL::	DB	00H,11H
+LD0004:	DB	00H
+LD0005:	DB	00H,00H
+LD0007:	DW	LD0007
+	DW	LD0007
+LD000B:	DW	LD000B
+LD000D:	DW	LD000B
+	CSEG
+; ----------------------------------------------------------------------
+; BMINIT
+; Uses: ALLOC, DEALOC, UNLINK
+; ----------------------------------------------------------------------
+BMINIT::	CALL	LC024E
+LC0003:	LD	HL,LD0007
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	DEC	HL
+	OR	A
+	SBC	HL,DE
+	JR	Z,LC0019
+	EX	DE,HL
+	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	EX	DE,HL
+	CALL	DEALOC	; return a memory segment to the dynamic pool
+	JR	LC0003
+LC0019:	LD	A,(BUFSIZ)
+	OR	A
+	JR	Z,LC0025
+	LD	B,A
+	XOR	A
+LC0021:	SCF	
+	ADC	A,A
+	DJNZ	LC0021
+LC0025:	LD	(LD0004),A
+	INC	A
+	LD	H,A
+	LD	L,0
+	SRL	H
+	RR	L
+	LD	DE,0010H
+	ADD	HL,DE
+	LD	A,(NMBUFS)
+	LD	B,A
+LC0038:	PUSH	BC
+	PUSH	HL
+	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
+	OR	A
+	JR	NZ,LC0091
+	EX	DE,HL
+	POP	HL
+	POP	BC
+	DEC	B
+	PUSH	BC
+	PUSH	HL
+	LD	HL,000AH
+	ADD	HL,DE
+	LD	(HL),1
+	INC	HL
+	LD	(HL),0
+	INC	HL
+	LD	C,L
+	LD	B,H
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	INC	HL
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	CALL	LC041A
+	LD	A,(LOADER)
+	OR	A
+	JR	NZ,LC008A
+	POP	DE
+	PUSH	DE
+	INC	DE
+	INC	DE
+	LD	HL,(MEMBAS)
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	OR	A
+	SBC	HL,DE
+	JR	C,LC0091
+	LD	BC,(MEMRES)	; memory reserve: safety margin between base of dynamic memory and top of bank-0 TPA when loading a program (default 0100H)
+	SBC	HL,BC
+	JR	C,LC0091
+	LD	BC,0100H
+	LD	A,(CURBNK)
+	OR	A
+	JR	NZ,LC0086
+	LD	BC,(MEMBLL)
+LC0086:	SBC	HL,BC
+	JR	C,LC0091
+LC008A:	POP	HL
+	POP	BC
+	LD	A,B
+	OR	A
+	JR	NZ,LC0038
+	RET
+LC0091:	POP	HL
+	POP	BC
+	LD	A,(NMBUFS)
+	SUB	B
+	JR	NZ,LC00A5
+	LD	HL,BUFSIZ
+	LD	A,(HL)
+	DEC	A
+LC009E:	JP	M,LC009E
+	LD	(HL),A
+	JP	LC0003
+LC00A5:	LD	(NMBUFS),A
+	RET
+; ----------------------------------------------------------------------
+; BUFMGR
+; Uses: DSPIFR
+; ----------------------------------------------------------------------
+BUFMGR::	BIT	0,(IX+34)
+	CALL	Z,DSPIFR
+; ----------------------------------------------------------------------
+; BUFMGN
+; Uses: CALCBV, DSKMGR, SELDRV
+; ----------------------------------------------------------------------
+BUFMGN::	CALL	LC0469
+	CALL	CALCBV	; compute bit vector: HL = 1 << (A and 0FH)
+	LD	DE,(LD0005)
+	LD	A,L
+	CPL	
+	AND	E
+	LD	L,A
+	LD	A,H
+	CPL	
+	AND	D
+	LD	H,A
+	LD	(LD0005),HL
+	LD	A,(LD0004)
+	LD	C,A
+	CPL	
+	LD	B,A
+	LD	A,(IX+36)
+	AND	C
+	LD	(IX+42),A
+	LD	A,(IX+36)
+	AND	B
+	LD	(IX+36),A
+LC00D9:	CALL	LC0360
+	OR	A
+	JR	Z,LC00ED
+	INC	A
+	JR	NZ,LC015C
+	CALL	LC0432
+	JR	NZ,LC00D9
+	CALL	LC0426
+	JP	LC0195
+LC00ED:	LD	A,(IX+42)
+	OR	A
+	JR	NZ,LC0125
+	BIT	6,(IX+41)
+	JR	NZ,LC0125
+	LD	L,(IX+36)
+	LD	H,(IX+37)
+	PUSH	HL
+	LD	A,(LD0004)
+	INC	A
+	LD	E,A
+	LD	D,0
+	XOR	A
+	SBC	HL,DE
+	LD	(IX+36),L
+	LD	(IX+37),H
+	CALL	NC,LC0360
+	POP	HL
+	LD	(IX+36),L
+	LD	(IX+37),H
+	OR	A
+	JR	Z,LC0125
+	CALL	LC045A
+	LD	A,(HL)
+	DEC	A
+	JP	P,LC015C
+LC0125:	LD	DE,(LD0007)
+	LD	HL,LD0007
+	OR	A
+	SBC	HL,DE
+	JR	Z,LC013D
+	EX	DE,HL
+	CALL	LC0444
+	CALL	LC0432
+	CALL	LC0426
+	JR	LC0182
+LC013D:	LD	HL,(LD000D)
+LC0140:	CALL	LC0444
+	CALL	LC045A
+	LD	A,(HL)
+	DEC	A
+	JP	P,LC015C
+	CALL	LC0462
+	INC	HL
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	HL,LD000B
+	OR	A
+	SBC	HL,DE
+	EX	DE,HL
+	JR	NZ,LC0140
+LC015C:	CALL	LC0432
+	JP	NZ,LC00D9
+	CALL	LC0426
+	CALL	LC0455
+	BIT	7,(HL)
+	JR	Z,LC0182
+	CALL	LC03B7
+	PUSH	AF
+	CALL	LC01E6
+	POP	AF
+	CALL	NZ,LC03AE
+	JP	NZ,LC040B
+	CALL	LC0469
+	CALL	SELDRV
+	JR	LC0185
+LC0182:	CALL	LC01E6
+LC0185:	CALL	LC03C0
+	JR	Z,LC0195
+	LD	(IX+25),0
+	CALL	DSKMGR
+	OR	A
+	JP	NZ,LC040B
+LC0195:	CALL	LC0462
+	LD	DE,0010H
+	ADD	HL,DE
+	LD	D,(IX+42)
+	LD	E,0
+	SRL	D
+	RR	E
+	ADD	HL,DE
+	BIT	1,(IX+34)
+	JR	Z,LC01B4
+	LD	(IX+39),L
+	LD	(IX+40),H
+	JR	LC01C6
+LC01B4:	LD	E,(IX+39)
+	LD	D,(IX+40)
+	BIT	0,(IX+34)
+	JR	Z,LC01C1
+	EX	DE,HL
+LC01C1:	LD	BC,0080H
+	LDIR	
+LC01C6:	BIT	0,(IX+34)
+	JR	Z,LC01DA
+	CALL	LC0455
+	SET	7,(HL)
+	DEC	HL
+	LD	A,(IX+42)
+	INC	A
+	CP	(HL)
+	JR	C,LC01DA
+	LD	(HL),A
+LC01DA:	LD	A,(IX+36)
+	OR	(IX+42)
+	LD	(IX+36),A
+	JP	LC043A
+LC01E6:	CALL	LC0469
+	CALL	LC044B
+	LD	(HL),A
+	INC	HL
+	LD	A,(IX+36)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IX+37)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IX+38)
+	LD	(HL),A
+	INC	HL
+	LD	A,(LD0004)
+	INC	A
+	BIT	7,(IX+41)
+	JR	Z,LC020A
+	LD	A,(IX+42)
+LC020A:	LD	(HL),A
+	INC	HL
+	LD	(HL),0
+	RET
+; ----------------------------------------------------------------------
+; SBPFCN - T-function 23: Set Buffer Parameters
+; Uses: GETDER
+; ----------------------------------------------------------------------
+SBPFCN::	CALL	LC024E
+	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	LD	A,L
+	AND	7
+	LD	(BUFSIZ),A
+	LD	A,H
+	CP	2
+	JR	NC,LC0222
+	LD	A,2
+LC0222:	LD	(NMBUFS),A
+	JP	LC0003
+; ----------------------------------------------------------------------
+; RBPFCN - T-function 24: Get Buffer Parameters
+; Uses: EXITA, RETHLR
+; ----------------------------------------------------------------------
+RBPFCN::	LD	A,(BUFSIZ)
+	LD	L,A
+	LD	A,(NMBUFS)
+	LD	H,A
+	CALL	RETHLR	; store HL as the caller's returned HL
+	LD	HL,?BEND?
+	LD	A,H
+	JP	EXITA	; return A to the caller as the function result (saved A)
+; ----------------------------------------------------------------------
+; FFBFCN - T-function 26: Flush/Free Buffers
+; Uses: CALCBV, CKDRVL, CLROTE, DSKERR, DSKMGR, ERRXIT, GETXDR, LNKBEG,
+;   SELDRV, SIGNAL, UNLINK, WAIT
+; ----------------------------------------------------------------------
+FFBFCN::	LD	A,(IX+49)	; PD+49: saved E
+	CALL	CKDRVL
+	OR	A
+	RET	NZ
+	LD	A,(IX+49)	; PD+49: saved E
+	CALL	GETXDR
+	LD	C,A
+	LD	B,(IX+50)	; PD+50: saved D
+	JR	LC0251
+LC024E:	LD	BC,0F0FFH
+LC0251:	LD	A,C
+	INC	A
+	JR	Z,LC0261
+	CALL	LC02EC
+	LD	A,L
+	OR	E
+	LD	L,A
+	LD	A,H
+	OR	D
+	LD	H,A
+	LD	(LD0005),HL
+LC0261:	RES	0,B
+LC0263:	LD	HL,LD000B
+LC0266:	LD	A,C
+	INC	A
+	JR	Z,LC0278
+	PUSH	HL
+	CALL	LC02EC
+	LD	A,L
+	AND	E
+	LD	L,A
+	LD	A,H
+	AND	D
+	OR	L
+	POP	HL
+	JP	Z,LC0340
+LC0278:	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	HL,LD000B
+	OR	A
+	SBC	HL,DE
+	JP	Z,LC0304
+	EX	DE,HL
+	CALL	LC0444
+	LD	A,C
+	CP	0FFH
+	JR	Z,LC02A9
+	PUSH	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	CP	(HL)
+	POP	HL
+	JR	NZ,LC0266
+	BIT	7,B
+	JR	NZ,LC02A9
+	CALL	LC0455
+	BIT	6,(HL)
+	JR	NZ,LC02E6
+	CALL	LC045A
+	LD	A,(HL)
+	DEC	A
+	JP	M,LC02E6
+LC02A9:	CALL	LC0432
+	JR	NZ,LC0263
+	CALL	LC0455
+	BIT	7,(HL)
+	JR	Z,LC02E0
+	PUSH	BC
+	CALL	LC03B7
+	CALL	NZ,LC03AE
+	JR	NZ,LC02C4
+	POP	BC
+	CALL	LC02F4
+	JR	LC0263
+LC02C4:	CALL	LC043A
+	CALL	LC0455
+	SET	7,(HL)
+	SET	6,(HL)
+	POP	BC
+	SET	0,B
+	BIT	6,B
+	JR	Z,LC02DA
+	PUSH	BC
+	CALL	LC0414
+	POP	BC
+LC02DA:	BIT	5,B
+	JR	NZ,LC0263
+	JR	LC0304
+LC02E0:	CALL	LC02F4
+	JP	NZ,LC0263
+LC02E6:	CALL	LC0462
+	JP	LC0266
+LC02EC:	LD	DE,(LD0005)
+	LD	A,C
+	JP	CALCBV	; compute bit vector: HL = 1 << (A and 0FH)
+LC02F4:	PUSH	BC
+	CALL	LC043A
+	POP	BC
+	BIT	7,B
+	RET	Z
+	PUSH	BC
+	CALL	LC0414
+	POP	BC
+	XOR	A
+	DEC	A
+	RET
+LC0304:	LD	A,C
+	INC	A
+	JR	Z,LC0340
+	BIT	7,B
+	JR	Z,LC0340
+	BIT	0,B
+	JR	Z,LC0317
+	LD	A,B
+	AND	60H
+	CP	60H	; '`'
+	JR	NZ,LC0340
+LC0317:	PUSH	BC
+	LD	B,0
+	LD	HL,DSTPT
+	ADD	HL,BC
+	ADD	HL,BC
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	A,D
+	OR	E
+	JR	Z,LC033F
+	PUSH	HL
+	PUSH	BC
+	LD	A,C
+	CALL	SELDRV
+	POP	BC
+	POP	HL
+	BIT	7,(IX+14)
+	JR	NZ,LC033F
+	LD	(HL),B
+	DEC	HL
+	LD	(HL),B
+	LD	HL,DLSTBL
+	ADD	HL,BC
+	LD	(HL),B
+	CALL	CLROTE
+LC033F:	POP	BC
+LC0340:	LD	HL,LD000B
+LC0343:	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	HL,LD000B
+	OR	A
+	SBC	HL,DE
+	JR	Z,LC0357
+	LD	HL,9
+	ADD	HL,DE
+	RES	6,(HL)
+	EX	DE,HL
+	JR	LC0343
+LC0357:	BIT	0,B
+	RET	Z
+	BIT	4,B
+	RET	NZ
+	JP	ERRXIT	; error exit: restores the saved caller SP, sets return code FFH (A for T/HL-A for C) and returns to the caller, via the process error address if one is set
+LC0360:	LD	HL,LD000B
+LC0363:	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	HL,LD000B
+	XOR	A
+	SBC	HL,DE
+	RET	Z
+	EX	DE,HL
+	PUSH	HL
+	CALL	LC0379
+	POP	HL
+	OR	A
+	JR	Z,LC0363
+	JP	LC0444
+LC0379:	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	C,(IX+35)
+	CALL	LC0469
+	LD	(IX+35),A
+	PUSH	IX
+	LD	B,4
+LC038A:	LD	A,(IX+35)
+	CP	(HL)
+	LD	A,0
+	JR	NZ,LC0397
+	INC	IX
+	INC	HL
+	DJNZ	LC038A
+LC0397:	POP	IX
+	LD	(IX+35),C
+	RET	NZ
+	LD	A,(IX+42)
+	CP	(HL)
+	JR	C,LC03AB
+	LD	A,1
+	RET	NZ
+	BIT	7,(IX+41)
+	RET	Z
+LC03AB:	LD	A,0FFH
+	RET
+LC03AE:	LD	(IX+25),1
+	CALL	DSKMGR
+	OR	A
+	RET
+LC03B7:	RES	7,(HL)
+	CALL	LC044B
+	LD	A,(HL)
+	CALL	SELDRV
+LC03C0:	CALL	LC0450
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	LD	(IX+32),A
+	LD	(IX+33),0
+LC03CD:	LD	A,(BUFSIZ)
+	CP	(IX+18)
+	JR	NC,LC03EC
+	LD	(IX+0),2
+LC03D9:	CALL	LC044B
+	LD	A,(HL)
+	LD	DE,0FFFFH
+	CALL	DSKERR
+	OR	A
+	JR	Z,LC03CD
+	INC	A
+	JR	NZ,LC03D9
+	JP	LC040B
+LC03EC:	CALL	LC044B
+	LD	B,4
+	PUSH	IX
+LC03F3:	LD	A,(HL)
+	INC	HL
+	LD	(IX+26),A
+	INC	IX
+	DJNZ	LC03F3
+	POP	IX
+	LD	BC,8
+	ADD	HL,BC
+	LD	(IX+30),L
+	LD	(IX+31),H
+	XOR	A
+	DEC	A
+	RET
+LC040B:	CALL	LC043A
+	CALL	LC0414
+	JP	ERRXIT	; error exit: restores the saved caller SP, sets return code FFH (A for T/HL-A for C) and returns to the caller, via the process error address if one is set
+LC0414:	CALL	LC0462
+	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+LC041A:	LD	HL,4
+	ADD	HL,DE
+	LD	(HL),0FFH
+	LD	HL,LD0007
+	JP	LNKBEG	; link node DE at the beginning of the list whose head is at HL
+LC0426:	CALL	LC0462
+	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	LD	HL,LD000B
+	JP	LNKBEG	; link node DE at the beginning of the list whose head is at HL
+LC0432:	CALL	LC045A
+	CALL	WAIT	; wait on a semaphore
+	OR	A
+	RET
+LC043A:	CALL	LC045A
+	CALL	SIGNAL	; signal (increment) a semaphore, waking a waiter
+	OR	A
+	JR	NZ,LC043A
+	RET
+LC0444:	LD	(IX+43),L
+	LD	(IX+44),H
+	RET
+LC044B:	LD	DE,4
+	JR	LC045D
+LC0450:	LD	DE,8
+	JR	LC045D
+LC0455:	LD	DE,9
+	JR	LC045D
+LC045A:	LD	DE,000AH
+LC045D:	CALL	LC0462
+	ADD	HL,DE
+	RET
+LC0462:	LD	L,(IX+43)
+	LD	H,(IX+44)
+	RET
+LC0469:	LD	A,(IX+35)
+	JP	GETXDR
+; ----------------------------------------------------------------------
+; CKBMST
+; ----------------------------------------------------------------------
+CKBMST::	LD	HL,(LD000B)
+	LD	DE,LD000B
+	OR	A
+	SBC	HL,DE
+	RET
+
+	END

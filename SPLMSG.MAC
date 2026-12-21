@@ -1,0 +1,58 @@
+;============================================================================
+; MODULE SPLMSG
+;============================================================================
+; Spooler error message routine.
+;
+; Segment sizes: CSEG=82 bytes
+; Public symbols:
+;   SPLERR
+; External references:
+;   CONINI
+;   CONSI
+;   CONSO
+;   CONST   console status: returns status in A (console driver interface)
+;   DMS     display the in-line message following the CALL (sign-bit terminated)
+;   UPRCAS  convert A to upper case
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	SPLMSG
+	NAME	('SPLMSG')
+	PUBLIC	?ORIG?,?UNIT?,SPLERR
+	EXTRN	CONINI,CONSI,CONSO,CONST,DMS,UPRCAS
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	CSEG
+; ----------------------------------------------------------------------
+; SPLERR
+; Uses: CONINI, CONSI, CONSO, CONST, UPRCAS
+; ----------------------------------------------------------------------
+SPLERR::	CALL	DMS	; display the in-line message following the CALL (sign-bit terminated)
+	DB	87H
+	CALL	CONSO
+	CALL	DMS	; display the in-line message following the CALL (sign-bit terminated)
+LC000A:	DB	'Spooler error (Ignore, Abort)',' '+80H
+LC0028:	CALL	CONST	; console status: returns status in A (console driver interface)
+	OR	A
+	JR	Z,LC0033
+	CALL	CONINI
+	JR	LC0028
+LC0033:	CALL	CONINI
+	PUSH	AF
+	CALL	CONSI
+	POP	AF
+	CALL	UPRCAS	; convert A to upper case
+	LD	C,A
+	LD	A,(LC000A+23)
+	DEC	A
+	SUB	C
+	CP	0FFH
+	RET	Z
+	LD	A,(LC000A+15)
+	INC	A
+	SUB	C
+	CP	1
+	RET	Z
+	JP	SPLERR
+
+	END

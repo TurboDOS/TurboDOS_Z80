@@ -1,0 +1,369 @@
+;============================================================================
+; MODULE FILCOM
+;============================================================================
+; Common file requests that are always processed locally (select disk, user
+; number, login vector, compatibility flags, file attributes, ...).
+;
+; Segment sizes: CSEG=365 bytes, DSEG=2 bytes
+; Public symbols:
+;   LOGUSR  default log-on user number/privilege
+;   COMPAT  default compatibility flags
+;   RDSFCN  C-function 13: Reset Disk System
+;   SELFCN  C-function 14: Select Disk
+;   RCDFCN  C-function 25: Return Current Disk
+;   SDFCN   C-function 26: Set DMA Address
+;   SRUFCN  C-function 32: Get/Set User Number
+;   SSCFCN  C-function 44: Set Multi-Sector Count
+;   DFSFCN  C-function 46: Get Disk Free Space
+;   SESFCN  T-function 7: Set Error Address
+;   SERFCN  T-function 8: Set Abort Address
+;   LOGFCN  T-function 14: Log-On/Log-Off
+;   SCFFCN  T-function 13: Set Compatibility
+;   DSKERR
+;   SAVRRN
+;   SAVRRC
+;   RESRRN
+;   INCRRN
+;   INCRRC
+;   GETFD
+;   GETSFA
+;   GETF5A
+;   GETFXA
+;   GETS1A
+;   GETS2A
+;   GETRCA
+;   GETCRA
+;   GETABS
+;   GET78F
+;   SET78F
+;   GET78D
+;   SET78D
+;   GET78C
+;   SET78C
+; External references:
+;   DEXLAT  translate a (drive/unit) id through a 16-entry table; A=index or FFH
+;   DSKAST  disk assignment table (DSKTBL)
+;   EXITA   return A to the caller as the function result (saved A)
+;   EXITL   return A in the caller's L register
+;   GETDER  get the caller's saved DE register (same entry as GETFA)
+;   GETDMA  get the user DMA address (saved process descriptor field)
+;   GETFA   get the caller's DE register (file/FCB address) from the saved registers
+;   SETDMA  set the user DMA address
+;   SYSDSK  system disk drive (set by SYSNIT)
+;   XTNTRY  recursive (kernel-internal) entry for T-functions: preserves and restores the caller's saved registers and flag
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	FILCOM
+	NAME	('FILCOM')
+	PUBLIC	?ORIG?,?UNIT?,LOGUSR,COMPAT,RDSFCN,SELFCN
+	PUBLIC	RCDFCN,SDFCN,SRUFCN,SSCFCN,DFSFCN,SESFCN
+	PUBLIC	SERFCN,LOGFCN,SCFFCN,DSKERR,SAVRRN,SAVRRC
+	PUBLIC	RESRRN,INCRRN,INCRRC,GETFD,GETSFA,GETF5A
+	PUBLIC	GETFXA,GETS1A,GETS2A,GETRCA,GETCRA,GETABS
+	PUBLIC	GET78F,SET78F,GET78D,SET78D,GET78C,SET78C
+	EXTRN	DEXLAT,DSKAST,EXITA,EXITL,GETDER,GETDMA
+	EXTRN	GETFA,SETDMA,SYSDSK,XTNTRY
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; LOGUSR - default log-on user number/privilege
+LOGUSR::	DB	1FH
+; COMPAT - default compatibility flags
+COMPAT::	DB	00H
+	CSEG
+; ----------------------------------------------------------------------
+; RDSFCN - C-function 13: Reset Disk System
+; Uses: SETDMA
+; ----------------------------------------------------------------------
+RDSFCN::	LD	HL,0080H
+	JP	SETDMA	; set the user DMA address
+; ----------------------------------------------------------------------
+; SELFCN - C-function 14: Select Disk
+; ----------------------------------------------------------------------
+SELFCN::	LD	A,(IX+49)	; PD+49: saved E
+	AND	0FH
+	LD	(IX+61),A
+	RET
+; ----------------------------------------------------------------------
+; RCDFCN - C-function 25: Return Current Disk
+; Uses: EXITL
+; ----------------------------------------------------------------------
+RCDFCN::	LD	A,(IX+61)
+	JP	EXITL	; return A in the caller's L register
+; ----------------------------------------------------------------------
+; SDFCN - C-function 26: Set DMA Address
+; Uses: GETDER, SETDMA
+; ----------------------------------------------------------------------
+SDFCN::	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	JP	SETDMA	; set the user DMA address
+; ----------------------------------------------------------------------
+; SRUFCN - C-function 32: Get/Set User Number
+; Uses: EXITL
+; ----------------------------------------------------------------------
+SRUFCN::	LD	A,(IX+49)	; PD+49: saved E
+	CP	0FFH
+	JR	NZ,LC0027
+	LD	A,(IX+64)
+	JR	LC0035
+LC0027:	BIT	7,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	JR	Z,LC0033
+	AND	1FH
+	LD	(IX+64),A
+	RET
+LC0033:	LD	A,0FFH
+LC0035:	JP	EXITL	; return A in the caller's L register
+; ----------------------------------------------------------------------
+; SSCFCN - C-function 44: Set Multi-Sector Count
+; ----------------------------------------------------------------------
+SSCFCN::	LD	A,(IX+49)	; PD+49: saved E
+	DEC	A
+	AND	7FH
+	LD	(IX+94),A
+	RET
+; ----------------------------------------------------------------------
+; DFSFCN - C-function 46: Get Disk Free Space
+; Uses: GETDMA, XTNTRY
+; ----------------------------------------------------------------------
+DFSFCN::	LD	E,(IX+49)	; PD+49: saved E
+	LD	C,13H
+	CALL	XTNTRY	; recursive (kernel-internal) entry for T-functions: preserves and restores the caller's saved registers and flag
+	EX	DE,HL
+	AND	7
+	LD	B,A
+	XOR	A
+LC004F:	ADD	HL,HL
+	ADC	A,A
+	DJNZ	LC004F
+	EX	DE,HL
+	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	(HL),A
+	RET
+; ----------------------------------------------------------------------
+; SESFCN - T-function 7: Set Error Address
+; Uses: GETDER
+; ----------------------------------------------------------------------
+SESFCN::	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	LD	(IX+55),L
+	LD	(IX+56),H
+	RET
+; ----------------------------------------------------------------------
+; SERFCN - T-function 8: Set Abort Address
+; Uses: GETDER
+; ----------------------------------------------------------------------
+SERFCN::	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	LD	(IX+57),L	; PD+57: error/abort exit address low
+	LD	(IX+58),H	; PD+58: error/abort exit address high
+	RET
+; ----------------------------------------------------------------------
+; LOGFCN - T-function 14: Log-On/Log-Off
+; Uses: EXITA
+; ----------------------------------------------------------------------
+LOGFCN::	BIT	6,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	JR	NZ,LC00B0
+	LD	A,(IX+49)	; PD+49: saved E
+	CP	0FFH
+	JR	Z,LC0097
+	BIT	5,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	JR	NZ,LC00B0
+	PUSH	AF
+	AND	1FH
+	LD	(IX+64),A
+	POP	AF
+	RLA	
+	JR	NC,LC0092
+	SET	7,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+LC0092:	SET	5,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	RET
+LC0097:	RES	5,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	RES	7,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	SET	6,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	LD	A,(LOGUSR)
+	LD	(IX+64),A
+	LD	A,(SYSDSK)	; system disk drive (set by SYSNIT)
+	LD	(IX+61),A
+	RET
+LC00B0:	LD	A,0FFH
+	JP	EXITA	; return A to the caller as the function result (saved A)
+; ----------------------------------------------------------------------
+; SCFFCN - T-function 13: Set Compatibility
+; ----------------------------------------------------------------------
+SCFFCN::	LD	A,(IX+49)	; PD+49: saved E
+	LD	(IX+93),A
+	RET
+; ----------------------------------------------------------------------
+; DSKERR
+; Uses: DEXLAT
+; ----------------------------------------------------------------------
+DSKERR::	LD	C,A
+	LD	A,D
+	AND	E
+	INC	A
+	JR	Z,LC00C9
+	LD	HL,DSKAST	; disk assignment table (DSKTBL)
+	CALL	DEXLAT	; translate a (drive/unit) id through a 16-entry table; A=index or FFH
+	LD	C,A
+LC00C9:	LD	(IX+1),C
+	LD	L,(IX+55)
+	LD	H,(IX+56)
+	LD	A,H
+	OR	L
+	LD	A,0FFH
+	RET	Z
+	JP	(HL)
+; ----------------------------------------------------------------------
+; SAVRRN
+; ----------------------------------------------------------------------
+SAVRRN::	CALL	GETCRA
+; ----------------------------------------------------------------------
+; SAVRRC
+; ----------------------------------------------------------------------
+SAVRRC::	POP	DE
+	INC	HL
+	LD	C,(HL)
+	INC	HL
+	PUSH	BC
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	PUSH	BC
+	PUSH	HL
+	EX	DE,HL
+	JP	(HL)
+; ----------------------------------------------------------------------
+; RESRRN
+; ----------------------------------------------------------------------
+RESRRN::	POP	DE
+	POP	HL
+	POP	BC
+	LD	(HL),B
+	DEC	HL
+	LD	(HL),C
+	DEC	HL
+	POP	BC
+	LD	(HL),C
+	EX	DE,HL
+	JP	(HL)
+; ----------------------------------------------------------------------
+; INCRRN
+; ----------------------------------------------------------------------
+INCRRN::	CALL	GETCRA
+; ----------------------------------------------------------------------
+; INCRRC
+; ----------------------------------------------------------------------
+INCRRC::	INC	HL
+	INC	(HL)
+	RET	NZ
+	INC	HL
+	INC	(HL)
+	RET	NZ
+	INC	HL
+	INC	(HL)
+	RET
+; ----------------------------------------------------------------------
+; GETFD
+; Uses: GETFA
+; ----------------------------------------------------------------------
+GETFD::	CALL	GETFA	; get the caller's DE register (file/FCB address) from the saved registers
+	LD	A,(HL)
+	AND	7FH
+	CP	3FH	; '?'
+	JR	Z,LC010A
+	DEC	A
+	RET	P
+LC010A:	LD	A,(IX+61)
+	RET
+; ----------------------------------------------------------------------
+; GETSFA
+; ----------------------------------------------------------------------
+GETSFA::	PUSH	IX
+	POP	HL
+	LD	BC,006EH
+	ADD	HL,BC
+	EX	DE,HL
+	RET
+; ----------------------------------------------------------------------
+; GETF5A
+; Uses: GETFA
+; ----------------------------------------------------------------------
+GETF5A::	CALL	GETFA	; get the caller's DE register (file/FCB address) from the saved registers
+	LD	BC,5
+	ADD	HL,BC
+	BIT	7,(HL)
+	RET
+; ----------------------------------------------------------------------
+; GETFXA
+; ----------------------------------------------------------------------
+GETFXA::	LD	DE,000CH
+	JR	LC0138
+; ----------------------------------------------------------------------
+; GETS1A
+; ----------------------------------------------------------------------
+GETS1A::	LD	DE,000DH
+	JR	LC0138
+; ----------------------------------------------------------------------
+; GETS2A
+; ----------------------------------------------------------------------
+GETS2A::	LD	DE,000EH
+	JR	LC0138
+; ----------------------------------------------------------------------
+; GETRCA
+; ----------------------------------------------------------------------
+GETRCA::	LD	DE,000FH
+	JR	LC0138
+; ----------------------------------------------------------------------
+; GETCRA
+; Uses: GETFA
+; ----------------------------------------------------------------------
+GETCRA::	LD	DE,0020H
+LC0138:	CALL	GETFA	; get the caller's DE register (file/FCB address) from the saved registers
+	ADD	HL,DE
+	RET
+; ----------------------------------------------------------------------
+; GETABS
+; ----------------------------------------------------------------------
+GETABS::	LD	A,(IX+14)
+	AND	7
+	RET
+; ----------------------------------------------------------------------
+; GET78F
+; ----------------------------------------------------------------------
+GET78F::	LD	L,(IX+77)
+	LD	H,(IX+78)
+	RET
+; ----------------------------------------------------------------------
+; SET78F
+; ----------------------------------------------------------------------
+SET78F::	LD	(IX+77),L
+	LD	(IX+78),H
+	RET
+; ----------------------------------------------------------------------
+; GET78D
+; ----------------------------------------------------------------------
+GET78D::	LD	L,(IX+79)
+	LD	H,(IX+80)
+	RET
+; ----------------------------------------------------------------------
+; SET78D
+; ----------------------------------------------------------------------
+SET78D::	LD	(IX+79),L
+	LD	(IX+80),H
+	RET
+; ----------------------------------------------------------------------
+; GET78C
+; ----------------------------------------------------------------------
+GET78C::	LD	E,(IX+81)
+	LD	D,(IX+82)
+	RET
+; ----------------------------------------------------------------------
+; SET78C
+; ----------------------------------------------------------------------
+SET78C::	LD	(IX+81),E
+	LD	(IX+82),D
+	RET
+
+	END

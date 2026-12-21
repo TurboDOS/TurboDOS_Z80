@@ -1,0 +1,421 @@
+;============================================================================
+; MODULE OSNTRY
+;============================================================================
+; Kernel entry-point module. Decodes every C-function and T-function by
+; number and invokes the appropriate kernel module. OCNTRY/OTNTRY are the
+; normal C/T entries; XCNTRY/XTNTRY are the recursive entries for use from
+; within the kernel.
+;
+; Segment sizes: CSEG=519 bytes, DSEG=2 bytes
+; Public symbols:
+;   OCNTRY  kernel entry for C-functions (sets the C-function flag in the process descriptor, then falls into the common dispatch path)
+;   OTNTRY  kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+;   XCNTRY  recursive (kernel-internal) entry for C-functions: preserves and restores the caller's saved registers and flag
+;   XTNTRY  recursive (kernel-internal) entry for T-functions: preserves and restores the caller's saved registers and flag
+;   ERRXIT  error exit: restores the saved caller SP, sets return code FFH (A for T/HL-A for C) and returns to the caller, via the process error address if one is set
+; External references:
+;   ADFFCN  T-function 16: Activate Do-File
+;   ALDFCN  T-function 17: Dis/Enable Autoload
+;   AMFCN   T-function 3: Allocate Memory
+;   CCIFCN  T-function 35: Comm Channel Input
+;   CCOFCN  T-function 36: Comm Channel Output
+;   CCSFCN  T-function 34: Get Comm Status
+;   CFFCN   C-function 16: Close File
+;   CFSFCN  C-function 35: Compute File Size
+;   CHNFCN  C-function 47: Chain to Program
+;   CIBFCN  C-function 10: Read Console Buffer
+;   CIFCN   C-function 1: Console Input
+;   CKATTN  check for a pending console attention request (name/usage inferred)
+;   CLOFCN  C-function 0: System Reset
+;   COFCN   C-function 2: Console Output
+;   CSFCN   C-function 11: Get Console Status
+;   CTPFCN  T-function 1: Create Process
+;   DCFCN   C-function 6: Direct Console I/O
+;   DFFCN   C-function 19: Delete File
+;   DFSFCN  C-function 46: Get Disk Free Space
+;   DISDSP  disable the dispatcher (task switching)
+;   DMFCN   T-function 4: Deallocate Memory
+;   DPBFCN  C-function 31: Get DPB Address
+;   DPFCN   T-function 2: Delay Process
+;   DT1FCN  C-function 104: Set Date and Time
+;   DT2FCN  C-function 105: Get Date and Time
+;   DT3FCN  C-function 155: Get Date and Time
+;   ENADSP  enable the dispatcher (task switching)
+;   EOPFCN  T-function 28: Signal End-of-Print
+;   EXTFCN  T-function 41: User-Defined Function
+;   FFBFCN  T-function 26: Flush/Free Buffers
+;   FLBFCN  T-function 31: Flush List Buffer
+;   FRRFCN  C-function 43: Unlock Record
+;   GETDER  get the caller's saved DE register (same entry as GETFA)
+;   GETHLR  get the caller's saved HL register
+;   LFDFCN  T-function 25: Lock/Unlock Drive
+;   LFFCN   T-function 15: Load File
+;   LKRFCN  C-function 42: Lock Record
+;   LOFCN   C-function 5: List Output
+;   LOGFCN  T-function 14: Log-On/Log-Off
+;   MFFCN   C-function 22: Make File
+;   MPMFCN  optional MP/M-emulation C-function handler (MPMSUP)
+;   NETREQ  issue a network request for a function not processed locally (carry set if processed locally)
+;   OFFCN   C-function 15: Open File
+;   PBCFCN  C-function 111: Print Block
+;   PBFCN   C-function 9: Print String
+;   PBLFCN  C-function 112: List Block
+;   PDAFCN  T-function 22: Physical Disk Access
+;   PFNFCN  C-function 152: Parse Filename
+;   QPFFCN  T-function 30: Queue a Print File
+;   RAVFCN  T-function 19: Return Alloc Info
+;   RBPFCN  T-function 24: Get Buffer Parameters
+;   RCBFCN  T-function 38: Get Comm Baud Rate
+;   RCDFCN  C-function 25: Return Current Disk
+;   RCFCN   T-function 33: Remote Console I/O
+;   RCIFCN  C-function 3: Raw Console Input
+;   RCOFCN  C-function 4: Raw Console Output
+;   RDDFCN  T-function 42: Reorg Disk Directory
+;   RDFCN   C-function 37: Reset Drive
+;   RDMFCN  T-function 11: Rebuild Disk Map
+;   RDPFCN  T-function 20: Return Physical Info
+;   RDSFCN  C-function 13: Reset Disk System
+;   RDTFCN  T-function 10: Get Date and Time
+;   RETHLR  store HL as the caller's returned HL
+;   RFFCN   C-function 23: Rename File
+;   RFLFCN  T-function 49: (not documented in the supplied guide)
+;   RIBFCN  C-function 7: Get I/O Byte
+;   RLIFCN  C-function 24: Return Login Vector
+;   RMCFCN  T-function 40: Get Modem Status
+;   RMFCN   T-function 6: Receive I/P Message
+;   ROSFCN  T-function 0: Reset Operating System
+;   ROUFCN  T-function 12: Return Serial Number
+;   RRFFCN  C-function 33: Read Random
+;   RROFCN  C-function 29: Get Read-Only Vector
+;   RSFFCN  C-function 20: Read Sequential
+;   RSNFCN  C-function 107: Return Serial Number
+;   RVNFCN  C-function 12: Return Version
+;   SBPFCN  T-function 23: Set Buffer Parameters
+;   SCBFCN  T-function 37: Set Comm Baud Rate
+;   SCFFCN  T-function 13: Set Compatibility
+;   SCLFCN  T-function 18: Send Command Line
+;   SDFCN   C-function 26: Set DMA Address
+;   SDTFCN  T-function 9: Set Date and Time
+;   SELFCN  C-function 14: Select Disk
+;   SERFCN  T-function 8: Set Abort Address
+;   SESFCN  T-function 7: Set Error Address
+;   SETDR1  drive setup hooks called on entry to the kernel (inferred from usage)
+;   SFAFCN  C-function 30: Set File Attributes
+;   SFFFCN  C-function 17: Search for First
+;   SFLFCN  T-function 48: (not documented in the supplied guide)
+;   SIBFCN  C-function 8: Set I/O Byte
+;   SMBFCN  T-function 43: Select Memory Bank
+;   SMCFCN  T-function 39: Set Modem Controls
+;   SMFCN   T-function 5: Send I/P Message
+;   SNFFCN  C-function 18: Search for Next
+;   SRCFCN  C-function 108: Get/Set Return Code
+;   SRDFCN  T-function 29: Get/Set De-Spool Mode
+;   SRPFCN  T-function 27: Get/Set Print Mode
+;   SRRFCN  C-function 36: Set Random Record
+;   SRSFCN  T-function 21: Get/Set Drive Status
+;   SRTFCN  C-function 110: Get/Set Delimiter
+;   SRUFCN  C-function 32: Get/Set User Number
+;   SSCFCN  C-function 44: Set Multi-Sector Count
+;   TFRFCN  T-function 47: (not documented in the supplied guide)
+;   TLRFCN  T-function 46: (not documented in the supplied guide)
+;   TMFFCN  T-function 45: (not documented in the supplied guide)
+;   TOFFCN  T-function 44: (not documented in the supplied guide)
+;   WPDFCN  C-function 28: Write Protect Disk
+;   WRFFCN  C-function 34: Write Random; C-function 40: Write Random Zero Fill
+;   WSFFCN  C-function 21: Write Sequential
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	OSNTRY
+	NAME	('OSNTRY')
+	PUBLIC	?ORIG?,?UNIT?,OCNTRY,OTNTRY,XCNTRY,XTNTRY
+	PUBLIC	ERRXIT
+	EXTRN	ADFFCN,ALDFCN,AMFCN,CCIFCN,CCOFCN,CCSFCN
+	EXTRN	CFFCN,CFSFCN,CHNFCN,CIBFCN,CIFCN,CKATTN
+	EXTRN	CLOFCN,COFCN,CSFCN,CTPFCN,DCFCN,DFFCN
+	EXTRN	DFSFCN,DISDSP,DMFCN,DPBFCN,DPFCN,DT1FCN
+	EXTRN	DT2FCN,DT3FCN,ENADSP,EOPFCN,EXTFCN,FFBFCN
+	EXTRN	FLBFCN,FRRFCN,GETDER,GETHLR,LFDFCN,LFFCN
+	EXTRN	LKRFCN,LOFCN,LOGFCN,MFFCN,MPMFCN,NETREQ
+	EXTRN	OFFCN,PBCFCN,PBFCN,PBLFCN,PDAFCN,PFNFCN
+	EXTRN	QPFFCN,RAVFCN,RBPFCN,RCBFCN,RCDFCN,RCFCN
+	EXTRN	RCIFCN,RCOFCN,RDDFCN,RDFCN,RDMFCN,RDPFCN
+	EXTRN	RDSFCN,RDTFCN,RETHLR,RFFCN,RFLFCN,RIBFCN
+	EXTRN	RLIFCN,RMCFCN,RMFCN,ROSFCN,ROUFCN,RRFFCN
+	EXTRN	RROFCN,RSFFCN,RSNFCN,RVNFCN,SBPFCN,SCBFCN
+	EXTRN	SCFFCN,SCLFCN,SDFCN,SDTFCN,SELFCN,SERFCN
+	EXTRN	SESFCN,SETDR1,SFAFCN,SFFFCN,SFLFCN,SIBFCN
+	EXTRN	SMBFCN,SMCFCN,SMFCN,SNFFCN,SRCFCN,SRDFCN
+	EXTRN	SRPFCN,SRRFCN,SRSFCN,SRTFCN,SRUFCN,SSCFCN
+	EXTRN	TFRFCN,TLRFCN,TMFFCN,TOFFCN,WPDFCN,WRFFCN
+	EXTRN	WSFFCN
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+LD0000:	DB	00H,00H
+	CSEG
+; ----------------------------------------------------------------------
+; OCNTRY - kernel entry for C-functions (sets the C-function flag in the process descriptor, then falls into the common dispatch path)
+; ----------------------------------------------------------------------
+OCNTRY::	SET	4,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	JR	LC000A
+; ----------------------------------------------------------------------
+; OTNTRY - kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+; Uses: CKATTN, DISDSP, SETDR1
+; ----------------------------------------------------------------------
+OTNTRY::	RES	4,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+LC000A:	CALL	LC00C9
+	LD	HL,0
+	ADD	HL,SP
+	LD	(IX+53),L	; PD+53: saved caller SP low
+	LD	(IX+54),H	; PD+54: saved caller SP high
+	CALL	DISDSP	; disable the dispatcher (task switching)
+	CALL	SETDR1	; drive setup hooks called on entry to the kernel (inferred from usage)
+	CALL	CKATTN	; check for a pending console attention request (name/usage inferred)
+	CALL	LC00DC
+	JP	LC00A9
+; ----------------------------------------------------------------------
+; XCNTRY - recursive (kernel-internal) entry for C-functions: preserves and restores the caller's saved registers and flag
+; ----------------------------------------------------------------------
+XCNTRY::	LD	A,(IX+46)	; PD+46: saved A (function result/return code)
+	BIT	4,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	PUSH	AF
+	SET	4,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	JR	LC0040
+; ----------------------------------------------------------------------
+; XTNTRY - recursive (kernel-internal) entry for T-functions: preserves and restores the caller's saved registers and flag
+; Uses: GETDER, GETHLR, RETHLR
+; ----------------------------------------------------------------------
+XTNTRY::	LD	A,(IX+46)	; PD+46: saved A (function result/return code)
+	BIT	4,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	PUSH	AF
+	RES	4,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+; Common body of the recursive entries: preserve caller state, run the dispatch, then restore.
+LC0040:	LD	(LD0000),HL
+	CALL	GETHLR	; get the caller's saved HL register
+	PUSH	HL
+	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	PUSH	HL
+	LD	L,(IX+47)	; PD+47: saved C
+	LD	H,(IX+48)	; PD+48: saved B
+	PUSH	HL
+	LD	HL,(LD0000)
+	CALL	LC00C9
+	CALL	LC00DC
+	CALL	LC00AC
+	LD	(LD0000),HL
+	POP	HL
+	LD	(IX+47),L	; PD+47: saved C
+	LD	(IX+48),H	; PD+48: saved B
+	POP	HL
+	LD	(IX+49),L	; PD+49: saved E
+	LD	(IX+50),H	; PD+50: saved D
+	POP	HL
+	CALL	RETHLR	; store HL as the caller's returned HL
+	POP	HL
+	LD	(IX+46),H	; PD+46: saved A (function result/return code)
+	RES	4,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	BIT	6,L
+	JR	NZ,LC0083
+	SET	4,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+LC0083:	LD	HL,(LD0000)
+	RET
+; ----------------------------------------------------------------------
+; ERRXIT - error exit: restores the saved caller SP, sets return code FFH (A for T/HL-A for C) and returns to the caller, via the process error address if one is set
+; Uses: DT3FCN, ENADSP, MPMFCN, NETREQ, PFNFCN, RETHLR
+; ----------------------------------------------------------------------
+ERRXIT::	LD	L,(IX+53)	; PD+53: saved caller SP low
+	LD	H,(IX+54)	; PD+54: saved caller SP high
+	LD	SP,HL
+	BIT	4,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	JR	NZ,LC009A
+	LD	(IX+46),0FFH	; PD+46: saved A (function result/return code)
+	JR	LC009E
+LC009A:	LD	(IX+51),0FFH	; PD+51: saved L
+LC009E:	LD	L,(IX+57)	; PD+57: error/abort exit address low
+	LD	H,(IX+58)	; PD+58: error/abort exit address high
+	LD	A,H
+	OR	L
+	JR	Z,LC00A9
+	PUSH	HL
+; Re-enable the dispatcher and load the return registers from the saved block.
+LC00A9:	CALL	ENADSP	; enable the dispatcher (task switching)
+; Reload A,BC,DE,HL results from the saved registers; for C-functions return A=L, B=H.
+LC00AC:	LD	L,(IX+51)	; PD+51: saved L
+	LD	H,(IX+52)	; PD+52: saved H
+	LD	E,(IX+49)	; PD+49: saved E
+	LD	D,(IX+50)	; PD+50: saved D
+	LD	C,(IX+47)	; PD+47: saved C
+	LD	B,(IX+48)	; PD+48: saved B
+	LD	A,(IX+46)	; PD+46: saved A (function result/return code)
+	BIT	4,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	RET	Z
+	LD	A,L
+	LD	B,H
+	RET
+; Save C,B,E,D,L,H into the process-descriptor register block (PD+47..52).
+LC00C9:	LD	(IX+47),C	; PD+47: saved C
+	LD	(IX+48),B	; PD+48: saved B
+	LD	(IX+49),E	; PD+49: saved E
+	LD	(IX+50),D	; PD+50: saved D
+	LD	(IX+51),L	; PD+51: saved L
+	LD	(IX+52),H	; PD+52: saved H
+	RET
+; Function dispatcher. For the C/T flag: NETREQ may pass the request to the network (carry set
+;  = done remotely). Otherwise select a table and range limit:
+;   T-functions: table LC01A3, numbers 0-49 (32H entries)
+;   C-functions 0-47: table LC0131; 104-112: table LC0191 (index-68H); 152 = PFNFCN, 155 = DT3FCN;
+;   other 128+ (MP/M-style) functions go to MPMFCN. Out-of-range numbers return.
+; Then fetch the handler address from the table (2 bytes per entry) and call it.
+LC00DC:	BIT	4,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	JR	Z,LC00EA
+	LD	HL,0
+	CALL	RETHLR	; store HL as the caller's returned HL
+	JR	LC00EE
+LC00EA:	LD	(IX+46),0	; PD+46: saved A (function result/return code)
+LC00EE:	CALL	NETREQ	; issue a network request for a function not processed locally (carry set if processed locally)
+	RET	C
+	LD	A,(IX+47)	; PD+47: saved C
+	BIT	4,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	JR	NZ,LC0102
+	LD	HL,LC01A3
+	CP	32H	; '2'
+	JR	LC0123
+LC0102:	CP	80H
+	JR	NC,LC0116
+	LD	HL,LC0131
+	CP	30H	; '0'
+	JR	C,LC0124
+	SUB	68H
+	LD	HL,LC0191
+	CP	9
+	JR	LC0123
+LC0116:	CP	98H
+	JP	Z,PFNFCN	; C-function 152: Parse Filename
+	CP	9BH
+	JP	Z,DT3FCN	; C-function 155: Get Date and Time
+	CALL	MPMFCN	; optional MP/M-emulation C-function handler (MPMSUP)
+LC0123:	RET	NC
+LC0124:	LD	C,A
+	LD	B,0
+	ADD	HL,BC
+	ADD	HL,BC
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	EX	DE,HL
+	LD	A,H
+	OR	L
+	RET	Z
+	JP	(HL)
+; C-function dispatch table (functions 0-47). A zero entry means the function is not supported.
+LC0131:	DW	CLOFCN	; C-function 0: System Reset
+	DW	CIFCN	; C-function 1: Console Input
+	DW	COFCN	; C-function 2: Console Output
+	DW	RCIFCN	; C-function 3: Raw Console Input
+	DW	RCOFCN	; C-function 4: Raw Console Output
+	DW	LOFCN	; C-function 5: List Output
+	DW	DCFCN	; C-function 6: Direct Console I/O
+	DW	RIBFCN	; C-function 7: Get I/O Byte
+	DW	SIBFCN	; C-function 8: Set I/O Byte
+	DW	PBFCN	; C-function 9: Print String
+	DW	CIBFCN	; C-function 10: Read Console Buffer
+	DW	CSFCN	; C-function 11: Get Console Status
+	DW	RVNFCN	; C-function 12: Return Version
+	DW	RDSFCN	; C-function 13: Reset Disk System
+	DW	SELFCN	; C-function 14: Select Disk
+	DW	OFFCN	; C-function 15: Open File
+	DW	CFFCN	; C-function 16: Close File
+	DW	SFFFCN	; C-function 17: Search for First
+	DW	SNFFCN	; C-function 18: Search for Next
+	DW	DFFCN	; C-function 19: Delete File
+	DW	RSFFCN	; C-function 20: Read Sequential
+	DW	WSFFCN	; C-function 21: Write Sequential
+	DW	MFFCN	; C-function 22: Make File
+	DW	RFFCN	; C-function 23: Rename File
+	DW	RLIFCN	; C-function 24: Return Login Vector
+	DW	RCDFCN	; C-function 25: Return Current Disk
+	DW	SDFCN	; C-function 26: Set DMA Address
+	DB	00H,00H
+	DW	WPDFCN	; C-function 28: Write Protect Disk
+	DW	RROFCN	; C-function 29: Get Read-Only Vector
+	DW	SFAFCN	; C-function 30: Set File Attributes
+	DW	DPBFCN	; C-function 31: Get DPB Address
+	DW	SRUFCN	; C-function 32: Get/Set User Number
+	DW	RRFFCN	; C-function 33: Read Random
+	DW	WRFFCN	; C-function 34: Write Random
+	DW	CFSFCN	; C-function 35: Compute File Size
+	DW	SRRFCN	; C-function 36: Set Random Record
+	DW	RDFCN	; C-function 37: Reset Drive
+	DB	00H,00H,00H,00H
+	DW	WRFFCN	; C-function 34: Write Random
+	DB	00H,00H
+	DW	LKRFCN	; C-function 42: Lock Record
+	DW	FRRFCN	; C-function 43: Unlock Record
+	DW	SSCFCN	; C-function 44: Set Multi-Sector Count
+	DB	00H,00H
+	DW	DFSFCN	; C-function 46: Get Disk Free Space
+	DW	CHNFCN	; C-function 47: Chain to Program
+; C-function dispatch table for functions 104-112.
+LC0191:	DW	DT1FCN	; C-function 104: Set Date and Time
+	DW	DT2FCN	; C-function 105: Get Date and Time
+	DB	00H,00H
+	DW	RSNFCN	; C-function 107: Return Serial Number
+	DW	SRCFCN	; C-function 108: Get/Set Return Code
+	DB	00H,00H
+	DW	SRTFCN	; C-function 110: Get/Set Delimiter
+	DW	PBCFCN	; C-function 111: Print Block
+	DW	PBLFCN	; C-function 112: List Block
+; T-function dispatch table (functions 0-49).
+LC01A3:	DW	ROSFCN	; T-function 0: Reset Operating System
+	DW	CTPFCN	; T-function 1: Create Process
+	DW	DPFCN	; T-function 2: Delay Process
+	DW	AMFCN	; T-function 3: Allocate Memory
+	DW	DMFCN	; T-function 4: Deallocate Memory
+	DW	SMFCN	; T-function 5: Send I/P Message
+	DW	RMFCN	; T-function 6: Receive I/P Message
+	DW	SESFCN	; T-function 7: Set Error Address
+	DW	SERFCN	; T-function 8: Set Abort Address
+	DW	SDTFCN	; T-function 9: Set Date and Time
+	DW	RDTFCN	; T-function 10: Get Date and Time
+	DW	RDMFCN	; T-function 11: Rebuild Disk Map
+	DW	ROUFCN	; T-function 12: Return Serial Number
+	DW	SCFFCN	; T-function 13: Set Compatibility
+	DW	LOGFCN	; T-function 14: Log-On/Log-Off
+	DW	LFFCN	; T-function 15: Load File
+	DW	ADFFCN	; T-function 16: Activate Do-File
+	DW	ALDFCN	; T-function 17: Dis/Enable Autoload
+	DW	SCLFCN	; T-function 18: Send Command Line
+	DW	RAVFCN	; T-function 19: Return Alloc Info
+	DW	RDPFCN	; T-function 20: Return Physical Info
+	DW	SRSFCN	; T-function 21: Get/Set Drive Status
+	DW	PDAFCN	; T-function 22: Physical Disk Access
+	DW	SBPFCN	; T-function 23: Set Buffer Parameters
+	DW	RBPFCN	; T-function 24: Get Buffer Parameters
+	DW	LFDFCN	; T-function 25: Lock/Unlock Drive
+	DW	FFBFCN	; T-function 26: Flush/Free Buffers
+	DW	SRPFCN	; T-function 27: Get/Set Print Mode
+	DW	EOPFCN	; T-function 28: Signal End-of-Print
+	DW	SRDFCN	; T-function 29: Get/Set De-Spool Mode
+	DW	QPFFCN	; T-function 30: Queue a Print File
+	DW	FLBFCN	; T-function 31: Flush List Buffer
+	DB	00H,00H
+	DW	RCFCN	; T-function 33: Remote Console I/O
+	DW	CCSFCN	; T-function 34: Get Comm Status
+	DW	CCIFCN	; T-function 35: Comm Channel Input
+	DW	CCOFCN	; T-function 36: Comm Channel Output
+	DW	SCBFCN	; T-function 37: Set Comm Baud Rate
+	DW	RCBFCN	; T-function 38: Get Comm Baud Rate
+	DW	SMCFCN	; T-function 39: Set Modem Controls
+	DW	RMCFCN	; T-function 40: Get Modem Status
+	DW	EXTFCN	; T-function 41: User-Defined Function
+	DW	RDDFCN	; T-function 42: Reorg Disk Directory
+	DW	SMBFCN	; T-function 43: Select Memory Bank
+	DW	TOFFCN	; T-function 44: (not documented in the supplied guide)
+	DW	TMFFCN	; T-function 45: (not documented in the supplied guide)
+	DW	TLRFCN	; T-function 46: (not documented in the supplied guide)
+	DW	TFRFCN	; T-function 47: (not documented in the supplied guide)
+	DW	SFLFCN	; T-function 48: (not documented in the supplied guide)
+	DW	RFLFCN	; T-function 49: (not documented in the supplied guide)
+
+	END

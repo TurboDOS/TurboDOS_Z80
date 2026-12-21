@@ -1,0 +1,40 @@
+;============================================================================
+; MODULE LSTTBL
+;============================================================================
+; Table defining printers A-P and queues A-P as local or remote (patch
+; points PTRAST, QUEAST, DSPPAT, EOPCHR).
+;
+; Segment sizes: DSEG=113 bytes
+; Public symbols:
+;   EOPCHR  end-of-print character
+;   DSPPAT  de-spooler process assignment table
+;   PTRAST  printer assignment table (LSTTBL)
+;   QUEAST  queue assignment table (LSTTBL)
+; External references:
+;   LSTDRA
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	LSTTBL
+	NAME	('LSTTBL')
+	PUBLIC	?ORIG?,?UNIT?,EOPCHR,DSPPAT,PTRAST,QUEAST
+	EXTRN	LSTDRA
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; EOPCHR - end-of-print character
+EOPCHR::	DB	00H
+; DSPPAT - de-spooler process assignment table
+DSPPAT::	DB	01H,01H,01H,01H,01H,01H,01H,01H,01H,01H,01H,01H,01H,01H,01H,01H
+; PTRAST - printer assignment table (LSTTBL)
+PTRAST::	DB	00H
+	DW	LSTDRA
+	DB	0FFH,00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH
+	DB	00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H
+	DB	00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H,00H
+; QUEAST - queue assignment table (LSTTBL)
+QUEAST::	DB	00H,00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH
+	DB	00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H
+	DB	00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H,00H
+
+	END

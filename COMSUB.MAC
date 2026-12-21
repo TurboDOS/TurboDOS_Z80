@@ -1,0 +1,315 @@
+;============================================================================
+; MODULE COMSUB
+;============================================================================
+; Common subroutines used in all configurations (linked lists, console
+; message output, decimal output, upper-casing, saved-register access,
+; interrupt stack).
+;
+; Segment sizes: CSEG=278 bytes, DSEG=34 bytes
+; Public symbols:
+;   INTSP   save location for the user SP during interrupt service
+;   INTSTK  auxiliary interrupt stack area
+;   DEXLAT  translate a (drive/unit) id through a 16-entry table; A=index or FFH
+;   SHL7HL  shift HL left 7 bits (multiply by 128, record to byte offset)
+;   DECOUT  display HL as an unsigned decimal number on the console
+;   UNLINK  unlink a node from a doubly-linked list (HL=node)
+;   LNKEND  link node DE at the end of the list whose head is at HL
+;   LNKBEG  link node DE at the beginning of the list whose head is at HL
+;   DMS     display the in-line message following the CALL (sign-bit terminated)
+;   DMSHL   display the sign-bit terminated message addressed by HL
+;   UPRCAS  convert A to upper case
+;   CALCBV  compute bit vector: HL = 1 << (A and 0FH)
+;   GETDMA  get the user DMA address (saved process descriptor field)
+;   SETDMA  set the user DMA address
+;   GETFA   get the caller's DE register (file/FCB address) from the saved registers
+;   GETDER  get the caller's saved DE register (same entry as GETFA)
+;   GETHLR  get the caller's saved HL register
+;   RETHLR  store HL as the caller's returned HL
+;   EXITA   return A to the caller as the function result (saved A)
+;   EXITL   return A in the caller's L register
+;   TSTUND  test DE against the default undefined-symbol routine ?UND? (Z if equal)
+;   TSTIFF  return carry set iff Z80 interrupts are disabled
+; External references:
+;   CONOUT  console output of the character in C
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	COMSUB
+	NAME	('COMSUB')
+	PUBLIC	?ORIG?,?UNIT?,INTSP,INTSTK,DEXLAT,SHL7HL
+	PUBLIC	DECOUT,UNLINK,LNKEND,LNKBEG,DMS,DMSHL
+	PUBLIC	UPRCAS,CALCBV,GETDMA,SETDMA,GETFA,GETDER
+	PUBLIC	GETHLR,RETHLR,EXITA,EXITL,TSTUND,?UND?
+	PUBLIC	TSTIFF
+	EXTRN	CONOUT
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; INTSP - save location for the user SP during interrupt service
+INTSP::	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H
+	CSEG
+; ----------------------------------------------------------------------
+; DEXLAT - translate a (drive/unit) id through a 16-entry table; A=index or FFH
+; ----------------------------------------------------------------------
+DEXLAT::	LD	B,10H
+LC0002:	LD	A,(HL)
+	INC	HL
+	INC	A
+	JR	Z,LC001F
+	DEC	A
+	JP	P,LC001F
+	AND	0FH
+	CP	C
+	JR	NZ,LC001F
+	LD	A,(HL)
+	INC	HL
+	CP	E
+	JR	NZ,LC0020
+	LD	A,(HL)
+	CP	D
+	JR	NZ,LC0020
+	LD	A,B
+	NEG	
+	ADD	A,10H
+	RET
+LC001F:	INC	HL
+LC0020:	INC	HL
+	DJNZ	LC0002
+	LD	A,0FFH
+	RET
+; ----------------------------------------------------------------------
+; SHL7HL - shift HL left 7 bits (multiply by 128, record to byte offset)
+; ----------------------------------------------------------------------
+SHL7HL::	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	RET
+; ----------------------------------------------------------------------
+; DECOUT - display HL as an unsigned decimal number on the console
+; Uses: CONOUT
+; ----------------------------------------------------------------------
+; Print HL as unsigned decimal, leading zeros suppressed (divisors 10000,1000,100,10,1).
+DECOUT::	LD	B,0
+	LD	DE,2710H
+	CALL	LC004C
+	LD	DE,03E8H
+	CALL	LC004C
+	LD	DE,0064H
+	CALL	LC004C
+	LD	DE,000AH
+	CALL	LC004C
+	INC	B
+	LD	DE,1
+; Decimal-digit helper: divide HL by DE counting in C, print the digit (suppresses leading zeros via B).
+LC004C:	LD	C,0FFH
+	OR	A
+LC004F:	INC	C
+	SBC	HL,DE
+	JR	NC,LC004F
+	ADD	HL,DE
+	LD	A,C
+	OR	A
+	JR	NZ,LC005C
+	INC	B
+	DEC	B
+	RET	Z
+LC005C:	ADD	A,30H
+	LD	C,A
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	CALL	CONOUT	; console output of the character in C
+	POP	HL
+	POP	DE
+	POP	BC
+	INC	B
+	RET
+; ----------------------------------------------------------------------
+; UNLINK - unlink a node from a doubly-linked list (HL=node)
+; ----------------------------------------------------------------------
+UNLINK::	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	EX	DE,HL
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	DEC	HL
+	INC	BC
+	INC	BC
+	LD	A,L
+	LD	(BC),A
+	INC	BC
+	LD	A,H
+	LD	(BC),A
+	RET
+; ----------------------------------------------------------------------
+; LNKEND - link node DE at the end of the list whose head is at HL
+; ----------------------------------------------------------------------
+LNKEND::	INC	HL
+	INC	HL
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+; ----------------------------------------------------------------------
+; LNKBEG - link node DE at the beginning of the list whose head is at HL
+; ----------------------------------------------------------------------
+LNKBEG::	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	(HL),D
+	DEC	HL
+	LD	(HL),E
+	EX	DE,HL
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	DEC	HL
+	INC	BC
+	INC	BC
+	LD	A,(BC)
+	INC	BC
+	LD	E,A
+	LD	A,(BC)
+	LD	D,A
+	LD	A,H
+	LD	(BC),A
+	DEC	BC
+	LD	A,L
+	LD	(BC),A
+	INC	HL
+	INC	HL
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	RET
+; ----------------------------------------------------------------------
+; DMS - display the in-line message following the CALL (sign-bit terminated)
+; ----------------------------------------------------------------------
+; In-line message output: the message follows the CALL; the return address is advanced past it.
+DMS::	EX	(SP),HL
+	CALL	DMSHL
+	EX	(SP),HL
+	RET
+; ----------------------------------------------------------------------
+; DMSHL - display the sign-bit terminated message addressed by HL
+; Uses: CONOUT
+; ----------------------------------------------------------------------
+DMSHL::	LD	C,(HL)
+	RES	7,C
+	PUSH	HL
+	CALL	CONOUT	; console output of the character in C
+	POP	HL
+	BIT	7,(HL)
+	INC	HL
+	RET	NZ
+	JR	DMSHL
+; ----------------------------------------------------------------------
+; UPRCAS - convert A to upper case
+; ----------------------------------------------------------------------
+UPRCAS::	CP	61H	; 'a'
+	RET	C
+	CP	7BH	; '{'
+	RET	NC
+	SUB	20H
+	RET
+; ----------------------------------------------------------------------
+; CALCBV - compute bit vector: HL = 1 << (A and 0FH)
+; ----------------------------------------------------------------------
+CALCBV::	AND	0FH
+	LD	HL,1
+LC00C6:	DEC	A
+	RET	M
+	ADD	HL,HL
+	JR	LC00C6
+; ----------------------------------------------------------------------
+; GETDMA - get the user DMA address (saved process descriptor field)
+; ----------------------------------------------------------------------
+GETDMA::	LD	L,(IX+62)	; PD+62: DMA address low
+	LD	H,(IX+63)	; PD+63: DMA address high
+	RET
+; ----------------------------------------------------------------------
+; SETDMA - set the user DMA address
+; ----------------------------------------------------------------------
+SETDMA::	LD	(IX+62),L	; PD+62: DMA address low
+	LD	(IX+63),H	; PD+63: DMA address high
+	RET
+; ----------------------------------------------------------------------
+; GETFA, GETDER - get the caller's DE register (file/FCB address) from the saved registers; get the caller's saved DE register (same entry as GETFA)
+; ----------------------------------------------------------------------
+GETFA::
+GETDER::	LD	L,(IX+49)	; PD+49: saved E
+	LD	H,(IX+50)	; PD+50: saved D
+	RET
+; ----------------------------------------------------------------------
+; GETHLR - get the caller's saved HL register
+; ----------------------------------------------------------------------
+GETHLR::	LD	L,(IX+51)	; PD+51: saved L
+	LD	H,(IX+52)	; PD+52: saved H
+	RET
+; ----------------------------------------------------------------------
+; RETHLR - store HL as the caller's returned HL
+; ----------------------------------------------------------------------
+RETHLR::	LD	(IX+51),L	; PD+51: saved L
+	LD	(IX+52),H	; PD+52: saved H
+	RET
+; ----------------------------------------------------------------------
+; EXITA - return A to the caller as the function result (saved A)
+; ----------------------------------------------------------------------
+EXITA::	LD	(IX+46),A	; PD+46: saved A (function result/return code)
+	RET
+; ----------------------------------------------------------------------
+; EXITL - return A in the caller's L register
+; ----------------------------------------------------------------------
+EXITL::	LD	(IX+51),A	; PD+51: saved L
+	RET
+; ----------------------------------------------------------------------
+; TSTUND - test DE against the default undefined-symbol routine ?UND? (Z if equal)
+; ----------------------------------------------------------------------
+TSTUND::	LD	HL,?UND?
+	XOR	A
+	SBC	HL,DE
+	RET
+; ----------------------------------------------------------------------
+; ?UND? - default target of unresolved optional externals: NOP,NOP,XOR A,RET
+; ----------------------------------------------------------------------
+?UND?::	NOP	
+	NOP	
+	XOR	A
+	RET
+; ----------------------------------------------------------------------
+; TSTIFF - return carry set iff Z80 interrupts are disabled
+; ----------------------------------------------------------------------
+TSTIFF::	PUSH	HL
+	XOR	A
+	LD	L,A
+	LD	H,A
+	PUSH	HL
+	POP	HL
+	LD	A,R
+	JP	PE,LC0114
+	DEC	SP
+	DEC	SP
+	POP	HL
+	LD	A,H
+	OR	L
+	JR	NZ,LC0114
+	SCF	
+LC0114:	POP	HL
+	RET
+
+	END

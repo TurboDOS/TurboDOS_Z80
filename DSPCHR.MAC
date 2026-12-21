@@ -1,0 +1,536 @@
+;============================================================================
+; MODULE DSPCHR
+;============================================================================
+; Multi-task dispatcher: shares the processor among processes; also
+; semaphores, message nodes, delay queue, create-process.
+;
+; Segment sizes: CSEG=651 bytes, DSEG=74 bytes
+; Public symbols:
+;   TICCNT
+;   RDYSPH
+;   CTPFCN  T-function 1: Create Process
+;   CRPROC  create a new process (allocates the process descriptor and stack)
+;   SMFCN   T-function 5: Send I/P Message
+;   SNDMSG  send a message to a message node
+;   RMFCN   T-function 6: Receive I/P Message
+;   RCVMSG  receive a message from a message node (waits if empty)
+;   LNKPOL  link a poll routine onto the dispatcher poll list
+;   ISRXIT  exit from an interrupt service routine through the dispatcher
+;   DISDSP  disable the dispatcher (task switching)
+;   ENADSP  enable the dispatcher (task switching)
+;   SETDRF
+;   DSPIFR
+;   WAIT    wait on a semaphore
+;   DPFCN   T-function 2: Delay Process
+;   DELAY   delay the calling process for a number of ticks
+;   RESUME
+;   DLYTIC  signal one clock tick to the delay-queue processing
+;   SIGNAL  signal (increment) a semaphore, waking a waiter
+;   GETTOS
+;   SETDDF
+;   GETDDF
+;   SETPPC
+; External references:
+;   ALLOC   allocate a memory segment from the dynamic pool (MEMMGR)
+;   DEALOC  return a memory segment to the dynamic pool
+;   EXITA   return A to the caller as the function result (saved A)
+;   GETDER  get the caller's saved DE register (same entry as GETFA)
+;   GETHLR  get the caller's saved HL register
+;   INTSP   save location for the user SP during interrupt service
+;   INTSTK  auxiliary interrupt stack area
+;   LNKBEG  link node DE at the beginning of the list whose head is at HL
+;   LNKEND  link node DE at the end of the list whose head is at HL
+;   RETHLR  store HL as the caller's returned HL
+;   TSTIFF  return carry set iff Z80 interrupts are disabled
+;   UNLINK  unlink a node from a doubly-linked list (HL=node)
+;   XTNTRY  recursive (kernel-internal) entry for T-functions: preserves and restores the caller's saved registers and flag
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	DSPCHR
+	NAME	('DSPCHR')
+	PUBLIC	?ORIG?,?UNIT?,TICCNT,RDYSPH,CTPFCN,CRPROC
+	PUBLIC	SMFCN,SNDMSG,RMFCN,RCVMSG,LNKPOL,ISRXIT
+	PUBLIC	DISDSP,ENADSP,SETDRF,DSPIFR,WAIT,DPFCN
+	PUBLIC	DELAY,RESUME,DLYTIC,SIGNAL,GETTOS,SETDDF
+	PUBLIC	GETDDF,SETPPC
+	EXTRN	ALLOC,DEALOC,EXITA,GETDER,GETHLR,INTSP
+	EXTRN	INTSTK,LNKBEG,LNKEND,RETHLR,TSTIFF,UNLINK
+	EXTRN	XTNTRY
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+TICCNT::	DB	00H,00H
+LD0002:	DB	40H
+LD0003:	DB	00H,00H
+LD0005:	DB	00H,00H
+LD0007:	DB	00H,00H
+LD0009:	DB	00H
+RDYSPH::	DB	00H,00H
+LD000C:	DW	LD000C
+	DW	LD000C
+LD0010:	DB	00H,00H
+LD0012:	DW	LD0012
+	DW	LD0012
+LD0016:	DW	LD0016
+	DW	LD0016
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+LD004A:
+	CSEG
+; ----------------------------------------------------------------------
+; CTPFCN - T-function 1: Create Process
+; Uses: DEALOC, EXITA, GETDER, GETHLR, XTNTRY
+; ----------------------------------------------------------------------
+CTPFCN::	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	LD	A,H
+	OR	L
+	JR	Z,LC0011
+	EX	DE,HL
+	CALL	GETHLR	; get the caller's saved HL register
+	CALL	CRPROC
+	JP	EXITA	; return A to the caller as the function result (saved A)
+LC0011:	LD	C,0
+	CALL	XTNTRY	; recursive (kernel-internal) entry for T-functions: preserves and restores the caller's saved registers and flag
+	LD	HL,LD0002
+	SET	6,(HL)
+	LD	SP,LD004A
+	LD	HL,RDYSPH
+	CALL	LC0249
+	LD	HL,0011H
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	EX	DE,HL
+	CALL	DEALOC	; return a memory segment to the dynamic pool
+	JP	LC0167
+; ----------------------------------------------------------------------
+; CRPROC - create a new process (allocates the process descriptor and stack)
+; Uses: ALLOC
+; ----------------------------------------------------------------------
+CRPROC::	PUSH	HL
+	PUSH	DE
+	LD	HL,0124H
+	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
+	POP	BC
+	POP	DE
+	OR	A
+	RET	NZ
+	PUSH	DE
+	PUSH	HL
+	LD	DE,0124H
+LC0043:	LD	(HL),0
+	INC	HL
+	DEC	DE
+	LD	A,D
+	OR	E
+	JR	NZ,LC0043
+	POP	DE
+	LD	HL,002DH
+	ADD	HL,DE
+	LD	A,(LD0009)
+	LD	(HL),A
+	INC	A
+	LD	(LD0009),A
+	LD	HL,010FH
+	ADD	HL,DE
+	PUSH	HL
+	DEC	HL
+	LD	(HL),B
+	DEC	HL
+	LD	(HL),C
+	LD	C,L
+	LD	B,H
+	LD	HL,0116H
+	ADD	HL,DE
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	LD	HL,0120H
+	ADD	HL,DE
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	POP	DE
+	POP	BC
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	PUSH	DE
+	LD	HL,RDYSPH
+	CALL	LC023A
+	POP	HL
+	XOR	A
+	RET
+; ----------------------------------------------------------------------
+; SMFCN - T-function 5: Send I/P Message
+; Uses: GETDER, GETHLR
+; ----------------------------------------------------------------------
+SMFCN::	CALL	GETHLR	; get the caller's saved HL register
+	EX	DE,HL
+	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+; ----------------------------------------------------------------------
+; SNDMSG - send a message to a message node
+; Uses: LNKEND
+; ----------------------------------------------------------------------
+SNDMSG::	PUSH	HL
+	LD	BC,6
+	ADD	HL,BC
+	CALL	LNKEND	; link node DE at the end of the list whose head is at HL
+	POP	HL
+	JP	SIGNAL
+; ----------------------------------------------------------------------
+; RMFCN - T-function 6: Receive I/P Message
+; Uses: GETDER, RETHLR
+; ----------------------------------------------------------------------
+RMFCN::	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	CALL	RCVMSG
+	JP	RETHLR	; store HL as the caller's returned HL
+; ----------------------------------------------------------------------
+; RCVMSG - receive a message from a message node (waits if empty)
+; Uses: UNLINK
+; ----------------------------------------------------------------------
+RCVMSG::	CALL	WAIT
+	LD	BC,6
+	ADD	HL,BC
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	EX	DE,HL
+	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	EX	DE,HL
+	RET
+; ----------------------------------------------------------------------
+; LNKPOL - link a poll routine onto the dispatcher poll list
+; Uses: LNKBEG
+; ----------------------------------------------------------------------
+LNKPOL::	LD	HL,LD0016
+	JP	LNKBEG	; link node DE at the beginning of the list whose head is at HL
+; ----------------------------------------------------------------------
+; ISRXIT - exit from an interrupt service routine through the dispatcher
+; ----------------------------------------------------------------------
+ISRXIT::	LD	(INTSP),SP	; save location for the user SP during interrupt service
+	LD	SP,INTSTK	; auxiliary interrupt stack area
+	PUSH	AF
+	PUSH	DE
+	PUSH	HL
+	LD	HL,LD0002
+	BIT	6,(HL)
+	JR	NZ,LC00C9
+	CALL	LC0275
+	JR	Z,LC00D6
+LC00C9:	CALL	SETDRF
+	POP	HL
+	POP	DE
+	POP	AF
+	LD	SP,(INTSP)	; save location for the user SP during interrupt service
+	EI	
+	RETI	
+LC00D6:	LD	HL,LC00DC
+	PUSH	HL
+	RETI	
+LC00DC:	LD	HL,RDYSPH
+	LD	(LD0005),HL
+	POP	HL
+	POP	DE
+	POP	AF
+	LD	SP,(INTSP)	; save location for the user SP during interrupt service
+	JR	LC013C
+; ----------------------------------------------------------------------
+; DISDSP - disable the dispatcher (task switching)
+; ----------------------------------------------------------------------
+DISDSP::	CALL	LC0275
+	RES	7,(HL)
+	JR	Z,LC00F4
+	SET	7,(HL)
+LC00F4:	SET	6,(HL)
+	RET
+; ----------------------------------------------------------------------
+; ENADSP - enable the dispatcher (task switching)
+; ----------------------------------------------------------------------
+ENADSP::	CALL	DSPIFR
+	CALL	LC0275
+	BIT	7,(HL)
+	RET	NZ
+	RES	6,(HL)
+	RET
+; ----------------------------------------------------------------------
+; SETDRF
+; ----------------------------------------------------------------------
+SETDRF::	LD	HL,LD0002
+	SET	7,(HL)
+	RET
+; ----------------------------------------------------------------------
+; DSPIFR
+; ----------------------------------------------------------------------
+DSPIFR::	LD	HL,LD0002
+	BIT	7,(HL)
+	RET	Z
+	RES	7,(HL)
+LC0111:	LD	HL,RDYSPH
+	JR	LC0138
+; ----------------------------------------------------------------------
+; WAIT - wait on a semaphore
+; ----------------------------------------------------------------------
+WAIT::	DI	
+	DEC	(HL)
+	JP	M,LC011E
+	EI	
+	XOR	A
+	RET
+LC011E:	INC	(HL)
+	LD	A,0FFH
+	JR	LC0139
+; ----------------------------------------------------------------------
+; DPFCN - T-function 2: Delay Process
+; Uses: GETDER
+; ----------------------------------------------------------------------
+DPFCN::	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+; ----------------------------------------------------------------------
+; DELAY - delay the calling process for a number of ticks
+; ----------------------------------------------------------------------
+DELAY::	LD	A,H
+	OR	L
+	JR	Z,LC0111
+	EX	DE,HL
+	LD	HL,(LD000C)
+	LD	BC,5
+	ADD	HL,BC
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	LD	HL,LD0010
+LC0138:	DI	
+LC0139:	LD	(LD0005),HL
+LC013C:	LD	(LD0007),SP
+	LD	SP,LD004A
+	PUSH	IY
+	PUSH	IX
+	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	PUSH	AF
+	LD	HL,(LD0007)
+	PUSH	HL
+	LD	HL,LD0002
+	SET	6,(HL)
+	EI	
+	LD	HL,(LD000C)
+	LD	DE,7
+	ADD	HL,DE
+	EX	DE,HL
+	LD	HL,0
+	ADD	HL,SP
+	LD	BC,000EH
+	LDIR	
+	LD	SP,HL
+LC0167:	CALL	LC01DE
+	LD	DE,(LD0016)
+LC016E:	LD	HL,LD0016
+	OR	A
+	SBC	HL,DE
+	JR	Z,LC0186
+	EX	DE,HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	PUSH	DE
+	LD	DE,LC0183
+	PUSH	DE
+	INC	HL
+	INC	HL
+	JP	(HL)
+LC0183:	POP	DE
+	JR	LC016E
+LC0186:	LD	HL,(LD0005)
+	LD	A,H
+	OR	L
+	JR	Z,RESUME
+	PUSH	HL
+	LD	HL,RDYSPH
+	CALL	LC0249
+	POP	HL
+	DI	
+	LD	A,(HL)
+	DEC	A
+	JP	M,LC019F
+	LD	(HL),A
+	LD	HL,RDYSPH
+LC019F:	CALL	LC023A
+	EI	
+	LD	HL,0
+	LD	(LD0005),HL
+; ----------------------------------------------------------------------
+; RESUME
+; ----------------------------------------------------------------------
+RESUME::	LD	A,(RDYSPH)
+	OR	A
+	JR	Z,LC0167
+	DI	
+	LD	HL,LD0002
+	RES	6,(HL)
+	LD	HL,(LD000C)
+	LD	DE,7
+	ADD	HL,DE
+	LD	SP,HL
+	POP	HL
+	LD	(LD0007),HL
+	POP	AF
+	POP	BC
+	POP	DE
+	POP	HL
+	POP	IX
+	POP	IY
+	LD	SP,(LD0007)
+	EI	
+	RET
+; ----------------------------------------------------------------------
+; DLYTIC - signal one clock tick to the delay-queue processing
+; Uses: LNKBEG, UNLINK
+; ----------------------------------------------------------------------
+DLYTIC::	LD	HL,(TICCNT)
+	INC	HL
+	LD	(TICCNT),HL
+	LD	HL,(LD0003)
+	INC	HL
+	LD	(LD0003),HL
+	RET
+LC01DE:	LD	HL,0
+	DI	
+	LD	BC,(LD0003)
+	LD	(LD0003),HL
+	EI	
+	LD	A,B
+	OR	C
+	RET	Z
+	LD	HL,LD0012
+LC01F0:	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	HL,LD0012
+	OR	A
+	SBC	HL,DE
+	RET	Z
+	PUSH	DE
+	LD	HL,5
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	EX	DE,HL
+	OR	A
+	SBC	HL,BC
+	EX	DE,HL
+	LD	(HL),D
+	DEC	HL
+	LD	(HL),E
+	POP	HL
+	JR	Z,LC020F
+	JR	NC,LC01F0
+LC020F:	PUSH	BC
+	INC	HL
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	PUSH	DE
+	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	LD	HL,LD0012
+	CALL	LNKBEG	; link node DE at the beginning of the list whose head is at HL
+	LD	HL,LD0010
+	CALL	SIGNAL
+	POP	HL
+	POP	BC
+	JR	LC01F0
+; ----------------------------------------------------------------------
+; SIGNAL - signal (increment) a semaphore, waking a waiter
+; Uses: LNKEND, TSTIFF, UNLINK
+; ----------------------------------------------------------------------
+SIGNAL::	CALL	LC0249
+	OR	A
+	RET	Z
+	LD	HL,RDYSPH
+	CALL	LC023A
+	LD	A,0FFH
+	RET
+LC023A:	CALL	TSTIFF	; return carry set iff Z80 interrupts are disabled
+	PUSH	AF
+	DI	
+	DEC	(HL)
+	INC	HL
+	INC	HL
+	CALL	LNKEND	; link node DE at the end of the list whose head is at HL
+	POP	AF
+	RET	C
+	EI	
+	RET
+LC0249:	CALL	TSTIFF	; return carry set iff Z80 interrupts are disabled
+	PUSH	AF
+	DI	
+	LD	A,(HL)
+	INC	(HL)
+	LD	C,0
+	OR	A
+	JP	P,LC0261
+	INC	HL
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	EX	DE,HL
+	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	LD	C,0FFH
+LC0261:	POP	AF
+	LD	A,C
+	RET	C
+	EI	
+	RET
+; ----------------------------------------------------------------------
+; GETTOS
+; ----------------------------------------------------------------------
+GETTOS::	PUSH	IX
+	POP	HL
+	LD	DE,010FH
+	ADD	HL,DE
+	RET
+; ----------------------------------------------------------------------
+; SETDDF
+; ----------------------------------------------------------------------
+SETDDF::	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	SET	6,(HL)
+	RET
+LC0275:	LD	HL,(LD000C)
+; ----------------------------------------------------------------------
+; GETDDF
+; ----------------------------------------------------------------------
+GETDDF::	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	BIT	6,(HL)
+	RET
+; ----------------------------------------------------------------------
+; SETPPC
+; ----------------------------------------------------------------------
+SETPPC::	LD	BC,7
+	ADD	HL,BC
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	RET
+
+	END

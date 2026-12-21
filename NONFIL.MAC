@@ -1,0 +1,202 @@
+;============================================================================
+; MODULE NONFIL
+;============================================================================
+; Processes the non-file C-functions (system reset, version, date/time,
+; return code, ...) and a few T-functions.
+;
+; Segment sizes: CSEG=226 bytes, DSEG=3 bytes
+; Public symbols:
+;   CPMVER  version number returned by C-function 12 (default 31 decimal)
+;   CLOFCN  C-function 0: System Reset
+;   RVNFCN  C-function 12: Return Version
+;   DT1FCN  C-function 104: Set Date and Time
+;   DT2FCN  C-function 105: Get Date and Time
+;   DT3FCN  C-function 155: Get Date and Time
+;   SRCFCN  C-function 108: Get/Set Return Code
+;   ROSFCN  T-function 0: Reset Operating System
+;   ROUFCN  T-function 12: Return Serial Number
+;   EXTFCN  T-function 41: User-Defined Function
+; External references:
+;   ?ORIG?
+;   ?UNIT?
+;   CKTAST  circuit assignment table (NETTBL)
+;   CLSAFP
+;   COMPAT  default compatibility flags
+;   EXITA   return A to the caller as the function result (saved A)
+;   EXITL   return A in the caller's L register
+;   FREDRV
+;   GETDER  get the caller's saved DE register (same entry as GETFA)
+;   GETDMA  get the user DMA address (saved process descriptor field)
+;   GETHLR  get the caller's saved HL register
+;   RETHLR  store HL as the caller's returned HL
+;   USRFCN
+;   XTNTRY  recursive (kernel-internal) entry for T-functions: preserves and restores the caller's saved registers and flag
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	NONFIL
+	NAME	('NONFIL')
+	PUBLIC	?ORIG?,?UNIT?,CPMVER,CLOFCN,RVNFCN,DT1FCN
+	PUBLIC	DT2FCN,DT3FCN,SRCFCN,ROSFCN,ROUFCN,EXTFCN
+	EXTRN	?ORIG?,?UNIT?,CKTAST,CLSAFP,COMPAT,EXITA
+	EXTRN	EXITL,FREDRV,GETDER,GETDMA,GETHLR,RETHLR
+	EXTRN	USRFCN,XTNTRY
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; CPMVER - version number returned by C-function 12 (default 31 decimal)
+CPMVER::	DB	31H
+LD0001:	DB	00H,00H
+	CSEG
+; ----------------------------------------------------------------------
+; CLOFCN - C-function 0: System Reset
+; ----------------------------------------------------------------------
+CLOFCN::	RES	6,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	RET
+; ----------------------------------------------------------------------
+; RVNFCN - C-function 12: Return Version
+; Uses: EXITL
+; ----------------------------------------------------------------------
+RVNFCN::	LD	HL,(CKTAST)	; circuit assignment table (NETTBL)
+	LD	(IX+49),L	; PD+49: saved E
+	LD	(IX+50),H	; PD+50: saved D
+	LD	A,(CPMVER)
+	JP	EXITL	; return A in the caller's L register
+; ----------------------------------------------------------------------
+; DT1FCN - C-function 104: Set Date and Time
+; Uses: GETDER, XTNTRY
+; ----------------------------------------------------------------------
+DT1FCN::	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	PUSH	DE
+	LD	A,(HL)
+	INC	HL
+	CALL	LC0033
+	LD	D,A
+	LD	A,(HL)
+	CALL	LC0033
+	LD	E,A
+	POP	HL
+	LD	BC,2ACEH
+	ADD	HL,BC
+	LD	B,0
+	LD	C,9
+	JP	XTNTRY	; recursive (kernel-internal) entry for T-functions: preserves and restores the caller's saved registers and flag
+LC0033:	PUSH	AF
+	RRCA	
+	RRCA	
+	RRCA	
+	RRCA	
+	AND	0FH
+	LD	B,A
+	POP	AF
+	AND	0FH
+	INC	B
+LC003F:	DEC	B
+	RET	Z
+	ADD	A,0AH
+	JR	LC003F
+; ----------------------------------------------------------------------
+; DT2FCN - C-function 105: Get Date and Time
+; Uses: EXITL
+; ----------------------------------------------------------------------
+DT2FCN::	CALL	LC0051
+	JP	EXITL	; return A in the caller's L register
+; ----------------------------------------------------------------------
+; DT3FCN - C-function 155: Get Date and Time
+; Uses: GETDER, XTNTRY
+; ----------------------------------------------------------------------
+DT3FCN::	CALL	LC0051
+	INC	HL
+	LD	(HL),A
+	RET
+LC0051:	LD	C,0AH
+	CALL	XTNTRY	; recursive (kernel-internal) entry for T-functions: preserves and restores the caller's saved registers and flag
+	LD	A,B
+	PUSH	AF
+	LD	BC,0D532H
+	ADD	HL,BC
+	PUSH	HL
+	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	POP	BC
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	INC	HL
+	LD	A,D
+	CALL	LC0071
+	LD	(HL),A
+	INC	HL
+	LD	A,E
+	CALL	LC0071
+	LD	(HL),A
+	POP	AF
+LC0071:	LD	C,0FFH
+LC0073:	INC	C
+	SUB	0AH
+	JR	NC,LC0073
+	ADD	A,0AH
+	SLA	C
+	SLA	C
+	SLA	C
+	SLA	C
+	OR	C
+	RET
+; ----------------------------------------------------------------------
+; SRCFCN - C-function 108: Get/Set Return Code
+; Uses: GETDER, RETHLR
+; ----------------------------------------------------------------------
+SRCFCN::	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	LD	A,H
+	AND	L
+	INC	A
+	JR	Z,LC0090
+	LD	(LD0001),HL
+	RET
+LC0090:	LD	HL,(LD0001)
+	JP	RETHLR	; store HL as the caller's returned HL
+; ----------------------------------------------------------------------
+; ROSFCN - T-function 0: Reset Operating System
+; Uses: CLSAFP, FREDRV
+; ----------------------------------------------------------------------
+ROSFCN::	LD	A,(COMPAT)	; default compatibility flags
+	LD	(IX+93),A
+	CALL	CLSAFP
+	JP	FREDRV
+; ----------------------------------------------------------------------
+; ROUFCN - T-function 12: Return Serial Number
+; Uses: RETHLR
+; ----------------------------------------------------------------------
+ROUFCN::	LD	(IX+47),14H	; PD+47: saved C
+	XOR	A
+	BIT	7,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	JR	Z,LC00AF
+	SET	7,A
+LC00AF:	LD	(IX+48),A	; PD+48: saved B
+	LD	HL,?UNIT?
+	LD	(IX+49),L	; PD+49: saved E
+	LD	(IX+50),H	; PD+50: saved D
+	LD	HL,?ORIG?
+	JP	RETHLR	; store HL as the caller's returned HL
+; ----------------------------------------------------------------------
+; EXTFCN - T-function 41: User-Defined Function
+; Uses: EXITA, GETDER, GETDMA, GETHLR, RETHLR, USRFCN
+; ----------------------------------------------------------------------
+EXTFCN::	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+	LD	C,L
+	LD	B,H
+	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	EX	DE,HL
+	CALL	GETHLR	; get the caller's saved HL register
+	CALL	USRFCN
+	CALL	RETHLR	; store HL as the caller's returned HL
+	LD	(IX+49),E	; PD+49: saved E
+	LD	(IX+50),D	; PD+50: saved D
+	LD	(IX+47),C	; PD+47: saved C
+	LD	(IX+48),B	; PD+48: saved B
+	JP	EXITA	; return A to the caller as the function result (saved A)
+
+	END

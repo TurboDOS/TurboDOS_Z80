@@ -1,0 +1,45 @@
+;============================================================================
+; MODULE CONTBL
+;============================================================================
+; Links CONMGR to the console driver (patch points CONAST, ATNCHR, RESCHR,
+; ABTCHR, ECOCHR, PRTCHR, ATNBEL).
+;
+; Segment sizes: DSEG=9 bytes
+; Public symbols:
+;   CONAST  console assignment table (CONTBL)
+;   ATNCHR  attention character (default ^S)
+;   RESCHR  resume character (default ^Q)
+;   ABTCHR  abort character (default ^C)
+;   ECOCHR  echo-toggle character
+;   PRTCHR  printer toggle character (default ^L)
+;   ATNBEL  attention bell character (^G)
+; External references:
+;   CONDRA
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	CONTBL
+	NAME	('CONTBL')
+	PUBLIC	?ORIG?,?UNIT?,CONAST,ATNCHR,RESCHR,ABTCHR
+	PUBLIC	ECOCHR,PRTCHR,ATNBEL
+	EXTRN	CONDRA
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; CONAST - console assignment table (CONTBL)
+CONAST::	DB	00H
+	DW	CONDRA
+; ATNCHR - attention character (default ^S)
+ATNCHR::	DB	13H
+; RESCHR - resume character (default ^Q)
+RESCHR::	DB	11H
+; ABTCHR - abort character (default ^C)
+ABTCHR::	DB	03H
+; ECOCHR - echo-toggle character
+ECOCHR::	DB	10H
+; PRTCHR - printer toggle character (default ^L)
+PRTCHR::	DB	0CH
+; ATNBEL - attention bell character (^G)
+ATNBEL::	DB	07H
+
+	END

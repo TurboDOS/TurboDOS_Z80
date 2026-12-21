@@ -1,0 +1,40 @@
+;============================================================================
+; MODULE AUTLOG
+;============================================================================
+; Automatic log-on routine, used when full log-on security is not wanted
+; (see patch point AUTUSR).
+;
+; Segment sizes: CSEG=15 bytes, DSEG=1 bytes
+; Public symbols:
+;   AUTUSR  user number used by automatic log-on
+;   AUTLOG
+; External references:
+;   CINTRY  common local-user entry: A<>0 = C-function, C = function number; C=00H warm-starts, C=FFH jumps to LC0168 (also the start address of the local user process); other functions are first offered to the local pre-processor, then passed to OCNTRY/OTNTRY
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	AUTLOG
+	NAME	('AUTLOG')
+	PUBLIC	?ORIG?,?UNIT?,AUTUSR,AUTLOG
+	EXTRN	CINTRY
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; AUTUSR - user number used by automatic log-on
+AUTUSR::	DB	0FFH
+	CSEG
+; ----------------------------------------------------------------------
+; AUTLOG
+; Uses: CINTRY
+; ----------------------------------------------------------------------
+AUTLOG::	LD	A,(AUTUSR)
+	INC	A
+	RET	Z
+	DEC	A
+	LD	E,A
+	LD	D,0FFH
+	LD	C,0EH
+	XOR	A
+	JP	CINTRY	; common local-user entry: A<>0 = C-function, C = function number; C=00H warm-starts, C=FFH jumps to LC0168 (also the start address of the local user process); other functions are first offered to the local pre-processor, then passed to OCNTRY/OTNTRY
+
+	END

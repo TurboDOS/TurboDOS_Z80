@@ -1,0 +1,108 @@
+;============================================================================
+; MODULE AUTLOD
+;============================================================================
+; Autoload routine: processes COLDSTRT.AUT and WARMSTRT.AUT command files at
+; cold start / warm start.
+;
+; Segment sizes: CSEG=97 bytes, DSEG=75 bytes
+; Public symbols:
+;   COLDFN  file name loaded by autoload (cold/warm start)
+;   WARMFN  file name loaded by autoload (cold/warm start)
+;   LDCOLD  autoload enable flags (cold/warm)
+;   LDWARM  autoload enable flags (cold/warm)
+;   COLDLD
+;   WARMLD
+;   ALDFCN  T-function 17: Dis/Enable Autoload
+; External references:
+;   CINTRY  common local-user entry: A<>0 = C-function, C = function number; C=00H warm-starts, C=FFH jumps to LC0168 (also the start address of the local user process); other functions are first offered to the local pre-processor, then passed to OCNTRY/OTNTRY
+;   CKCBST
+;   CKDOST
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	AUTLOD
+	NAME	('AUTLOD')
+	PUBLIC	?ORIG?,?UNIT?,COLDFN,WARMFN,LDCOLD,LDWARM
+	PUBLIC	COLDLD,WARMLD,ALDFCN
+	EXTRN	CINTRY,CKCBST,CKDOST
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; COLDFN - file name loaded by autoload (cold/warm start)
+COLDFN::	DB	00H
+	DB	'COLDSTRTAUT'
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H
+; WARMFN - file name loaded by autoload (cold/warm start)
+WARMFN::	DB	00H
+	DB	'WARMSTRTAUT'
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H
+; LDCOLD - autoload enable flags (cold/warm)
+LDCOLD::	DB	0FFH
+; LDWARM - autoload enable flags (cold/warm)
+LDWARM::	DB	0FFH
+LD004A:	DB	00H
+	CSEG
+; ----------------------------------------------------------------------
+; COLDLD
+; ----------------------------------------------------------------------
+COLDLD::	LD	A,(LDCOLD)
+	OR	A
+	RET	Z
+	LD	DE,COLDFN
+	CALL	LC003E
+	RET	NZ
+	LD	HL,LD004A
+	SET	0,(HL)
+	RET
+; ----------------------------------------------------------------------
+; WARMLD
+; Uses: CINTRY, CKCBST, CKDOST
+; ----------------------------------------------------------------------
+WARMLD::	LD	HL,LD004A
+	BIT	0,(HL)
+	RES	0,(HL)
+	LD	A,0FFH
+	RET	NZ
+	BIT	1,(HL)
+	JR	NZ,LC003C
+	CALL	CKDOST
+	JR	NZ,LC003C
+	CALL	CKCBST
+	JR	NZ,LC003C
+	LD	A,(LDWARM)
+	OR	A
+	RET	Z
+	LD	DE,WARMFN
+	CALL	LC003E
+	CPL	
+	RET	Z
+	LD	HL,LD004A
+	SET	1,(HL)
+LC003C:	XOR	A
+	RET
+LC003E:	PUSH	DE
+	LD	DE,0100H
+	LD	C,1AH
+	LD	A,0FFH
+	CALL	CINTRY	; common local-user entry: A<>0 = C-function, C = function number; C=00H warm-starts, C=FFH jumps to LC0168 (also the start address of the local user process); other functions are first offered to the local pre-processor, then passed to OCNTRY/OTNTRY
+	POP	DE
+	LD	C,0FH
+	XOR	A
+	CALL	CINTRY	; common local-user entry: A<>0 = C-function, C = function number; C=00H warm-starts, C=FFH jumps to LC0168 (also the start address of the local user process); other functions are first offered to the local pre-processor, then passed to OCNTRY/OTNTRY
+	OR	A
+	RET
+; ----------------------------------------------------------------------
+; ALDFCN - T-function 17: Dis/Enable Autoload
+; ----------------------------------------------------------------------
+ALDFCN::	LD	HL,LD004A
+	LD	A,(IX+49)	; PD+49: saved E
+	OR	A
+	JR	NZ,LC005E
+	SET	1,(HL)
+	RET
+LC005E:	RES	1,(HL)
+	RET
+
+	END

@@ -1,0 +1,899 @@
+;============================================================================
+; MODULE NETSVC
+;============================================================================
+; Network service routine: services requests arriving from other processors
+; on the network (the "slave" side server).
+;
+; Segment sizes: CSEG=1730 bytes, DSEG=16 bytes, COMMON /?INIT?/=20 bytes
+; Public symbols:
+;   NMBSVC
+;   SLVFN   slave server file name
+;   SVCNIT
+;   SVCERR
+;   SVCMGR
+;   SVCOSC
+; External references:
+;   ALLOC   allocate a memory segment from the dynamic pool (MEMMGR)
+;   ALOCMB
+;   CKTAST  circuit assignment table (NETTBL)
+;   COMPAT  default compatibility flags
+;   CRPROC  create a new process (allocates the process descriptor and stack)
+;   DEALMB
+;   DEALOC  return a memory segment to the dynamic pool
+;   DEXLAT  translate a (drive/unit) id through a 16-entry table; A=index or FFH
+;   DSKAST  disk assignment table (DSKTBL)
+;   FWDREQ
+;   GETTOS
+;   LNKBEG  link node DE at the beginning of the list whose head is at HL
+;   NMBCKT  number of network circuits this processor is connected to
+;   OCNTRY  kernel entry for C-functions (sets the C-function flag in the process descriptor, then falls into the common dispatch path)
+;   OTNTRY  kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+;   QUEAST  queue assignment table (LSTTBL)
+;   RCVREP
+;   RCVREQ
+;   RRRMSG
+;   SETDDF
+;   SETDMA  set the user DMA address
+;   SNDREP
+;   SYSDSK  system disk drive (set by SYSNIT)
+;   UNLINK  unlink a node from a doubly-linked list (HL=node)
+;   XCHGSD
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	NETSVC
+	NAME	('NETSVC')
+	PUBLIC	?ORIG?,?UNIT?,NMBSVC,SLVFN,SVCNIT,SVCERR
+	PUBLIC	SVCMGR,SVCOSC
+	EXTRN	ALLOC,ALOCMB,CKTAST,COMPAT,CRPROC,DEALMB
+	EXTRN	DEALOC,DEXLAT,DSKAST,FWDREQ,GETTOS,LNKBEG
+	EXTRN	NMBCKT,OCNTRY,OTNTRY,QUEAST,RCVREP,RCVREQ
+	EXTRN	RRRMSG,SETDDF,SETDMA,SNDREP,SYSDSK,UNLINK
+	EXTRN	XCHGSD
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+NMBSVC::	DB	02H
+; SLVFN - slave server file name
+SLVFN::	DB	'OSSLAVE SYS'
+LD000C:	DW	LD000C
+	DW	LD000C
+	COMMON	/?INIT?/
+; ----------------------------------------------------------------------
+; SVCNIT
+; Uses: CRPROC, SETDDF
+; ----------------------------------------------------------------------
+SVCNIT::	LD	A,(NMBSVC)
+	OR	A
+	RET	Z
+	LD	B,A
+LI0006:	PUSH	BC
+	LD	DE,SVCMGR
+	CALL	CRPROC	; create a new process (allocates the process descriptor and stack)
+	CALL	SETDDF
+	POP	BC
+	DJNZ	LI0006
+	RET
+	CSEG
+; ----------------------------------------------------------------------
+; SVCERR
+; Uses: GETTOS
+; ----------------------------------------------------------------------
+SVCERR::	CALL	GETTOS
+	LD	SP,HL
+	CALL	LC05F0
+; ----------------------------------------------------------------------
+; SVCMGR
+; Uses: ALLOC, ALOCMB, DEALMB, DEALOC, DEXLAT, FWDREQ, GETTOS, OTNTRY,
+;   RCVREP, RCVREQ, RRRMSG, SETDMA, SNDREP, XCHGSD
+; ----------------------------------------------------------------------
+SVCMGR::	SET	1,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+LC000B:	CALL	LC06AA
+	CALL	RCVREQ
+	PUSH	HL
+	POP	IY
+	LD	A,(IY+4)
+	CP	0CH
+	JP	Z,LC00DA
+	PUSH	DE
+	LD	DE,LC019E
+	LD	C,7
+	CALL	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+	LD	DE,LC0183
+	LD	C,8
+	CALL	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+	POP	DE
+	RES	5,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	RES	7,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	LD	A,(IY+22)
+	BIT	7,A
+	JR	Z,LC0049
+	SET	5,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	BIT	6,A
+	JR	Z,LC0049
+	SET	7,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+LC0049:	BIT	5,A
+	PUSH	AF
+	AND	1FH
+	LD	(IX+64),A
+	SET	4,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	POP	AF
+	JR	Z,LC006E
+	RES	4,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	LD	A,(IY+16)
+	OR	A
+	JR	Z,LC00A4
+	CP	17H
+	JR	Z,LC0076
+	CP	18H
+	JR	Z,LC0076
+	CP	21H	; '!'
+	JR	Z,LC0076
+LC006E:	PUSH	DE
+	CALL	LC052C
+	POP	DE
+	OR	A
+	JR	Z,LC0099
+LC0076:	LD	A,(NMBCKT)	; number of network circuits this processor is connected to
+	LD	B,A
+	LD	HL,CKTAST	; circuit assignment table (NETTBL)
+LC007D:	LD	A,(HL)
+	INC	HL
+	CP	(IY+5)
+	JR	NZ,LC008A
+	LD	A,(HL)
+	CP	(IY+6)
+	JR	Z,LC00A4
+LC008A:	INC	HL
+	INC	HL
+	INC	HL
+	DJNZ	LC007D
+	RES	2,(IX+91)
+	CALL	FWDREQ
+	JP	LC018F
+LC0099:	LD	(IY+15),0FFH
+	LD	(IY+20),0FFH
+	JP	LC018F
+LC00A4:	LD	A,(IY+16)
+	BIT	4,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	JR	Z,LC00B4
+	LD	HL,LC0214
+	CP	30H	; '0'
+	JR	LC00B9
+LC00B4:	LD	HL,LC0274
+	CP	32H	; '2'
+LC00B9:	JR	NC,LC00D4
+	LD	C,A
+	LD	B,0
+	ADD	HL,BC
+	ADD	HL,BC
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	A,B
+	OR	C
+	JR	Z,LC00D4
+	LD	A,B
+	OR	A
+	JR	Z,LC00D1
+	LD	HL,LC00D4
+	PUSH	HL
+	PUSH	BC
+	RET
+LC00D1:	CALL	LC04DA
+LC00D4:	CALL	LC01F2
+	JP	LC018F
+LC00DA:	LD	L,(IY+8)
+	LD	H,(IY+9)
+	LD	(IY+10),L
+	LD	(IY+11),H
+	CALL	LC052C
+	OR	A
+	JP	Z,LC0177
+	LD	DE,0
+	LD	C,7
+	CALL	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+	LD	DE,0
+	LD	C,8
+	CALL	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+	LD	A,(COMPAT)	; default compatibility flags
+	LD	(IX+93),A
+	LD	(IX+64),0
+	SET	4,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	CALL	LC06BB
+	LD	A,H
+	OR	L
+	JR	NZ,LC014D
+	LD	HL,0024H
+	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
+	OR	A
+	JR	NZ,LC016D
+	LD	(IX+108),L
+	LD	(IX+109),H
+	PUSH	HL
+	LD	A,(SYSDSK)	; system disk drive (set by SYSNIT)
+	INC	A
+	LD	(HL),A
+	INC	HL
+	EX	DE,HL
+	LD	HL,SLVFN
+	LD	BC,000BH
+	LDIR	
+	XOR	A
+	LD	(DE),A
+	POP	DE
+	LD	HL,6
+	ADD	HL,DE
+	SET	7,(HL)
+	INC	HL
+	INC	HL
+	LD	C,(IY+15)
+	LD	(HL),C
+	LD	HL,0020H
+	ADD	HL,DE
+	LD	(HL),A
+	LD	C,0FH
+	CALL	SVCOSC
+	OR	A
+	JR	NZ,LC016D
+LC014D:	CALL	LC06A1
+	EX	DE,HL
+	CALL	SETDMA	; set the user DMA address
+	CALL	LC06BB
+	EX	DE,HL
+	PUSH	DE
+	LD	C,14H
+	CALL	SVCOSC
+	POP	DE
+	OR	A
+	JR	NZ,LC0168
+	LD	(IY+4),8BH
+	JR	LC018F
+LC0168:	LD	C,10H
+	CALL	SVCOSC
+LC016D:	CALL	LC05F0
+	RES	4,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	CALL	LC02D8
+LC0177:	LD	A,(SYSDSK)	; system disk drive (set by SYSNIT)
+	LD	(IY+15),A
+	LD	(IY+4),0CH
+	JR	LC018F
+LC0183:	CALL	GETTOS
+	LD	SP,HL
+	LD	(IY+4),0BH
+	LD	(IY+14),0
+LC018F:	CALL	LC05F0
+	CALL	XCHGSD
+	PUSH	IY
+	POP	DE
+	CALL	SNDREP
+	JP	LC000B
+LC019E:	CALL	ALOCMB
+	EX	DE,HL
+	PUSH	IY
+	POP	HL
+	PUSH	IY
+	PUSH	DE
+	POP	IY
+	LD	BC,000EH
+	LDIR	
+	LD	(IY+14),0
+	LD	(IY+4),14H
+	PUSH	IY
+	POP	HL
+	LD	DE,000FH
+	ADD	HL,DE
+	EX	DE,HL
+	PUSH	IX
+	POP	HL
+	LD	BC,8
+	LDIR	
+	LD	A,(IX+45)
+	LD	(DE),A
+	CALL	XCHGSD
+	PUSH	HL
+	PUSH	DE
+	PUSH	IY
+	POP	DE
+	CALL	SNDREP
+	POP	DE
+	POP	HL
+	OR	A
+	JR	NZ,LC01EF
+	LD	C,(IX+45)
+	CALL	RCVREP
+	OR	A
+	JR	NZ,LC01EF
+	EX	DE,HL
+	LD	HL,000FH
+	ADD	HL,DE
+	LD	A,(HL)
+	PUSH	AF
+	CALL	DEALMB
+	POP	AF
+LC01EF:	POP	IY
+	RET
+LC01F2:	LD	(IY+4),13H
+	BIT	5,(IY+14)
+	JR	Z,LC0204
+	LD	A,(IY+4)
+	ADD	A,25H
+	LD	(IY+4),A
+LC0204:	BIT	6,(IY+14)
+	JP	Z,LC0213
+	LD	A,(IY+4)
+	ADD	A,80H
+	LD	(IY+4),A
+LC0213:	RET
+LC0214:	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DW	LC04C0
+	DW	LC04C0
+	DW	LC03E6
+	DW	LC03E6
+	DW	LC04C0
+	DW	LC03FB
+	DW	LC0457
+	DW	LC04C0
+	DW	LC04C0
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DW	LC04C0
+	DB	00H,00H,00H,00H
+	DW	LC03FB
+	DW	LC0457
+	DW	LC04C0
+	DW	LC04C0
+	DB	00H,00H,00H,00H,00H,00H
+	DW	LC0457
+	DB	00H,00H
+	DW	LC04B3
+	DW	LC04B3
+	DB	00H,00H,00H,00H,00H,00H,00H,00H
+LC0274:	DW	LC02D8
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	0FFH,00H,0FFH,00H,0FFH,00H,00H,00H,00H,00H,00H,00H
+	DW	LC0307
+	DB	00H,00H,00H,00H,00H,00H,0FFH,00H,0FFH,00H,0FFH,00H,00H,00H,0FFH,00H
+	DB	0FFH,00H,0FFH,00H,0FFH,00H,00H,00H,00H,00H,0FFH,00H
+	DW	LC0363
+	DB	00H,00H
+	DW	LC03A5
+	DB	0FFH,00H,0FFH,00H,0FFH,00H,0FFH,00H,0FFH,00H,0FFH,00H,0FFH,00H,0FFH,00H
+	DB	0FFH,00H,0FFH,00H,00H,00H
+	DW	LC04C0
+	DW	LC04C0
+	DW	LC04C0
+	DW	LC04C0
+	DW	LC04C0
+	DW	LC04C0
+LC02D8:	LD	A,(IY+7)
+	INC	A
+	JR	Z,LC02E5
+	CALL	LC0569
+	OR	A
+	RET	Z
+	JR	LC02EF
+LC02E5:	CALL	LC0570
+	OR	A
+	RET	Z
+	LD	C,1CH
+	CALL	SVCOSC
+LC02EF:	LD	C,0
+	CALL	SVCOSC
+	CALL	LC06BB
+	LD	A,H
+	OR	L
+	CALL	NZ,DEALOC	; return a memory segment to the dynamic pool
+	CALL	LC06B4
+	CALL	DEALOC	; return a memory segment to the dynamic pool
+	CALL	LC06AA
+	JR	LC02D8
+LC0307:	CALL	LC049A
+	JP	NZ,LC04AC
+	CALL	LC01F2
+	SET	2,(IY+14)
+	SET	4,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	SET	7,(IY+29)
+	LD	(IY+35),0
+	LD	(IY+16),0FH
+	CALL	LC04C0
+	OR	A
+	JR	NZ,LC0357
+	LD	(IY+55),A
+LC032D:	LD	(IY+16),14H
+	CALL	LC04C0
+	OR	A
+	JR	NZ,LC0349
+	CALL	XCHGSD
+	PUSH	IY
+	POP	DE
+	CALL	SNDREP
+	OR	A
+	JP	NZ,SVCERR
+	CALL	XCHGSD
+	JR	LC032D
+LC0349:	PUSH	AF
+	LD	(IY+16),10H
+	CALL	LC04C0
+	POP	AF
+	DEC	A
+	JR	Z,LC0357
+	LD	A,0FFH
+LC0357:	LD	(IY+15),A
+	RES	6,(IY+14)
+	RES	2,(IY+14)
+	RET
+LC0363:	LD	C,(IY+21)
+	LD	B,0
+	LD	HL,QUEAST	; queue assignment table (LSTTBL)
+	ADD	HL,BC
+	ADD	HL,BC
+	ADD	HL,BC
+	LD	A,(HL)
+	INC	A
+	JR	Z,LC03A0
+	LD	E,(IY+37)
+	LD	D,(IY+38)
+	LD	A,(NMBCKT)	; number of network circuits this processor is connected to
+	LD	B,A
+	LD	HL,CKTAST	; circuit assignment table (NETTBL)
+LC037F:	LD	A,(HL)
+	INC	HL
+	CP	E
+	JR	NZ,LC0386
+	LD	A,(HL)
+	CP	D
+LC0386:	INC	HL
+	INC	HL
+	INC	HL
+	JR	Z,LC039D
+	DJNZ	LC037F
+	LD	C,(IY+23)
+	DEC	C
+	LD	HL,DSKAST	; disk assignment table (DSKTBL)
+	CALL	DEXLAT	; translate a (drive/unit) id through a 16-entry table; A=index or FFH
+	INC	A
+	JR	Z,LC03A0
+	LD	(IY+23),A
+LC039D:	JP	LC04C0
+LC03A0:	LD	(IY+15),0FFH
+	RET
+LC03A5:	LD	A,(IY+19)
+	INC	A
+	BIT	7,(IX+91)
+	JR	Z,LC03B4
+	CP	(IX+60)
+	JR	Z,LC03BE
+LC03B4:	LD	D,A
+	LD	E,0
+	LD	B,0FFH
+	LD	C,1BH
+	CALL	SVCOSC
+LC03BE:	LD	A,(IY+18)
+	LD	C,1CH
+	INC	A
+	JP	Z,SVCOSC
+	LD	C,1FH
+	DEC	A
+	JP	Z,SVCOSC
+	PUSH	AF
+	CALL	LC0692
+	EX	DE,HL
+	POP	AF
+	LD	B,A
+LC03D4:	LD	E,(HL)
+	INC	HL
+	PUSH	BC
+	PUSH	HL
+	LD	C,5
+	SET	4,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	CALL	SVCOSC
+	POP	HL
+	POP	BC
+	DJNZ	LC03D4
+	RET
+LC03E6:	CALL	LC069C
+	LD	HL,000FH
+	ADD	HL,DE
+	LD	A,(HL)
+	LD	(IX+61),A
+	CALL	LC04C0
+	INC	A
+	RET	NZ
+	RES	6,(IY+14)
+	RET
+LC03FB:	CALL	LC049A
+	JP	NZ,LC04AC
+	LD	C,(IY+56)
+	PUSH	BC
+	LD	C,(IY+57)
+	LD	B,(IY+58)
+	PUSH	BC
+	CALL	LC01F2
+	SET	2,(IY+14)
+	LD	B,(IY+17)
+	INC	B
+LC0417:	PUSH	BC
+	CALL	LC04C0
+	POP	BC
+	OR	A
+	JR	NZ,LC0443
+	DEC	B
+	JR	Z,LC0447
+	PUSH	BC
+	CALL	XCHGSD
+	PUSH	IY
+	POP	DE
+	CALL	SNDREP
+	OR	A
+	JP	NZ,SVCERR
+	CALL	XCHGSD
+	POP	BC
+	INC	(IY+56)
+	JR	NZ,LC0417
+	INC	(IY+57)
+	JR	NZ,LC0417
+	INC	(IY+58)
+	JR	LC0417
+LC0443:	RES	6,(IY+14)
+LC0447:	RES	2,(IY+14)
+	POP	BC
+	LD	(IY+58),B
+	LD	(IY+57),C
+	POP	BC
+	LD	(IY+56),C
+	RET
+LC0457:	CALL	LC049A
+	JP	NZ,LC04AC
+	PUSH	DE
+	CALL	LC04C0
+	POP	HL
+	BIT	2,(IY+14)
+	RET	Z
+	OR	A
+	JR	NZ,LC047E
+	PUSH	HL
+	PUSH	IY
+	POP	DE
+	CALL	DEALMB
+	POP	HL
+	CALL	RRRMSG
+	OR	A
+	JP	NZ,SVCERR
+	PUSH	HL
+	POP	IY
+	JR	LC0457
+LC047E:	CALL	RRRMSG
+	OR	A
+	JP	NZ,SVCERR
+	EX	DE,HL
+	PUSH	HL
+	LD	HL,000EH
+	ADD	HL,DE
+	BIT	2,(HL)
+	PUSH	AF
+	CALL	DEALMB
+	POP	AF
+	POP	HL
+	JR	NZ,LC047E
+	RES	2,(IY+14)
+	RET
+LC049A:	LD	C,(IY+23)
+	DEC	C
+	LD	B,0
+	LD	HL,DSKAST	; disk assignment table (DSKTBL)
+	ADD	HL,BC
+	ADD	HL,BC
+	ADD	HL,BC
+	LD	A,(HL)
+	INC	A
+	RET	Z
+	BIT	7,(HL)
+	RET
+LC04AC:	SET	2,(IX+91)
+	JP	FWDREQ
+LC04B3:	LD	A,(IY+17)
+	LD	(IX+94),A
+	CALL	LC04C0
+	LD	(IX+94),B
+	RET
+LC04C0:	CALL	LC069C
+	LD	(IX+77),E
+	LD	(IX+78),D
+	LD	HL,0024H
+	ADD	HL,DE
+	LD	A,(HL)
+	LD	(IX+93),A
+	CALL	LC068A
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+LC04DA:	CALL	LC0692
+	EX	DE,HL
+	CALL	SETDMA	; set the user DMA address
+	CALL	LC068A
+	INC	HL
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+	CALL	SVCOSC
+	PUSH	HL
+	PUSH	BC
+	CALL	LC068A
+	LD	(HL),A
+	INC	HL
+	POP	BC
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	INC	HL
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	POP	DE
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	RET
+; ----------------------------------------------------------------------
+; SVCOSC
+; Uses: ALLOC, LNKBEG, OCNTRY, OTNTRY, UNLINK
+; ----------------------------------------------------------------------
+SVCOSC::	LD	A,(IY+10)
+	LD	(IX+99),A
+	LD	A,(IY+11)
+	LD	(IX+100),A
+	LD	A,(IY+12)
+	LD	(IX+101),A
+	LD	A,(IY+13)
+	INC	A
+	LD	(IX+102),A
+	BIT	4,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	JP	NZ,OCNTRY	; kernel entry for C-functions (sets the C-function flag in the process descriptor, then falls into the common dispatch path)
+	JP	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+LC052C:	CALL	LC0569
+	OR	A
+	RET	NZ
+	LD	HL,001BH
+	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
+	INC	A
+	RET	Z
+	CALL	LC06AD
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	A,(IY+8)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IY+9)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IY+10)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IY+11)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IY+12)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IY+13)
+	LD	(HL),A
+	INC	HL
+	PUSH	HL
+	LD	B,11H
+LC0561:	LD	(HL),0
+	INC	HL
+	DJNZ	LC0561
+	POP	HL
+	JR	LC0599
+LC0569:	CALL	LC0659
+	OR	A
+	RET	Z
+	JR	LC058F
+LC0570:	LD	HL,LD000C
+LC0573:	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	HL,LD000C
+	XOR	A
+	SBC	HL,DE
+	RET	Z
+	LD	HL,4
+	ADD	HL,DE
+	LD	A,(IY+8)
+	CP	(HL)
+	JR	NZ,LC058C
+	INC	HL
+	LD	A,(IY+9)
+	CP	(HL)
+LC058C:	EX	DE,HL
+	JR	NZ,LC0573
+LC058F:	CALL	LC06AD
+	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	LD	HL,000AH
+	ADD	HL,DE
+LC0599:	LD	A,(HL)
+	LD	(IX+91),A
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+60),A
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+89),A
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+90),A
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+73),A
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+74),A
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+75),A
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+83),A
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+84),A
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+97),A
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+98),A
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+79),A
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+80),A
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+81),A
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+82),A
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+108),A
+	INC	HL
+	LD	A,(HL)
+	LD	(IX+109),A
+	LD	A,0FFH
+	RET
+LC05F0:	CALL	LC06B4
+	LD	A,H
+	OR	L
+	RET	Z
+	PUSH	HL
+	LD	DE,000AH
+	ADD	HL,DE
+	LD	A,(IX+91)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IX+60)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IX+89)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IX+90)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IX+73)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IX+74)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IX+75)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IX+83)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IX+84)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IX+97)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IX+98)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IX+79)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IX+80)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IX+81)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IX+82)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IX+108)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IX+109)
+	LD	(HL),A
+	CALL	LC06AA
+	POP	DE
+	LD	HL,LD000C
+	JP	LNKBEG	; link node DE at the beginning of the list whose head is at HL
+LC0659:	LD	HL,LD000C
+LC065C:	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	HL,LD000C
+	XOR	A
+	SBC	HL,DE
+	RET	Z
+	PUSH	DE
+	LD	HL,6
+	ADD	HL,DE
+	LD	A,(IY+10)
+	CP	(HL)
+	JR	NZ,LC0684
+	INC	HL
+	LD	A,(IY+11)
+	CP	(HL)
+	JR	NZ,LC0684
+	INC	HL
+	LD	A,(IY+12)
+	CP	(HL)
+	JR	NZ,LC0684
+	INC	HL
+	LD	A,(IY+13)
+	CP	(HL)
+LC0684:	POP	HL
+	JR	NZ,LC065C
+	LD	A,0FFH
+	RET
+LC068A:	LD	BC,000FH
+	CALL	LC06A4
+	EX	DE,HL
+	RET
+LC0692:	LD	BC,003CH
+	LD	A,(IY+14)
+	AND	28H
+	JR	NZ,LC06A4
+LC069C:	LD	BC,0017H
+	JR	LC06A4
+LC06A1:	LD	BC,000FH
+LC06A4:	PUSH	IY
+	POP	HL
+	ADD	HL,BC
+	EX	DE,HL
+	RET
+LC06AA:	LD	HL,0
+LC06AD:	LD	(IX+103),L
+	LD	(IX+104),H
+	RET
+LC06B4:	LD	L,(IX+103)
+	LD	H,(IX+104)
+	RET
+LC06BB:	LD	L,(IX+108)
+	LD	H,(IX+109)
+	RET
+
+	END

@@ -1,0 +1,31 @@
+;============================================================================
+; MODULE DSKTBL
+;============================================================================
+; Table defining drives A-P as local or remote disk drives (patch point
+; DSKAST).
+;
+; Segment sizes: DSEG=48 bytes
+; Public symbols:
+;   DSKAST  disk assignment table (DSKTBL)
+; External references:
+;   DSKDRA
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	DSKTBL
+	NAME	('DSKTBL')
+	PUBLIC	?ORIG?,?UNIT?,DSKAST
+	EXTRN	DSKDRA
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; DSKAST - disk assignment table (DSKTBL)
+DSKAST::	DB	00H
+	DW	DSKDRA
+	DB	01H
+	DW	DSKDRA
+	DB	0FFH,00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH
+	DB	00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H
+	DB	00H,0FFH,00H,00H,0FFH,00H,00H,0FFH,00H,00H
+
+	END

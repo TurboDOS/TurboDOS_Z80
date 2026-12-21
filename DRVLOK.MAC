@@ -1,0 +1,133 @@
+;============================================================================
+; MODULE DRVLOK
+;============================================================================
+; Drive interlock (lock/free drive) routines.
+;
+; Segment sizes: CSEG=175 bytes, DSEG=2 bytes
+; Public symbols:
+;   LFDFCN  T-function 25: Lock/Unlock Drive
+;   FREDRV
+;   CKDRVL
+; External references:
+;   CALCBV  compute bit vector: HL = 1 << (A and 0FH)
+;   CKOPND
+;   EXITA   return A to the caller as the function result (saved A)
+;   GETXDR
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	DRVLOK
+	NAME	('DRVLOK')
+	PUBLIC	?ORIG?,?UNIT?,LFDFCN,FREDRV,CKDRVL
+	EXTRN	CALCBV,CKOPND,EXITA,GETXDR
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+LD0000:	DB	00H,00H
+	CSEG
+; ----------------------------------------------------------------------
+; LFDFCN - T-function 25: Lock/Unlock Drive
+; Uses: CKOPND, EXITA
+; ----------------------------------------------------------------------
+LFDFCN::	LD	A,(IX+50)	; PD+50: saved D
+	OR	A
+	JR	Z,LC0035
+	CALL	LC0064
+	RET	NZ
+	LD	A,(IX+49)	; PD+49: saved E
+	CALL	CKOPND
+	OR	A
+	JP	NZ,EXITA	; return A to the caller as the function result (saved A)
+	LD	A,(IX+49)	; PD+49: saved E
+	CALL	CKDRVL
+	JP	NZ,EXITA	; return A to the caller as the function result (saved A)
+	LD	A,(IX+83)
+	OR	E
+	LD	(IX+83),A
+	LD	A,(IX+84)
+	OR	D
+	LD	(IX+84),A
+	LD	A,L
+	OR	E
+	LD	L,A
+	LD	A,H
+	OR	D
+	LD	H,A
+	LD	(LD0000),HL
+	RET
+LC0035:	CALL	LC0064
+	JR	NZ,LC0045
+	LD	A,(IX+49)	; PD+49: saved E
+	CALL	CKDRVL
+	OR	A
+	CALL	NZ,EXITA	; return A to the caller as the function result (saved A)
+	RET
+LC0045:	LD	A,E
+	CPL	
+	AND	(IX+83)
+	LD	(IX+83),A
+	LD	A,D
+	CPL	
+	AND	(IX+84)
+	LD	(IX+84),A
+	LD	HL,(LD0000)
+	LD	A,E
+	CPL	
+	AND	L
+	LD	L,A
+	LD	A,D
+	CPL	
+	AND	H
+	LD	H,A
+	LD	(LD0000),HL
+	RET
+LC0064:	LD	A,(IX+49)	; PD+49: saved E
+	CALL	LC00A9
+	EX	DE,HL
+	LD	A,E
+	AND	(IX+83)
+	LD	C,A
+	LD	A,D
+	AND	(IX+84)
+	OR	C
+	RET
+; ----------------------------------------------------------------------
+; FREDRV
+; ----------------------------------------------------------------------
+FREDRV::	LD	HL,(LD0000)
+	CALL	LC009B
+	LD	(LD0000),BC
+	XOR	A
+	LD	(IX+83),A
+	LD	(IX+84),A
+	RET
+; ----------------------------------------------------------------------
+; CKDRVL
+; Uses: CALCBV, GETXDR
+; ----------------------------------------------------------------------
+CKDRVL::	CALL	LC00A9
+	CALL	LC009B
+	LD	HL,(LD0000)
+	LD	A,L
+	AND	C
+	LD	C,A
+	LD	A,H
+	AND	B
+	OR	C
+	RET	Z
+	LD	A,0FFH
+	RET
+LC009B:	EX	DE,HL
+	LD	A,(IX+83)
+	CPL	
+	AND	E
+	LD	C,A
+	LD	A,(IX+84)
+	CPL	
+	AND	D
+	LD	B,A
+	RET
+LC00A9:	CALL	GETXDR
+	JP	CALCBV	; compute bit vector: HL = 1 << (A and 0FH)
+
+	END

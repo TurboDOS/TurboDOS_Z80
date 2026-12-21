@@ -1,0 +1,248 @@
+;============================================================================
+; MODULE DOMGR
+;============================================================================
+; Do-file manager: takes console input from a do-file when one is active.
+;
+; Segment sizes: CSEG=381 bytes, DSEG=9 bytes
+; Public symbols:
+;   DOCONI
+;   ADFFCN  T-function 16: Activate Do-File
+;   CKDOST
+; External references:
+;   ALLOC   allocate a memory segment from the dynamic pool (MEMMGR)
+;   CLRCLB
+;   DEALOC  return a memory segment to the dynamic pool
+;   EXITA   return A to the caller as the function result (saved A)
+;   GETDMA  get the user DMA address (saved process descriptor field)
+;   GETFA   get the caller's DE register (file/FCB address) from the saved registers
+;   LNKBEG  link node DE at the beginning of the list whose head is at HL
+;   SAVCLB
+;   SETCBF
+;   SETDMA  set the user DMA address
+;   UNLINK  unlink a node from a doubly-linked list (HL=node)
+;   XCNTRY  recursive (kernel-internal) entry for C-functions: preserves and restores the caller's saved registers and flag
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	DOMGR
+	NAME	('DOMGR')
+	PUBLIC	?ORIG?,?UNIT?,DOCONI,ADFFCN,CKDOST
+	EXTRN	ALLOC,CLRCLB,DEALOC,EXITA,GETDMA,GETFA
+	EXTRN	LNKBEG,SAVCLB,SETCBF,SETDMA,UNLINK,XCNTRY
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+LD0000:	DW	LD0000
+	DW	LD0000
+LD0004:	DB	00H,00H
+LD0006:	DB	00H,00H
+LD0008:	DB	00H
+	CSEG
+; ----------------------------------------------------------------------
+; DOCONI
+; Uses: GETDMA, SETCBF, SETDMA, UNLINK, XCNTRY
+; ----------------------------------------------------------------------
+DOCONI::	LD	HL,(LD0006)
+	DEC	(HL)
+	JR	NZ,LC0051
+	PUSH	HL
+	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+	EX	(SP),HL
+	INC	HL
+	CALL	SETDMA	; set the user DMA address
+	LD	C,(IX+64)
+	LD	B,(IX+94)
+	PUSH	BC
+	LD	A,(LD0008)
+	LD	(IX+64),A
+	LD	(IX+94),0
+	LD	C,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	PUSH	BC
+	RES	0,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	LD	DE,(LD0004)
+	LD	C,14H
+	CALL	XCNTRY	; recursive (kernel-internal) entry for C-functions: preserves and restores the caller's saved registers and flag
+	POP	BC
+	BIT	0,C
+	JR	Z,LC003A
+	SET	0,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+LC003A:	POP	BC
+	LD	(IX+94),B
+	LD	(IX+64),C
+	POP	HL
+	CALL	SETDMA	; set the user DMA address
+	LD	HL,(LD0006)
+	LD	(HL),80H
+	OR	A
+	JR	Z,LC0051
+	INC	HL
+	LD	(HL),1AH
+	DEC	HL
+LC0051:	LD	A,81H
+	SUB	(HL)
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	LD	A,(HL)
+	CP	0AH
+	JR	Z,DOCONI
+	CP	1AH
+	RET	NZ
+	CALL	LC0124
+	CALL	LC0167
+	JR	Z,LC0077
+	CALL	LC007D
+	LD	(LD0006),HL
+	LD	HL,(LD0000)
+	CALL	LC007D
+	LD	(LD0004),HL
+LC0077:	CALL	SETCBF
+	LD	A,0DH
+	RET
+LC007D:	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	INC	DE
+	INC	DE
+	INC	DE
+	INC	DE
+	EX	DE,HL
+	RET
+; ----------------------------------------------------------------------
+; ADFFCN - T-function 16: Activate Do-File
+; Uses: ALLOC, CLRCLB, DEALOC, EXITA, GETFA, LNKBEG, SAVCLB, UNLINK,
+;   XCNTRY
+; ----------------------------------------------------------------------
+ADFFCN::	CALL	GETFA	; get the caller's DE register (file/FCB address) from the saved registers
+	LD	A,H
+	OR	L
+	JR	Z,LC0102
+	LD	A,(IX+64)
+	LD	(LD0008),A
+	CALL	SAVCLB
+	JR	NZ,LC00E3
+	LD	HL,(LD0004)
+	LD	A,H
+	OR	L
+	JR	Z,LC00AB
+	CALL	LC00EE
+	LD	HL,(LD0006)
+	CALL	LC00EE
+	CALL	LC0173
+LC00AB:	LD	HL,0085H
+	CALL	LC00F9
+	JR	NZ,LC00E3
+	LD	(LD0006),HL
+	LD	(HL),1
+	LD	HL,0029H
+	CALL	LC00F9
+	JR	NZ,LC00E3
+	LD	(LD0004),HL
+	EX	DE,HL
+	CALL	GETFA	; get the caller's DE register (file/FCB address) from the saved registers
+	LD	BC,000CH
+	PUSH	DE
+	LDIR	
+	LD	(DE),A
+	LD	HL,0014H
+	ADD	HL,DE
+	LD	(HL),A
+	POP	DE
+	LD	HL,0024H
+	ADD	HL,DE
+	LD	(HL),A
+	PUSH	HL
+	LD	C,0FH
+	CALL	XCNTRY	; recursive (kernel-internal) entry for C-functions: preserves and restores the caller's saved registers and flag
+	POP	HL
+	DEC	(HL)
+	OR	A
+	RET	Z
+LC00E3:	CALL	LC0102
+	CALL	CLRCLB
+	LD	A,0FFH
+	JP	EXITA	; return A to the caller as the function result (saved A)
+LC00EE:	EX	DE,HL
+	DEC	DE
+	DEC	DE
+	DEC	DE
+	DEC	DE
+	LD	HL,LD0000
+	JP	LNKBEG	; link node DE at the beginning of the list whose head is at HL
+LC00F9:	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	OR	A
+	RET
+LC0102:	CALL	LC0124
+LC0105:	CALL	LC0167
+	RET	Z
+	CALL	LC011D
+	LD	HL,(LD0000)
+	PUSH	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	CALL	LC0142
+	POP	HL
+	CALL	LC011D
+	JR	LC0105
+LC011D:	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	EX	DE,HL
+	JP	DEALOC	; return a memory segment to the dynamic pool
+LC0124:	LD	HL,(LD0004)
+	LD	A,H
+	OR	L
+	JR	Z,LC0131
+	CALL	LC0142
+	CALL	LC013B
+LC0131:	LD	HL,(LD0006)
+	LD	A,H
+	OR	L
+	CALL	NZ,LC013B
+	JR	LC0173
+LC013B:	DEC	HL
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	JP	DEALOC	; return a memory segment to the dynamic pool
+LC0142:	PUSH	HL
+	EX	DE,HL
+	LD	HL,0024H
+	ADD	HL,DE
+	LD	A,(HL)
+	OR	A
+	JR	Z,LC015F
+	LD	A,(IX+64)
+	PUSH	AF
+	LD	A,(LD0008)
+	LD	(IX+64),A
+	LD	C,10H
+	CALL	XCNTRY	; recursive (kernel-internal) entry for C-functions: preserves and restores the caller's saved registers and flag
+	POP	AF
+	LD	(IX+64),A
+LC015F:	POP	HL
+	RET
+; ----------------------------------------------------------------------
+; CKDOST
+; ----------------------------------------------------------------------
+CKDOST::	LD	HL,(LD0004)
+	LD	A,H
+	OR	L
+	RET
+LC0167:	LD	HL,LD0000
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	DEC	HL
+	OR	A
+	SBC	HL,DE
+	EX	DE,HL
+	RET
+LC0173:	LD	HL,0
+	LD	(LD0004),HL
+	LD	(LD0006),HL
+	RET
+
+	END

@@ -1,0 +1,95 @@
+;============================================================================
+; MODULE RTCMGR
+;============================================================================
+; Real-time clock manager: keeps the system date and time (SECS, MINS,
+; HOURS, JDATE).
+;
+; Segment sizes: CSEG=89 bytes, DSEG=5 bytes
+; Public symbols:
+;   SECS    real-time clock fields
+;   MINS    real-time clock fields
+;   HOURS   real-time clock fields
+;   JDATE   Julian date (days since 1 Jan 1978)
+;   SDTFCN  T-function 9: Set Date and Time
+;   RDTFCN  T-function 10: Get Date and Time
+;   RTCSEC  signal one elapsed second to the real-time clock manager
+; External references:
+;   GETDER  get the caller's saved DE register (same entry as GETFA)
+;   GETHLR  get the caller's saved HL register
+;   RETHLR  store HL as the caller's returned HL
+;   TICCNT
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	RTCMGR
+	NAME	('RTCMGR')
+	PUBLIC	?ORIG?,?UNIT?,SECS,MINS,HOURS,JDATE
+	PUBLIC	SDTFCN,RDTFCN,RTCSEC
+	EXTRN	GETDER,GETHLR,RETHLR,TICCNT
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; SECS - real-time clock fields
+SECS::	DB	00H
+; MINS - real-time clock fields
+MINS::	DB	00H
+; HOURS - real-time clock fields
+HOURS::	DB	00H
+; JDATE - Julian date (days since 1 Jan 1978)
+JDATE::	DB	01H,80H
+	CSEG
+; ----------------------------------------------------------------------
+; SDTFCN - T-function 9: Set Date and Time
+; Uses: GETDER, GETHLR
+; ----------------------------------------------------------------------
+SDTFCN::	CALL	GETHLR	; get the caller's saved HL register
+	LD	(JDATE),HL
+	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	LD	(MINS),HL
+	LD	A,(IX+48)	; PD+48: saved B
+	LD	(SECS),A
+	RET
+; ----------------------------------------------------------------------
+; RDTFCN - T-function 10: Get Date and Time
+; Uses: RETHLR
+; ----------------------------------------------------------------------
+RDTFCN::	LD	HL,(JDATE)
+	CALL	RETHLR	; store HL as the caller's returned HL
+	LD	HL,(MINS)
+	LD	(IX+49),L	; PD+49: saved E
+	LD	(IX+50),H	; PD+50: saved D
+	LD	A,(SECS)
+	LD	(IX+48),A	; PD+48: saved B
+	LD	A,(TICCNT)
+	LD	(IX+47),A	; PD+47: saved C
+	RET
+; ----------------------------------------------------------------------
+; RTCSEC - signal one elapsed second to the real-time clock manager
+; ----------------------------------------------------------------------
+RTCSEC::	LD	HL,SECS
+	INC	(HL)
+	LD	A,(HL)
+	CP	3CH	; '<'
+	RET	C
+	LD	(HL),0
+	INC	HL
+	INC	(HL)
+	LD	A,(HL)
+	CP	3CH	; '<'
+	RET	C
+	LD	(HL),0
+	INC	HL
+	INC	(HL)
+	LD	A,(HL)
+	CP	18H
+	RET	C
+	LD	(HL),0
+	LD	DE,(JDATE)
+	LD	HL,8001H
+	SBC	HL,DE
+	RET	Z
+	INC	DE
+	LD	(JDATE),DE
+	RET
+
+	END

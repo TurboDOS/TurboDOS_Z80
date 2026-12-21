@@ -1,0 +1,122 @@
+;============================================================================
+; MODULE FLUSHR
+;============================================================================
+; Periodic disk-buffer flusher (use in a network master instead of SGLUSR).
+;
+; Segment sizes: CSEG=143 bytes, DSEG=20 bytes, COMMON /?INIT?/=12 bytes
+; Public symbols:
+;   BFLDLY  buffer flush delay in ticks (default 012CH = 300, about 5 s at 60 ticks/s)
+;   BFLNIT
+; External references:
+;   CALCBV  compute bit vector: HL = 1 << (A and 0FH)
+;   CRPROC  create a new process (allocates the process descriptor and stack)
+;   DSKAST  disk assignment table (DSKTBL)
+;   DSTPT
+;   OTNTRY  kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	FLUSHR
+	NAME	('FLUSHR')
+	PUBLIC	?ORIG?,?UNIT?,BFLDLY,BFLNIT
+	EXTRN	CALCBV,CRPROC,DSKAST,DSTPT,OTNTRY
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; BFLDLY - buffer flush delay in ticks (default 012CH = 300, about 5 s at 60 ticks/s)
+BFLDLY::	DB	2CH,01H
+LD0002:	DB	03H
+LD0003:	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+LD0010:	DB	00H,00H
+LD0012:	DB	00H,00H
+	COMMON	/?INIT?/
+; ----------------------------------------------------------------------
+; BFLNIT
+; Uses: CRPROC
+; ----------------------------------------------------------------------
+BFLNIT::	LD	HL,(BFLDLY)
+	LD	A,H
+	OR	L
+	RET	Z
+	LD	DE,LC0000
+	JP	CRPROC	; create a new process (allocates the process descriptor and stack)
+	CSEG
+LC0000:	LD	E,80H
+	LD	C,0EH
+	CALL	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+LC0007:	LD	HL,0
+	LD	(LD0010),HL
+	LD	DE,000FH
+LC0010:	CALL	LC007A
+	JR	Z,LC0039
+	PUSH	DE
+	LD	A,E
+	LD	(LD0003),A
+	LD	DE,LD0002
+	LD	C,16H
+	CALL	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+	OR	A
+	JR	Z,LC0038
+	LD	A,(LD0003)
+	CALL	CALCBV	; compute bit vector: HL = 1 << (A and 0FH)
+	LD	DE,(LD0010)
+	LD	A,L
+	OR	E
+	LD	L,A
+	LD	A,H
+	OR	D
+	LD	H,A
+	LD	(LD0010),HL
+LC0038:	POP	DE
+LC0039:	DEC	E
+	JP	P,LC0010
+	LD	HL,(LD0010)
+	LD	DE,(LD0012)
+	LD	(LD0012),HL
+	LD	A,L
+	XOR	E
+	AND	E
+	LD	L,A
+	LD	A,H
+	XOR	D
+	AND	D
+	LD	H,A
+	LD	DE,000FH
+LC0052:	PUSH	HL
+	CALL	LC007A
+	POP	HL
+	ADD	HL,HL
+	JR	Z,LC006A
+	PUSH	DE
+	LD	A,30H
+	JR	NC,LC0061
+	OR	0C0H
+LC0061:	LD	D,A
+	PUSH	HL
+	LD	C,1AH
+	CALL	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+	POP	HL
+	POP	DE
+LC006A:	DEC	E
+	JP	P,LC0052
+	LD	DE,(BFLDLY)
+	LD	C,2
+	CALL	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+	JP	LC0007
+LC007A:	LD	HL,DSKAST	; disk assignment table (DSKTBL)
+	ADD	HL,DE
+	ADD	HL,DE
+	ADD	HL,DE
+	LD	A,(HL)
+	AND	80H
+	CP	80H
+	RET	Z
+	LD	HL,DSTPT
+	ADD	HL,DE
+	ADD	HL,DE
+	LD	A,(HL)
+	INC	HL
+	OR	(HL)
+	RET
+
+	END

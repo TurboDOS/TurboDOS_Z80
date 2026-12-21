@@ -1,0 +1,84 @@
+;============================================================================
+; MODULE NETTBL
+;============================================================================
+; Network topology tables: circuit assignment table, default destination id,
+; message forwarding table.
+;
+; Segment sizes: DSEG=100 bytes
+; Public symbols:
+;   CKTAST  circuit assignment table (NETTBL)
+;   DEFDID  default destination id for messages
+;   FWDTBL  message forwarding table
+;   NMBCKT  number of network circuits this processor is connected to
+; External references:
+;   CKTDRA
+;   CKTDRB
+;   CKTDRC
+;   CKTDRD
+;   CKTDRE
+;   CKTDRF
+;   CKTDRG
+;   CKTDRH
+;   CKTDRI
+;   CKTDRJ
+;   CKTDRK
+;   CKTDRL
+;   CKTDRM
+;   CKTDRN
+;   CKTDRO
+;   CKTDRP
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	NETTBL
+	NAME	('NETTBL')
+	PUBLIC	?ORIG?,?UNIT?,CKTAST,DEFDID,FWDTBL,NMBCKT
+	EXTRN	CKTDRA,CKTDRB,CKTDRC,CKTDRD,CKTDRE,CKTDRF
+	EXTRN	CKTDRG,CKTDRH,CKTDRI,CKTDRJ,CKTDRK,CKTDRL
+	EXTRN	CKTDRM,CKTDRN,CKTDRO,CKTDRP
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; NMBCKT - number of network circuits this processor is connected to
+NMBCKT::	DB	01H
+; DEFDID - default destination id for messages
+DEFDID::	DB	00H,00H
+; CKTAST - circuit assignment table (NETTBL)
+CKTAST::	DB	00H,00H
+	DW	CKTDRA
+	DB	00H,01H
+	DW	CKTDRB
+	DB	00H,02H
+	DW	CKTDRC
+	DB	00H,03H
+	DW	CKTDRD
+	DB	00H,04H
+	DW	CKTDRE
+	DB	00H,05H
+	DW	CKTDRF
+	DB	00H,06H
+	DW	CKTDRG
+	DB	00H,07H
+	DW	CKTDRH
+	DB	00H,08H
+	DW	CKTDRI
+	DB	00H,09H
+	DW	CKTDRJ
+	DB	00H,0AH
+	DW	CKTDRK
+	DB	00H,0BH
+	DW	CKTDRL
+	DB	00H,0CH
+	DW	CKTDRM
+	DB	00H,0DH
+	DW	CKTDRN
+	DB	00H,0EH
+	DW	CKTDRO
+	DB	00H,0FH
+	DW	CKTDRP
+; FWDTBL - message forwarding table
+FWDTBL::	DB	0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH
+	DB	0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH
+	DB	0FFH
+
+	END

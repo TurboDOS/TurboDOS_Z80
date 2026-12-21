@@ -1,0 +1,298 @@
+;============================================================================
+; MODULE SPOOLR
+;============================================================================
+; Print spooler: diverts print output to a spool file when spooling is
+; active; also handles direct printing to remote printers.
+;
+; Segment sizes: CSEG=513 bytes, DSEG=15 bytes
+; Public symbols:
+;   SPLOUT
+;   SPLEOP
+;   FLBFCN  T-function 31: Flush List Buffer
+; External references:
+;   ALLOC   allocate a memory segment from the dynamic pool (MEMMGR)
+;   DEALOC  return a memory segment to the dynamic pool
+;   ERRXIT  error exit: restores the saved caller SP, sets return code FFH (A for T/HL-A for C) and returns to the caller, via the process error address if one is set
+;   GET78C
+;   GET78D
+;   GET78F
+;   GETDMA  get the user DMA address (saved process descriptor field)
+;   SET78C
+;   SET78D
+;   SET78F
+;   SETDMA  set the user DMA address
+;   SPLERR
+;   USRSAV
+;   XCNTRY  recursive (kernel-internal) entry for C-functions: preserves and restores the caller's saved registers and flag
+;   XTNTRY  recursive (kernel-internal) entry for T-functions: preserves and restores the caller's saved registers and flag
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	SPOOLR
+	NAME	('SPOOLR')
+	PUBLIC	?ORIG?,?UNIT?,SPLOUT,SPLEOP,FLBFCN
+	EXTRN	ALLOC,DEALOC,ERRXIT,GET78C,GET78D,GET78F
+	EXTRN	GETDMA,SET78C,SET78D,SET78F,SETDMA,SPLERR
+	EXTRN	USRSAV,XCNTRY,XTNTRY
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+LD0000:	DB	'-PRINT- 00'
+LD000A:	DB	30H,00H,00H,00H,00H
+	CSEG
+; ----------------------------------------------------------------------
+; SPLOUT
+; Uses: ALLOC, ERRXIT, GET78C, GET78D, GET78F, SET78C, SET78D, SET78F,
+;   SPLERR, XCNTRY
+; ----------------------------------------------------------------------
+SPLOUT::	BIT	5,(IX+91)
+	JP	NZ,LC00B2
+	PUSH	BC
+	LD	HL,0081H
+	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
+	POP	BC
+	OR	A
+	JP	NZ,LC00DB
+	CALL	LC01F3
+	LD	(HL),80H
+	BIT	6,(IX+91)
+	JP	Z,LC00AE
+	PUSH	BC
+	LD	HL,0024H
+	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
+	POP	BC
+	OR	A
+	JP	NZ,LC00D8
+	CALL	LC01D9
+	LD	A,(USRSAV)
+	LD	(IX+86),A
+LC0034:	PUSH	BC
+LC0035:	LD	HL,LD000A
+	LD	B,3
+LC003A:	INC	(HL)
+	LD	A,(HL)
+	CP	3AH	; ':'
+	JR	C,LC0047
+	LD	(HL),30H
+	DEC	HL
+	DJNZ	LC003A
+	JR	LC0035
+LC0047:	CALL	LC01E0
+	LD	A,(IX+85)
+	INC	A
+	LD	(HL),A
+	INC	HL
+	EX	DE,HL
+	LD	HL,LD0000
+	LD	BC,000FH
+	LDIR	
+	CALL	LC01AC
+	LD	A,(IX+60)
+	OR	A
+	JR	Z,LC0069
+	ADD	A,40H
+	LD	HL,8
+	ADD	HL,DE
+	LD	(HL),A
+LC0069:	LD	HL,0020H
+	ADD	HL,DE
+	LD	(HL),0
+	LD	C,16H
+	CALL	XCNTRY	; recursive (kernel-internal) entry for C-functions: preserves and restores the caller's saved registers and flag
+	CALL	LC01BC
+	POP	BC
+	OR	A
+	JR	Z,LC00AE
+	PUSH	BC
+	CALL	LC01FA
+	CALL	LC019B
+	CALL	GET78F
+	PUSH	HL
+	CALL	GET78D
+	PUSH	HL
+	CALL	GET78C
+	PUSH	DE
+	CALL	LC01AC
+	LD	C,11H
+	CALL	XCNTRY	; recursive (kernel-internal) entry for C-functions: preserves and restores the caller's saved registers and flag
+	CALL	LC01BC
+	POP	DE
+	CALL	SET78C
+	POP	HL
+	CALL	SET78D
+	POP	HL
+	CALL	SET78F
+	CALL	LC01A7
+	POP	BC
+	INC	A
+	JR	Z,LC00D5
+	JR	LC0034
+LC00AE:	SET	5,(IX+91)
+LC00B2:	CALL	LC01FA
+	LD	A,81H
+	SUB	(HL)
+	EX	DE,HL
+	LD	L,A
+	LD	H,0
+	ADD	HL,DE
+	LD	(HL),C
+	EX	DE,HL
+	DEC	(HL)
+	RET	NZ
+	BIT	6,(IX+91)
+	JR	Z,LC0125
+	CALL	LC0139
+	OR	A
+	RET	Z
+	LD	C,0
+	CALL	LC017A
+	RES	5,(IX+91)
+LC00D5:	CALL	LC01CD
+LC00D8:	CALL	LC01E7
+LC00DB:	CALL	SPLERR
+	INC	A
+	JP	Z,ERRXIT	; error exit: restores the saved caller SP, sets return code FFH (A for T/HL-A for C) and returns to the caller, via the process error address if one is set
+	RES	6,(IX+91)
+	LD	(IX+60),0
+	RET
+; ----------------------------------------------------------------------
+; SPLEOP
+; ----------------------------------------------------------------------
+SPLEOP::	BIT	5,(IX+91)
+	JR	Z,LC010E
+	RES	5,(IX+91)
+	BIT	6,(IX+91)
+	JR	NZ,LC0105
+	CALL	LC0125
+	LD	E,0FFH
+	CALL	LC0129
+	JR	LC010E
+LC0105:	CALL	LC0139
+	LD	C,(IX+60)
+	CALL	LC017A
+LC010E:	CALL	LC01CD
+	JP	LC01E7
+; ----------------------------------------------------------------------
+; FLBFCN - T-function 31: Flush List Buffer
+; Uses: DEALOC, GETDMA, SETDMA, XCNTRY, XTNTRY
+; ----------------------------------------------------------------------
+FLBFCN::	BIT	6,(IX+91)
+	RET	NZ
+	BIT	5,(IX+91)
+	RET	Z
+	CALL	LC0125
+	LD	E,0
+	JR	LC0129
+LC0125:	CALL	LC01C2
+	RET	Z
+LC0129:	CALL	LC019B
+	LD	D,(IX+60)
+	DEC	D
+	LD	C,20H
+	CALL	XTNTRY	; recursive (kernel-internal) entry for T-functions: preserves and restores the caller's saved registers and flag
+	CALL	LC01A7
+	RET
+LC0139:	CALL	LC01C2
+	RET	Z
+	LD	A,80H
+	SUB	E
+	JR	Z,LC014D
+	LD	B,A
+	EX	DE,HL
+	LD	H,0
+	ADD	HL,DE
+LC0147:	INC	HL
+	LD	(HL),0
+	DJNZ	LC0147
+	EX	DE,HL
+LC014D:	CALL	LC019B
+	CALL	LC01AC
+	LD	C,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	LD	B,(IX+94)
+	PUSH	BC
+	RES	0,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	LD	(IX+94),0
+	LD	C,15H
+	CALL	XCNTRY	; recursive (kernel-internal) entry for C-functions: preserves and restores the caller's saved registers and flag
+	POP	BC
+	BIT	0,C
+	JR	Z,LC0170
+	SET	0,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+LC0170:	LD	(IX+94),B
+	CALL	LC01BC
+	CALL	LC01A7
+	RET
+LC017A:	PUSH	BC
+	CALL	LC01AC
+	LD	C,10H
+	CALL	XCNTRY	; recursive (kernel-internal) entry for C-functions: preserves and restores the caller's saved registers and flag
+	CALL	LC01BC
+	POP	BC
+	OR	A
+	RET	NZ
+	LD	A,C
+	DEC	A
+	RET	M
+	CALL	LC01E0
+	EX	DE,HL
+	LD	H,A
+	LD	L,(IX+86)
+	SET	7,L
+	LD	C,1EH
+	JP	XTNTRY	; recursive (kernel-internal) entry for T-functions: preserves and restores the caller's saved registers and flag
+LC019B:	POP	BC
+	PUSH	HL
+	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+	EX	(SP),HL
+	INC	HL
+	CALL	SETDMA	; set the user DMA address
+	PUSH	BC
+	RET
+LC01A7:	POP	HL
+	EX	(SP),HL
+	JP	SETDMA	; set the user DMA address
+LC01AC:	LD	L,(IX+64)
+	EX	(SP),HL
+	PUSH	HL
+	LD	A,(IX+86)
+	LD	(IX+64),A
+	CALL	LC01E0
+	EX	DE,HL
+	RET
+LC01BC:	POP	HL
+	EX	(SP),HL
+	LD	(IX+64),L
+	RET
+LC01C2:	CALL	LC01FA
+	LD	A,80H
+	SUB	(HL)
+	RET	Z
+	LD	E,A
+	LD	(HL),80H
+	RET
+LC01CD:	CALL	LC01E0
+	LD	A,H
+	OR	L
+	RET	Z
+	CALL	DEALOC	; return a memory segment to the dynamic pool
+	LD	HL,0
+LC01D9:	LD	(IX+87),L
+	LD	(IX+88),H
+	RET
+LC01E0:	LD	L,(IX+87)
+	LD	H,(IX+88)
+	RET
+LC01E7:	CALL	LC01FA
+	LD	A,H
+	OR	L
+	RET	Z
+	CALL	DEALOC	; return a memory segment to the dynamic pool
+	LD	HL,0
+LC01F3:	LD	(IX+89),L
+	LD	(IX+90),H
+	RET
+LC01FA:	LD	L,(IX+89)
+	LD	H,(IX+90)
+	RET
+
+	END

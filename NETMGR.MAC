@@ -1,0 +1,685 @@
+;============================================================================
+; MODULE NETMGR
+;============================================================================
+; Network message routing used by NETSVC and NETREQ: message buffer and
+; reply-slot allocation, send/receive request and reply.
+;
+; Segment sizes: CSEG=850 bytes, DSEG=35 bytes, COMMON /?INIT?/=65 bytes
+; Public symbols:
+;   NMBMBS  number of message buffers pre-allocated at cold start
+;   NMBRPS  number of reply packets pre-allocated at cold start
+;   MAXMBS  maximum number of message buffers ever allocated (0 = limited by memory)
+;   MAXRPS  maximum number of reply packets ever allocated (0 = limited by memory)
+;   NETNIT
+;   RCVREQ
+;   RCVREP
+;   RRRMSG
+;   SNDREQ
+;   SNDREP
+;   XCHGSD
+;   ALOCMB
+;   DEALMB
+; External references:
+;   ALLOC   allocate a memory segment from the dynamic pool (MEMMGR)
+;   CKTAST  circuit assignment table (NETTBL)
+;   CRPROC  create a new process (allocates the process descriptor and stack)
+;   DELAY   delay the calling process for a number of ticks
+;   FWDTBL  message forwarding table
+;   LNKBEG  link node DE at the beginning of the list whose head is at HL
+;   NMBCKT  number of network circuits this processor is connected to
+;   RCVMSG  receive a message from a message node (waits if empty)
+;   SETDDF
+;   SNDMSG  send a message to a message node
+;   SVCMGR
+;   TSTUND  test DE against the default undefined-symbol routine ?UND? (Z if equal)
+;   UNLINK  unlink a node from a doubly-linked list (HL=node)
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	NETMGR
+	NAME	('NETMGR')
+	PUBLIC	?ORIG?,?UNIT?,NMBMBS,NMBRPS,MAXMBS,MAXRPS
+	PUBLIC	NETNIT,RCVREQ,RCVREP,RRRMSG,SNDREQ,SNDREP
+	PUBLIC	XCHGSD,ALOCMB,DEALMB
+	EXTRN	ALLOC,CKTAST,CRPROC,DELAY,FWDTBL,LNKBEG
+	EXTRN	NMBCKT,RCVMSG,SETDDF,SNDMSG,SVCMGR,TSTUND
+	EXTRN	UNLINK
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; NMBMBS - number of message buffers pre-allocated at cold start
+NMBMBS::	DB	00H
+; NMBRPS - number of reply packets pre-allocated at cold start
+NMBRPS::	DB	00H
+; MAXMBS - maximum number of message buffers ever allocated (0 = limited by memory)
+MAXMBS::	DB	00H
+; MAXRPS - maximum number of reply packets ever allocated (0 = limited by memory)
+MAXRPS::	DB	00H
+LD0004:	DW	LD0004
+	DW	LD0004
+LD0008:	DW	LD0008
+	DW	LD0008
+LD000C:	DB	00H,00H
+LD000E:	DW	LD000E
+	DW	LD000E
+LD0012:	DW	LD0012
+	DW	LD0012
+LD0016:	DW	LD0016
+	DW	LD0016
+LD001A:	DW	LD001A
+	DW	LD001A
+LD001E:	DB	00H,00H
+LD0020:	DB	00H
+LD0021:	DB	00H,00H
+	COMMON	/?INIT?/
+; ----------------------------------------------------------------------
+; NETNIT
+; Uses: ALLOC, CRPROC, SETDDF
+; ----------------------------------------------------------------------
+NETNIT::	LD	A,(NMBCKT)	; number of network circuits this processor is connected to
+	OR	A
+	RET	Z
+LI0005:	DEC	A
+	PUSH	AF
+	LD	L,A
+	LD	H,0
+	LD	DE,LC0000
+	CALL	CRPROC	; create a new process (allocates the process descriptor and stack)
+	CALL	SETDDF
+	POP	AF
+	JR	NZ,LI0005
+	LD	A,(NMBMBS)
+	OR	A
+	JR	Z,LI002B
+	LD	B,A
+LI001D:	PUSH	BC
+	LD	HL,00BCH
+	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
+	EX	DE,HL
+	CALL	DEALMB
+	POP	BC
+	DJNZ	LI001D
+LI002B:	LD	A,(NMBRPS)
+	OR	A
+	JR	Z,LI0040
+	LD	B,A
+LI0032:	PUSH	BC
+	LD	HL,0017H
+	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
+	EX	DE,HL
+	CALL	LC0342
+	POP	BC
+	DJNZ	LI0032
+LI0040:	RET
+	CSEG
+LC0000:	PUSH	IY
+LC0002:	POP	DE
+	PUSH	DE
+	LD	HL,CKTAST+1	; circuit assignment table (NETTBL)
+	ADD	HL,DE
+	ADD	HL,DE
+	ADD	HL,DE
+	ADD	HL,DE
+	LD	B,(HL)
+	CALL	LC0188
+	EX	DE,HL
+	PUSH	DE
+	POP	IY
+	BIT	7,(IY+14)
+	JR	NZ,LC001E
+	CALL	LC0083
+	JR	LC0002
+LC001E:	CALL	LC00F6
+	JR	LC0002
+; ----------------------------------------------------------------------
+; RCVREQ
+; Uses: RCVMSG
+; ----------------------------------------------------------------------
+RCVREQ::	LD	HL,LD000C
+	CALL	RCVMSG	; receive a message from a message node (waits if empty)
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	JR	RRRMSG
+; ----------------------------------------------------------------------
+; RCVREP
+; Uses: LNKBEG
+; ----------------------------------------------------------------------
+RCVREP::	CALL	LC026C
+	LD	HL,LD001A
+LC0035:	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	HL,LD001A
+	OR	A
+	SBC	HL,BC
+	JR	Z,LC004A
+	LD	HL,LD001E
+	CALL	LC0278
+	JR	NZ,LC0035
+	JR	RRRMSG
+LC004A:	CALL	LC0291
+	PUSH	HL
+	EX	DE,HL
+	LD	HL,LD001A
+	CALL	LNKBEG	; link node DE at the beginning of the list whose head is at HL
+	POP	HL
+; ----------------------------------------------------------------------
+; RRRMSG
+; Uses: LNKBEG, RCVMSG, SNDMSG, TSTUND, UNLINK
+; ----------------------------------------------------------------------
+RRRMSG::	PUSH	HL
+	LD	DE,000DH
+	ADD	HL,DE
+	CALL	RCVMSG	; receive a message from a message node (waits if empty)
+	EX	DE,HL
+	POP	HL
+	PUSH	HL
+	OR	A
+	SBC	HL,DE
+	JR	Z,LC007C
+	LD	HL,000EH
+	ADD	HL,DE
+	BIT	2,(HL)
+	POP	HL
+	JR	NZ,LC0079
+	PUSH	DE
+	PUSH	HL
+	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	CALL	LC0342
+	POP	HL
+	POP	DE
+LC0079:	EX	DE,HL
+	XOR	A
+	RET
+LC007C:	POP	DE
+	CALL	LC0342
+	LD	A,0FFH
+	RET
+LC0083:	PUSH	DE
+	LD	DE,SVCMGR
+	CALL	TSTUND	; test DE against the default undefined-symbol routine ?UND? (Z if equal)
+	POP	DE
+	JR	Z,LC00DB
+	LD	HL,LD0016
+LC0090:	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	HL,LD0016
+	OR	A
+	SBC	HL,BC
+	JR	Z,LC00BC
+	PUSH	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	LD	HL,8
+	ADD	HL,DE
+	LD	A,(BC)
+	CP	(HL)
+	JR	NZ,LC00B7
+	INC	BC
+	INC	HL
+	LD	A,(BC)
+	CP	(HL)
+	JR	NZ,LC00B7
+	INC	BC
+	DEC	HL
+	DEC	HL
+	LD	A,(BC)
+	CP	(HL)
+LC00B7:	POP	HL
+	JR	NZ,LC0090
+	JR	LC011F
+LC00BC:	LD	B,0
+	CALL	LC0126
+	PUSH	DE
+	PUSH	HL
+	EX	DE,HL
+	LD	HL,LD0016
+	CALL	LNKBEG	; link node DE at the beginning of the list whose head is at HL
+	POP	HL
+	POP	DE
+	PUSH	HL
+	CALL	LC011F
+	POP	DE
+	INC	DE
+	INC	DE
+	INC	DE
+	INC	DE
+	LD	HL,LD000C
+	JP	SNDMSG	; send a message to a message node
+LC00DB:	PUSH	IY
+	PUSH	DE
+	POP	IY
+	CALL	XCHGSD
+	RES	2,(IY+14)
+	LD	(IY+15),0FFH
+	LD	(IY+20),0FFH
+	PUSH	IY
+	POP	DE
+	POP	IY
+	JR	SNDREP
+LC00F6:	LD	HL,LD001A
+LC00F9:	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	HL,LD001A
+	OR	A
+	SBC	HL,BC
+	JR	Z,LC010F
+	LD	HL,5
+	ADD	HL,DE
+	CALL	LC0278
+	JR	NZ,LC00F9
+	JR	LC011F
+LC010F:	LD	B,1
+	CALL	LC0126
+	PUSH	DE
+	PUSH	HL
+	EX	DE,HL
+	LD	HL,LD001A
+	CALL	LNKBEG	; link node DE at the beginning of the list whose head is at HL
+	POP	HL
+	POP	DE
+LC011F:	LD	BC,000DH
+	ADD	HL,BC
+	JP	SNDMSG	; send a message to a message node
+LC0126:	PUSH	DE
+	LD	HL,5
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	LD	C,(HL)
+	INC	HL
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+	DEC	B
+	JR	NZ,LC0139
+	EX	DE,HL
+LC0139:	CALL	LC026C
+	CALL	LC0291
+	POP	DE
+	RET
+; ----------------------------------------------------------------------
+; SNDREQ
+; ----------------------------------------------------------------------
+SNDREQ::	LD	HL,000EH
+	ADD	HL,DE
+	RES	7,(HL)
+	JR	LC014F
+; ----------------------------------------------------------------------
+; SNDREP
+; Uses: UNLINK
+; ----------------------------------------------------------------------
+SNDREP::	LD	HL,000EH
+	ADD	HL,DE
+	SET	7,(HL)
+LC014F:	LD	HL,6
+	ADD	HL,DE
+	LD	B,(HL)
+	INC	HL
+	LD	A,(HL)
+	INC	A
+	JR	NZ,LC015D
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	LD	(HL),A
+LC015D:	LD	C,1
+	PUSH	DE
+	CALL	LC0232
+	POP	HL
+	JR	C,LC0174
+	JR	NZ,LC017E
+LC0168:	EX	DE,HL
+	LD	HL,000EH
+	ADD	HL,DE
+	BIT	2,(HL)
+	CALL	Z,DEALMB
+	XOR	A
+	RET
+LC0174:	PUSH	HL
+	LD	BC,7
+	ADD	HL,BC
+	LD	A,(HL)
+	POP	HL
+	INC	A
+	JR	Z,LC0168
+LC017E:	CALL	LC019D
+	EX	DE,HL
+	CALL	LC0083
+	LD	A,0FFH
+	RET
+LC0188:	PUSH	BC
+	CALL	ALOCMB
+	POP	BC
+	EX	DE,HL
+	LD	HL,4
+	ADD	HL,DE
+	LD	(HL),0B8H
+	LD	C,0
+	PUSH	DE
+	CALL	LC0232
+	POP	HL
+	OR	A
+	RET	Z
+LC019D:	PUSH	HL
+	LD	HL,LD0016
+LC01A1:	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	HL,LD0016
+	OR	A
+	SBC	HL,BC
+	JR	Z,LC01C4
+	PUSH	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	LD	A,(BC)
+	CP	E
+	JR	NZ,LC01BC
+	INC	BC
+	LD	A,(BC)
+	CP	D
+LC01BC:	POP	HL
+	JR	NZ,LC01A1
+	CALL	LC021D
+	JR	LC01A1
+LC01C4:	LD	HL,LD001A
+LC01C7:	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	HL,LD001A
+	OR	A
+	SBC	HL,BC
+	JR	Z,LC01ED
+	PUSH	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	LD	A,(BC)
+	CP	E
+	JR	NZ,LC01E5
+	INC	BC
+	LD	A,(BC)
+	CP	D
+LC01E5:	POP	HL
+	JR	NZ,LC01C7
+	CALL	LC021D
+	JR	LC01C7
+LC01ED:	POP	HL
+	PUSH	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	(HL),13H
+	INC	HL
+	LD	BC,(CKTAST)	; circuit assignment table (NETTBL)
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	INC	HL
+	LD	A,0FFH
+	LD	(HL),A
+	INC	HL
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	INC	HL
+	XOR	A
+	LD	(HL),A
+	INC	HL
+	INC	HL
+	LD	(HL),A
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	(HL),20H
+	POP	HL
+	RET
+LC021D:	PUSH	DE
+	INC	HL
+	INC	HL
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	PUSH	BC
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	LD	L,E
+	LD	H,D
+	CALL	LC011F
+	POP	HL
+	POP	DE
+	RET
+LC0232:	LD	HL,FWDTBL	; message forwarding table
+LC0235:	LD	A,(HL)
+	INC	HL
+	INC	A
+	JR	Z,LC0242
+	DEC	A
+	CP	B
+	JR	Z,LC0241
+	INC	HL
+	JR	LC0235
+LC0241:	LD	B,(HL)
+LC0242:	LD	HL,CKTAST+1	; circuit assignment table (NETTBL)
+	LD	A,(NMBCKT)	; number of network circuits this processor is connected to
+LC0248:	PUSH	AF
+	LD	A,(HL)
+	INC	HL
+	CP	B
+	JR	Z,LC025F
+	INC	HL
+	INC	HL
+	INC	HL
+	POP	AF
+	DEC	A
+	JR	NZ,LC0248
+	LD	HL,5
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	DEC	A
+	SCF	
+	RET
+LC025F:	POP	AF
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+	PUSH	HL
+	LD	HL,LC026A
+	EX	(SP),HL
+	JP	(HL)
+LC026A:	OR	A
+	RET
+LC026C:	LD	(LD001E),HL
+	LD	(LD0021),DE
+	LD	A,C
+	LD	(LD0020),A
+	RET
+LC0278:	PUSH	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	INC	BC
+	LD	A,(BC)
+	CP	(HL)
+	JR	NZ,LC028F
+	INC	BC
+	INC	HL
+	LD	A,(BC)
+	CP	(HL)
+	JR	NZ,LC028F
+	INC	BC
+	INC	HL
+	LD	A,(BC)
+	CP	(HL)
+LC028F:	POP	HL
+	RET
+LC0291:	CALL	LC0311
+	PUSH	HL
+	EX	DE,HL
+	INC	DE
+	INC	DE
+	INC	DE
+	INC	DE
+	INC	DE
+	INC	DE
+	INC	DE
+	INC	DE
+	LD	HL,LD001E
+	LD	BC,5
+	LDIR	
+	EX	DE,HL
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	INC	HL
+	LD	C,L
+	LD	B,H
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	INC	HL
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	INC	HL
+	LD	C,L
+	LD	B,H
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	INC	HL
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	POP	HL
+	RET
+; ----------------------------------------------------------------------
+; XCHGSD
+; ----------------------------------------------------------------------
+XCHGSD::	LD	L,(IY+8)
+	LD	H,(IY+9)
+	LD	E,(IY+5)
+	LD	D,(IY+6)
+	EX	DE,HL
+	LD	(IY+5),E
+	LD	(IY+6),D
+	LD	(IY+8),L
+	LD	(IY+9),H
+	RET
+; ----------------------------------------------------------------------
+; ALOCMB
+; Uses: ALLOC, UNLINK
+; ----------------------------------------------------------------------
+ALOCMB::	LD	HL,LD0004
+	LD	DE,(LD0004)
+	OR	A
+	SBC	HL,DE
+	JR	Z,LC02ED
+	EX	DE,HL
+	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	EX	DE,HL
+	XOR	A
+	RET
+LC02ED:	LD	HL,MAXMBS
+	LD	A,(HL)
+	OR	A
+	JR	Z,LC02FA
+	LD	A,(NMBMBS)
+	CP	(HL)
+	JR	NC,LC0306
+LC02FA:	LD	HL,00BCH
+	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
+	LD	DE,NMBMBS
+	OR	A
+	JR	Z,LC0348
+LC0306:	CALL	LC034C
+	JR	ALOCMB
+; ----------------------------------------------------------------------
+; DEALMB
+; Uses: ALLOC, DELAY, LNKBEG, UNLINK
+; ----------------------------------------------------------------------
+DEALMB::	LD	HL,LD0004
+	JP	LNKBEG	; link node DE at the beginning of the list whose head is at HL
+LC0311:	LD	HL,LD0008
+	LD	DE,(LD0008)
+	OR	A
+	SBC	HL,DE
+	JR	Z,LC0324
+	EX	DE,HL
+	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	EX	DE,HL
+	XOR	A
+	RET
+LC0324:	LD	HL,MAXRPS
+	LD	A,(HL)
+	OR	A
+	JR	Z,LC0331
+	LD	A,(NMBRPS)
+	CP	(HL)
+	JR	NC,LC033D
+LC0331:	LD	HL,0017H
+	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
+	LD	DE,NMBRPS
+	OR	A
+	JR	Z,LC0348
+LC033D:	CALL	LC034C
+	JR	LC0311
+LC0342:	LD	HL,LD0008
+	JP	LNKBEG	; link node DE at the beginning of the list whose head is at HL
+LC0348:	EX	DE,HL
+	INC	(HL)
+	EX	DE,HL
+	RET
+LC034C:	LD	HL,0
+	JP	DELAY	; delay the calling process for a number of ticks
+
+	END

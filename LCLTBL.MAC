@@ -1,0 +1,27 @@
+;============================================================================
+; MODULE LCLTBL
+;============================================================================
+; Local user option table (patch points PRTMOD, QUEPTR, SPLDRV).
+;
+; Segment sizes: DSEG=3 bytes
+; Public symbols:
+;   PRTMOD  print mode: 0 = print direct, 1 = spooled
+;   QUEPTR  queue pointer used when spooling
+;   SPLDRV  spool drive (OFF = default)
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	LCLTBL
+	NAME	('LCLTBL')
+	PUBLIC	?ORIG?,?UNIT?,PRTMOD,QUEPTR,SPLDRV
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; PRTMOD - print mode: 0 = print direct, 1 = spooled
+PRTMOD::	DB	01H
+; QUEPTR - queue pointer used when spooling
+QUEPTR::	DB	01H
+; SPLDRV - spool drive (OFF = default)
+SPLDRV::	DB	0FFH
+
+	END

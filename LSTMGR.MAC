@@ -1,0 +1,203 @@
+;============================================================================
+; MODULE LSTMGR
+;============================================================================
+; List (printer) manager: responsible for printer output.
+;
+; Segment sizes: CSEG=255 bytes
+; Public symbols:
+;   PBLFCN  C-function 112: List Block
+;   SRPFCN  T-function 27: Get/Set Print Mode
+;   LOFCN   C-function 5: List Output
+;   LSTOUT
+;   EOPFCN  T-function 28: Signal End-of-Print
+;   XFRLD   list driver linkage routine (inferred from name)
+; External references:
+;   CALCBV  compute bit vector: HL = 1 << (A and 0FH)
+;   CONOI
+;   DSPINP
+;   EOPCHR  end-of-print character
+;   EXITA   return A to the caller as the function result (saved A)
+;   GETDER  get the caller's saved DE register (same entry as GETFA)
+;   PTRAST  printer assignment table (LSTTBL)
+;   RETHLR  store HL as the caller's returned HL
+;   SPLEOP
+;   SPLOUT
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	LSTMGR
+	NAME	('LSTMGR')
+	PUBLIC	?ORIG?,?UNIT?,PBLFCN,SRPFCN,LOFCN,LSTOUT
+	PUBLIC	EOPFCN,XFRLD
+	EXTRN	CALCBV,CONOI,DSPINP,EOPCHR,EXITA,GETDER
+	EXTRN	PTRAST,RETHLR,SPLEOP,SPLOUT
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	CSEG
+; ----------------------------------------------------------------------
+; PBLFCN - C-function 112: List Block
+; Uses: GETDER
+; ----------------------------------------------------------------------
+PBLFCN::	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+	EX	DE,HL
+LC000C:	LD	A,D
+	OR	E
+	RET	Z
+	LD	C,(HL)
+	INC	HL
+	DEC	DE
+	PUSH	DE
+	PUSH	HL
+	CALL	LSTOUT
+	POP	HL
+	POP	DE
+	JR	LC000C
+; ----------------------------------------------------------------------
+; SRPFCN - T-function 27: Get/Set Print Mode
+; Uses: EXITA, GETDER, RETHLR
+; ----------------------------------------------------------------------
+SRPFCN::	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	LD	A,(IX+48)	; PD+48: saved B
+	LD	C,A
+	AND	H
+	AND	L
+	INC	A
+	JR	Z,LC0067
+	PUSH	BC
+	PUSH	HL
+	CALL	EOPFCN
+	POP	HL
+	POP	BC
+	LD	A,H
+	INC	A
+	JR	Z,LC003A
+	DEC	A
+	CP	11H
+	JR	NC,LC003A
+	LD	(IX+60),A
+LC003A:	LD	A,L
+	CP	0FFH
+	JR	Z,LC005E
+	SET	6,(IX+91)
+	DEC	A
+	JR	Z,LC004D
+	RES	6,(IX+91)
+	INC	A
+	JR	NZ,LC005A
+LC004D:	LD	A,(IX+60)
+	CP	11H
+	JR	C,LC005E
+	LD	(IX+60),0
+	JR	LC005E
+LC005A:	LD	(IX+60),0FFH
+LC005E:	LD	A,C
+	INC	C
+	RET	Z
+	AND	0FH
+	LD	(IX+85),A
+	RET
+LC0067:	LD	H,(IX+60)
+	LD	L,0
+	BIT	6,(IX+91)
+	JR	NZ,LC0077
+	LD	A,H
+	INC	A
+	JR	NZ,LC0078
+	INC	L
+LC0077:	INC	L
+LC0078:	CALL	RETHLR	; store HL as the caller's returned HL
+	LD	A,(IX+85)
+	JP	EXITA	; return A to the caller as the function result (saved A)
+; ----------------------------------------------------------------------
+; LOFCN - C-function 5: List Output
+; ----------------------------------------------------------------------
+LOFCN::	LD	C,(IX+49)	; PD+49: saved E
+; ----------------------------------------------------------------------
+; LSTOUT
+; Uses: CONOI, SPLOUT
+; ----------------------------------------------------------------------
+LSTOUT::	LD	A,(EOPCHR)	; end-of-print character
+	OR	A
+	JR	Z,LC008D
+	CP	C
+	JR	Z,EOPFCN
+LC008D:	SET	7,(IX+91)
+	BIT	6,(IX+91)
+	JP	NZ,SPLOUT
+	LD	A,(IX+60)
+	INC	A
+	JP	Z,CONOI
+	DEC	A
+	RET	Z
+	CALL	LC00EF
+	JP	NZ,SPLOUT
+	LD	B,2
+	JR	LC00CA
+; ----------------------------------------------------------------------
+; EOPFCN - T-function 28: Signal End-of-Print
+; Uses: CALCBV, SPLEOP
+; ----------------------------------------------------------------------
+EOPFCN::	BIT	7,(IX+91)
+	RET	Z
+	RES	7,(IX+91)
+	BIT	6,(IX+91)
+	JP	NZ,SPLEOP
+	LD	A,(IX+60)
+	INC	A
+	RET	Z
+	DEC	A
+	RET	Z
+	CALL	LC00EF
+	JP	NZ,SPLEOP
+	LD	B,7
+LC00CA:	LD	A,(IX+60)
+	DEC	A
+	CALL	CALCBV	; compute bit vector: HL = 1 << (A and 0FH)
+	LD	DE,(DSPINP)
+	LD	A,L
+	AND	E
+	LD	L,A
+	LD	A,H
+	AND	D
+	OR	L
+	RET	NZ
+	LD	E,B
+	LD	A,(IX+60)
+; ----------------------------------------------------------------------
+; XFRLD - list driver linkage routine (inferred from name)
+; ----------------------------------------------------------------------
+XFRLD::	PUSH	DE
+	CALL	LC00EF
+	POP	DE
+	RET	NZ
+	OR	A
+	RET	Z
+	LD	B,(HL)
+	INC	HL
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+	JP	(HL)
+LC00EF:	DEC	A
+	LD	E,A
+	LD	D,0
+	LD	HL,PTRAST	; printer assignment table (LSTTBL)
+	ADD	HL,DE
+	ADD	HL,DE
+	ADD	HL,DE
+	LD	A,(HL)
+	INC	A
+	RET	Z
+	BIT	7,(HL)
+	RET
+
+	END

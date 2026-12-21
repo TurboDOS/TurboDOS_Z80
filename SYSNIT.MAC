@@ -1,0 +1,52 @@
+;============================================================================
+; MODULE SYSNIT
+;============================================================================
+; System initialization, executed at cold start; defines the system disk
+; byte SYSDSK.
+;
+; Segment sizes: DSEG=1 bytes, COMMON /?INIT?/=41 bytes
+; Public symbols:
+;   SYSDSK  system disk drive (set by SYSNIT)
+; External references:
+;   BFLNIT
+;   BMINIT
+;   DSKNIT
+;   DSPNIT
+;   HDWNIT
+;   LCLNIT  local-user initialization (INIT common): creates the local user process (CRPROC) and continues into CLBNIT
+;   NETNIT
+;   RCDNIT
+;   RESUME
+;   SVCNIT
+;   USRNIT
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	SYSNIT
+	NAME	('SYSNIT')
+	PUBLIC	?ORIG?,?UNIT?,SYSDSK
+	EXTRN	BFLNIT,BMINIT,DSKNIT,DSPNIT,HDWNIT,LCLNIT
+	EXTRN	NETNIT,RCDNIT,RESUME,SVCNIT,USRNIT
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; SYSDSK - system disk drive (set by SYSNIT)
+SYSDSK::	DB	00H
+	COMMON	/?INIT?/
+	DI	
+	LD	SP,0100H
+	LD	(SYSDSK),A
+	CALL	HDWNIT
+	CALL	USRNIT
+	CALL	RCDNIT
+	CALL	LCLNIT	; local-user initialization (INIT common): creates the local user process (CRPROC) and continues into CLBNIT
+	CALL	DSPNIT
+	CALL	BFLNIT
+	CALL	NETNIT
+	CALL	SVCNIT
+	CALL	DSKNIT
+	CALL	BMINIT
+	EI	
+	JP	RESUME
+
+	END

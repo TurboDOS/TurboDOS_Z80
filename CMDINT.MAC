@@ -1,0 +1,770 @@
+;============================================================================
+; MODULE CMDINT
+;============================================================================
+; Command interpreter: processes commands typed by (or chained for) the
+; local user. Patch points set the command-line buffer length, command
+; separator and prefix characters, and default search drive.
+;
+; Segment sizes: CSEG=1195 bytes, DSEG=72 bytes, COMMON /?INIT?/=19 bytes
+; Public symbols:
+;   CLBLEN  command line buffer length (patch point)
+;   CLSCHR  command separator character
+;   CLPCHR  command prefix character
+;   SRHDRV  command search drive
+;   CLBNIT
+;   CMDINT
+;   PFNFCN  C-function 152: Parse Filename
+;   CHNFCN  C-function 47: Chain to Program
+;   SCLFCN  T-function 18: Send Command Line
+;   SETCBF
+;   CLRCLB
+;   SAVCLB
+;   CKCBST
+; External references:
+;   ALLOC   allocate a memory segment from the dynamic pool (MEMMGR)
+;   CINTRY  common local-user entry: A<>0 = C-function, C = function number; C=00H warm-starts, C=FFH jumps to LC0168 (also the start address of the local user process); other functions are first offered to the local pre-processor, then passed to OCNTRY/OTNTRY
+;   DEALOC  return a memory segment to the dynamic pool
+;   DSKSAV
+;   ENADSP  enable the dispatcher (task switching)
+;   EXITA   return A to the caller as the function result (saved A)
+;   GETDER  get the caller's saved DE register (same entry as GETFA)
+;   GETDMA  get the user DMA address (saved process descriptor field)
+;   LCLERR  error return path of the local entry: a disk error flag was set while processing the request
+;   LNKBEG  link node DE at the beginning of the list whose head is at HL
+;   MSG001  marker string printed after an offending command: " <-- ", BEL, $
+;   MSG002  "Invalid command" ($-terminated)
+;   MSG003  "Command not found" ($-terminated)
+;   MSG004  "Insufficient memory" ($-terminated)
+;   MSG005  "Non-privileged user" ($-terminated)
+;   RETHLR  store HL as the caller's returned HL
+;   SYSDSK  system disk drive (set by SYSNIT)
+;   UNLINK  unlink a node from a doubly-linked list (HL=node)
+;   UPRCAS  convert A to upper case
+;   USRSAV
+;   WARMST  warm start: reload the base page and restart the command interpreter
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	CMDINT
+	NAME	('CMDINT')
+	PUBLIC	?ORIG?,?UNIT?,CLBLEN,CLSCHR,CLPCHR,SRHDRV
+	PUBLIC	CLBNIT,CMDINT,PFNFCN,CHNFCN,SCLFCN,SETCBF
+	PUBLIC	CLRCLB,SAVCLB,CKCBST
+	EXTRN	ALLOC,CINTRY,DEALOC,DSKSAV,ENADSP,EXITA
+	EXTRN	GETDER,GETDMA,LCLERR,LNKBEG,MSG001,MSG002
+	EXTRN	MSG003,MSG004,MSG005,RETHLR,SYSDSK,UNLINK
+	EXTRN	UPRCAS,USRSAV,WARMST
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; CLBLEN - command line buffer length (patch point)
+CLBLEN::	DB	9DH
+; CLSCHR - command separator character
+CLSCHR::	DB	5CH
+; CLPCHR - command prefix character
+CLPCHR::	DB	7DH
+; SRHDRV - command search drive
+SRHDRV::	DB	00H
+LD0004:	DB	00H,00H
+LD0006:	DB	00H,00H
+LD0008:	DB	00H
+LD0009:	DB	00H
+LD000A:	DB	00H,00H
+LD000C:	DB	00H
+LD000D:	DB	00H,00H,00H,00H,00H,00H,00H,00H
+LD0015:	DB	00H,00H,00H,00H
+LD0019:	DB	00H,00H
+LD001B:	DB	00H
+LD001C:	DB	00H
+LD001D:	DB	00H,00H,00H,00H,00H,00H,00H,00H
+LD0025:	DB	00H,00H,00H,00H
+LD0029:	DB	00H,00H
+LD002B:	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H
+LD0040:	DB	00H,00H
+	DW	LD001C
+LD0044:	DW	LD0044
+	DW	LD0044
+	COMMON	/?INIT?/
+; ----------------------------------------------------------------------
+; CLBNIT
+; Uses: ALLOC
+; ----------------------------------------------------------------------
+CLBNIT::	LD	A,(CLBLEN)
+	PUSH	AF
+	LD	L,A
+	LD	H,0
+	INC	HL
+	INC	HL
+	INC	HL
+	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
+	LD	(LD0004),HL
+	POP	AF
+	LD	(HL),A
+	RET
+	CSEG
+; ----------------------------------------------------------------------
+; CMDINT
+; Uses: CINTRY, LCLERR, UNLINK, UPRCAS, WARMST
+; ----------------------------------------------------------------------
+CMDINT::	LD	DE,0024H
+	LD	C,6EH
+	CALL	LC0247
+	CALL	LC0225
+	CALL	LC023F
+	LD	C,2FH
+LC0010:	INC	C
+	SUB	0AH
+	JR	NC,LC0010
+	ADD	A,3AH
+	PUSH	AF
+	LD	A,C
+	CP	30H	; '0'
+	CALL	NZ,LC022C
+	POP	AF
+	CALL	LC022C
+	CALL	LC0245
+	ADD	A,41H
+	CALL	LC022C
+	LD	A,(CLPCHR)
+	CALL	LC022C
+LC0030:	CALL	LC049A
+	JR	NZ,LC009C
+	LD	HL,LD0008
+	LD	A,(HL)
+	OR	A
+	JR	Z,LC0073
+	LD	(HL),0
+	CALL	LC048E
+	JR	Z,LC0073
+	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	PUSH	DE
+	INC	DE
+	INC	DE
+	INC	DE
+	INC	DE
+	LD	HL,(LD0004)
+	INC	HL
+	INC	HL
+	EX	DE,HL
+	LD	A,(HL)
+	INC	HL
+	LD	(LD0008),A
+	LD	A,(HL)
+	INC	HL
+	LD	(LD0009),A
+	LD	A,(HL)
+	INC	HL
+	OR	A
+	JR	Z,LC006B
+	LD	C,A
+	LD	B,0
+	LD	(LD0006),DE
+	LDIR	
+	XOR	A
+	LD	(DE),A
+LC006B:	POP	DE
+	LD	C,4
+	CALL	LC024B
+	JR	LC0030
+LC0073:	LD	HL,LD0009
+	LD	A,(HL)
+	LD	(HL),0
+	OR	A
+	JR	NZ,CMDINT
+	LD	DE,(LD0004)
+	PUSH	DE
+	LD	C,0AH
+	CALL	LC0247
+	POP	HL
+	INC	HL
+	LD	A,(HL)
+	OR	A
+	JP	Z,WARMST	; warm start: reload the base page and restart the command interpreter
+	LD	C,A
+	LD	B,0
+	INC	HL
+	LD	(LD0006),HL
+	CALL	LC04A0
+	ADD	HL,BC
+	LD	(HL),0
+	JR	LC009F
+LC009C:	CALL	LC01CB
+LC009F:	LD	HL,(LD0006)
+	LD	(LD0040),HL
+	CALL	LC01EF
+	JP	Z,LC016B
+	LD	(LD000A),DE
+	LD	A,(LD001D)
+	CP	20H
+	JP	Z,LC0144
+	LD	HL,LD0025
+	LD	A,(HL)
+	CP	20H
+	JR	NZ,LC00C7
+	LD	(HL),43H
+	INC	HL
+	LD	(HL),4FH
+	INC	HL
+	LD	(HL),4DH
+LC00C7:	LD	DE,0100H
+	LD	C,1AH
+	CALL	LC0247
+	LD	A,(LD002B)
+	OR	A
+	JR	Z,LC00DB
+	LD	A,(LD0029)
+	CALL	LC019E
+LC00DB:	LD	DE,LD001C
+	LD	C,0FH
+	CALL	LC024B
+	INC	A
+	JP	Z,LC0170
+	DEC	A
+	JP	NZ,LC0199
+	LD	A,(USRSAV)
+	CALL	LC019E
+	LD	HL,005CH
+	CALL	LC0396
+	CALL	LC0396
+	CALL	LC03A1
+	CALL	LC01FE
+	JR	Z,LC011D
+	CALL	LC01EF
+	JR	Z,LC011D
+	LD	DE,005CH
+	CALL	LC01E6
+	CALL	LC01FE
+	JR	Z,LC011D
+	CALL	LC01EF
+	JR	Z,LC011D
+	LD	DE,006CH
+	CALL	LC01E6
+LC011D:	LD	DE,0081H
+	LD	HL,(LD000A)
+LC0123:	CALL	LC020A
+	JR	C,LC0133
+	LD	(DE),A
+	INC	DE
+	LD	A,E
+	INC	A
+	JR	NZ,LC0123
+LC012E:	CALL	LC020A
+	JR	NC,LC012E
+LC0133:	LD	C,A
+	XOR	A
+	LD	(DE),A
+	LD	A,E
+	DEC	A
+	SUB	80H
+	LD	(0080H),A
+	LD	A,C
+	CALL	LC021A
+	JP	LC0225
+LC0144:	LD	A,(LD001C)
+	DEC	A
+	JP	M,LC014E
+	LD	(DSKSAV),A
+LC014E:	LD	A,(LD002B)
+	OR	A
+	JR	Z,LC015D
+	LD	A,(LD0029)
+	CALL	LC019E
+	LD	(USRSAV),A
+LC015D:	LD	HL,(LD000A)
+LC0160:	CALL	LC020A
+	JR	NC,LC0160
+	CALL	LC021A
+	JP	WARMST	; warm start: reload the base page and restart the command interpreter
+LC016B:	LD	DE,MSG002	; "Invalid command" ($-terminated)
+	JR	LC01B3
+LC0170:	LD	A,(LD001C)
+	OR	A
+	JR	NZ,LC0194
+	LD	A,(SRHDRV)
+	OR	A
+	JR	Z,LC0194
+	CP	0FFH
+	JR	NZ,LC0184
+	LD	A,(SYSDSK)	; system disk drive (set by SYSNIT)
+	INC	A
+LC0184:	PUSH	AF
+	CALL	LC0245
+	INC	A
+	LD	C,A
+	POP	AF
+	CP	C
+	JR	Z,LC0194
+	LD	(LD001C),A
+	JP	LC00DB
+LC0194:	LD	DE,MSG003	; "Command not found" ($-terminated)
+	JR	LC01B3
+LC0199:	LD	DE,MSG004	; "Insufficient memory" ($-terminated)
+	JR	LC01B3
+LC019E:	LD	E,A
+	PUSH	DE
+	CALL	LC023F
+	POP	DE
+	CP	E
+	RET	Z
+	PUSH	DE
+	CALL	LC0241
+	CALL	LC023F
+	POP	DE
+	CP	E
+	RET	Z
+	LD	DE,MSG005	; "Non-privileged user" ($-terminated)
+LC01B3:	XOR	A
+	LD	(LD0009),A
+	PUSH	DE
+	CALL	LC0225
+	CALL	LC01CB
+	LD	DE,MSG001	; marker string printed after an offending command: " <-- ", BEL, $
+	CALL	LC0236
+	POP	DE
+	CALL	LC0236
+	JP	LCLERR	; error return path of the local entry: a disk error flag was set while processing the request
+LC01CB:	LD	HL,(LD0006)
+LC01CE:	CALL	LC020A
+	RET	C
+	PUSH	HL
+	CP	20H
+	JR	NC,LC01E0
+	ADD	A,40H
+	PUSH	AF
+	LD	A,5EH
+	CALL	LC022C
+	POP	AF
+LC01E0:	CALL	LC022C
+	POP	HL
+	JR	LC01CE
+LC01E6:	LD	HL,LD001C
+	LD	BC,0010H
+	LDIR	
+	RET
+LC01EF:	LD	DE,LD0040
+	LD	C,98H
+	CALL	LC0247
+	INC	HL
+	LD	(LD0040),HL
+	LD	A,H
+	OR	L
+	RET
+LC01FE:	LD	HL,(LD0040)
+	DEC	HL
+	LD	A,H
+	OR	L
+	RET	Z
+	LD	A,(CLSCHR)
+	CP	(HL)
+	RET
+LC020A:	LD	A,(CLSCHR)
+	CP	(HL)
+	SCF	
+	RET	Z
+	LD	A,(HL)
+	OR	A
+	SCF	
+	RET	Z
+	INC	HL
+	CALL	UPRCAS	; convert A to upper case
+	OR	A
+	RET
+LC021A:	INC	HL
+	OR	A
+	JR	NZ,LC0221
+	LD	HL,0
+LC0221:	LD	(LD0006),HL
+	RET
+LC0225:	LD	A,0DH
+	CALL	LC022C
+	LD	A,0AH
+LC022C:	LD	E,A
+	LD	A,(LD0009)
+	OR	A
+	RET	NZ
+	LD	C,4
+	JR	LC0247
+LC0236:	LD	A,(LD0009)
+	OR	A
+	RET	NZ
+	LD	C,9
+	JR	LC0247
+LC023F:	LD	E,0FFH
+LC0241:	LD	C,20H
+	JR	LC0247
+LC0245:	LD	C,19H
+LC0247:	LD	A,0FFH
+	JR	LC024C
+LC024B:	XOR	A
+LC024C:	JP	CINTRY	; common local-user entry: A<>0 = C-function, C = function number; C=00H warm-starts, C=FFH jumps to LC0168 (also the start address of the local user process); other functions are first offered to the local pre-processor, then passed to OCNTRY/OTNTRY
+; ----------------------------------------------------------------------
+; PFNFCN - C-function 152: Parse Filename
+; Uses: GETDER, RETHLR, UPRCAS
+; ----------------------------------------------------------------------
+PFNFCN::	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+	PUSH	HL
+	CALL	LC0396
+	LD	HL,LD000C
+	CALL	LC0396
+	XOR	A
+	LD	(IX+49),A	; PD+49: saved E
+	LD	(IX+50),A	; PD+50: saved D
+LC026B:	LD	A,(DE)
+	CP	20H
+	JR	NZ,LC0273
+	INC	DE
+	JR	LC026B
+LC0273:	LD	HL,LD000D
+	PUSH	HL
+	CALL	LC03A9
+	POP	HL
+	LD	B,8
+	CALL	LC0343
+	JR	C,LC02C2
+	JR	Z,LC0295
+	INC	B
+	DEC	B
+	JR	NZ,LC02B0
+	CALL	LC0360
+	JR	C,LC02C2
+	JR	Z,LC02B0
+	CP	2EH	; '.'
+	JR	Z,LC0299
+	JR	LC02D2
+LC0295:	CP	3AH	; ':'
+	JR	Z,LC02D9
+LC0299:	LD	HL,LD0015
+	LD	B,3
+	CALL	LC0343
+	JR	C,LC02C2
+	JR	Z,LC02D2
+	INC	B
+	DEC	B
+	JR	NZ,LC02B0
+	CALL	LC0360
+	JR	C,LC02C2
+	JR	NZ,LC02D2
+LC02B0:	LD	L,E
+	LD	H,D
+LC02B2:	CP	20H
+	JR	NZ,LC02BE
+	CALL	LC0360
+	JR	C,LC02C2
+	JR	Z,LC02B2
+	EX	DE,HL
+LC02BE:	DEC	DE
+	EX	DE,HL
+	JR	LC02C5
+LC02C2:	LD	HL,0
+LC02C5:	POP	DE
+	PUSH	HL
+	LD	HL,LD000C
+	LD	BC,0010H
+	LDIR	
+	POP	HL
+	JR	LC02D6
+LC02D2:	POP	HL
+	LD	HL,0FFFFH
+LC02D6:	JP	RETHLR	; store HL as the caller's returned HL
+LC02D9:	LD	A,8
+	SUB	B
+	JR	Z,LC02D2
+	LD	B,A
+	LD	HL,LD000D
+LC02E2:	LD	A,(HL)
+	INC	HL
+	CP	30H	; '0'
+	JR	C,LC02D2
+	CP	3AH	; ':'
+	JR	NC,LC031F
+	SUB	30H
+	LD	C,A
+	LD	A,(LD001B)
+	INC	A
+	JR	Z,LC02D2
+	LD	A,1
+	LD	(LD001B),A
+	PUSH	BC
+	LD	A,(LD0019)
+	LD	B,A
+	ADD	A,A
+	JR	C,LC031C
+	ADD	A,A
+	JR	C,LC031C
+	ADD	A,B
+	JR	C,LC031C
+	ADD	A,A
+	JR	C,LC031C
+	ADD	A,C
+	JR	C,LC031C
+	CP	20H
+	JR	NC,LC031C
+	LD	(LD0019),A
+	POP	BC
+	LD	A,B
+	DEC	A
+	JR	Z,LC0334
+	JR	LC033E
+LC031C:	POP	BC
+	JR	LC02D2
+LC031F:	CP	41H	; 'A'
+	JR	C,LC02D2
+	CP	51H	; 'Q'
+	JR	NC,LC02D2
+	SUB	40H
+	LD	C,A
+	LD	A,(LD000C)
+	OR	A
+	JR	NZ,LC02D2
+	LD	A,C
+	LD	(LD000C),A
+LC0334:	LD	A,(LD001B)
+	DEC	A
+	JR	NZ,LC033E
+	DEC	A
+	LD	(LD001B),A
+LC033E:	DJNZ	LC02E2
+	JP	LC0273
+LC0343:	CALL	LC0360
+	RET	C
+	JR	Z,LC035E
+	CP	3AH	; ':'
+	RET	Z
+	CP	2EH	; '.'
+	RET	Z
+	CP	2AH	; '*'
+	JR	Z,LC0359
+	LD	(HL),A
+	INC	HL
+	DJNZ	LC0343
+	JR	LC035E
+LC0359:	LD	(HL),3FH
+	INC	HL
+	DJNZ	LC0359
+LC035E:	OR	A
+	RET
+LC0360:	LD	A,(DE)
+	INC	DE
+	CP	20H
+	JR	Z,LC0382
+	JR	C,LC0382
+	CP	3BH	; ';'
+	SCF	
+	JR	Z,LC0382
+	CP	3DH	; '='
+	JR	Z,LC0382
+	CP	2CH	; ','
+	JR	Z,LC0382
+	LD	C,A
+	LD	A,(CLSCHR)
+	CP	C
+	JR	Z,LC0382
+	LD	A,C
+	CALL	UPRCAS	; convert A to upper case
+	OR	A
+	RET
+LC0382:	PUSH	AF
+	PUSH	HL
+	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	LD	A,H
+	OR	L
+	JR	NZ,LC0393
+	DEC	DE
+	LD	(IX+49),E	; PD+49: saved E
+	LD	(IX+50),D	; PD+50: saved D
+	INC	DE
+LC0393:	POP	HL
+	POP	AF
+	RET
+LC0396:	LD	(HL),0
+	INC	HL
+	CALL	LC03A9
+	LD	B,3
+	CALL	LC03AB
+LC03A1:	LD	B,4
+LC03A3:	LD	(HL),0
+	INC	HL
+	DJNZ	LC03A3
+	RET
+LC03A9:	LD	B,8
+LC03AB:	LD	(HL),20H
+	INC	HL
+	DJNZ	LC03AB
+	RET
+; ----------------------------------------------------------------------
+; CHNFCN - C-function 47: Chain to Program
+; Uses: ENADSP, GETDMA, WARMST
+; ----------------------------------------------------------------------
+CHNFCN::	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+	LD	C,0
+LC03B6:	LD	A,(HL)
+	OR	A
+	JR	Z,LC03BF
+	INC	HL
+	INC	C
+	JP	P,LC03B6
+LC03BF:	INC	C
+	DEC	C
+	JR	Z,LC03DB
+	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+	DEC	HL
+	LD	D,(HL)
+	LD	A,(CLSCHR)
+	LD	(HL),A
+	DEC	HL
+	INC	C
+	LD	E,(HL)
+	LD	(HL),C
+	PUSH	DE
+	PUSH	HL
+	CALL	LC03FD
+	POP	HL
+	POP	DE
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	RET	NZ
+LC03DB:	LD	A,(IX+49)	; PD+49: saved E
+	INC	A
+	JR	NZ,LC03ED
+	LD	A,(IX+61)
+	LD	(DSKSAV),A
+	LD	A,(IX+64)
+	LD	(USRSAV),A
+LC03ED:	CALL	ENADSP	; enable the dispatcher (task switching)
+	JP	WARMST	; warm start: reload the base page and restart the command interpreter
+; ----------------------------------------------------------------------
+; SCLFCN - T-function 18: Send Command Line
+; Uses: EXITA, GETDER
+; ----------------------------------------------------------------------
+SCLFCN::	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	LD	A,H
+	OR	L
+	JR	Z,CLRCLB
+	LD	A,(HL)
+	OR	A
+	RET	Z
+LC03FD:	PUSH	HL
+	CALL	SAVCLB
+	POP	HL
+	JP	NZ,EXITA	; return A to the caller as the function result (saved A)
+	LD	C,(HL)
+	INC	HL
+	LD	A,(CLBLEN)
+	CP	C
+	JR	NC,LC040E
+	LD	C,A
+LC040E:	LD	B,0
+	LD	DE,(LD0004)
+	INC	DE
+	LD	A,C
+	LD	(DE),A
+	INC	DE
+	LD	(LD0006),DE
+	CALL	LC04A0
+	LDIR	
+	XOR	A
+	LD	(DE),A
+; ----------------------------------------------------------------------
+; SETCBF
+; ----------------------------------------------------------------------
+SETCBF::	LD	HL,LD0008
+	LD	(HL),0FFH
+	RET
+; ----------------------------------------------------------------------
+; CLRCLB
+; Uses: DEALOC, UNLINK
+; ----------------------------------------------------------------------
+CLRCLB::	CALL	LC047E
+LC042C:	CALL	LC048E
+	RET	Z
+	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	EX	DE,HL
+	CALL	DEALOC	; return a memory segment to the dynamic pool
+	JR	LC042C
+; ----------------------------------------------------------------------
+; SAVCLB
+; Uses: ALLOC, LNKBEG
+; ----------------------------------------------------------------------
+SAVCLB::	CALL	CKCBST
+	JR	Z,LC047E
+	LD	C,0
+	CALL	LC049A
+	JR	Z,LC044D
+LC0445:	LD	A,(HL)
+	OR	A
+	JR	Z,LC044D
+	INC	C
+	INC	HL
+	JR	LC0445
+LC044D:	LD	B,0
+	LD	HL,7
+	ADD	HL,BC
+	PUSH	BC
+	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
+	POP	BC
+	OR	A
+	JR	NZ,LC047E
+	PUSH	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	A,(LD0008)
+	LD	(HL),A
+	INC	HL
+	LD	A,(LD0009)
+	LD	(HL),A
+	INC	HL
+	LD	(HL),C
+	LD	A,C
+	OR	A
+	JR	Z,LC0476
+	INC	HL
+	EX	DE,HL
+	LD	HL,(LD0006)
+	LDIR	
+LC0476:	POP	DE
+	LD	HL,LD0044
+	CALL	LNKBEG	; link node DE at the beginning of the list whose head is at HL
+	XOR	A
+LC047E:	LD	HL,LD0008
+	LD	(HL),0
+	LD	HL,0
+	LD	(LD0006),HL
+	RET
+; ----------------------------------------------------------------------
+; CKCBST
+; ----------------------------------------------------------------------
+CKCBST::	CALL	LC049A
+	RET	NZ
+LC048E:	LD	HL,LD0044
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	DEC	HL
+	OR	A
+	SBC	HL,DE
+	EX	DE,HL
+	RET
+LC049A:	LD	HL,(LD0006)
+	LD	A,H
+	OR	L
+	RET
+LC04A0:	LD	A,(CLSCHR)
+	CP	(HL)
+	RET	NZ
+	LD	A,0FFH
+	LD	(LD0009),A
+	RET
+
+	END

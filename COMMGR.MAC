@@ -1,0 +1,87 @@
+;============================================================================
+; MODULE COMMGR
+;============================================================================
+; Communications-channel function manager (T-functions 34-40).
+;
+; Segment sizes: CSEG=77 bytes
+; Public symbols:
+;   CCSFCN  T-function 34: Get Comm Status
+;   CCIFCN  T-function 35: Comm Channel Input
+;   CCOFCN  T-function 36: Comm Channel Output
+;   SCBFCN  T-function 37: Set Comm Baud Rate
+;   RCBFCN  T-function 38: Get Comm Baud Rate
+;   SMCFCN  T-function 39: Set Modem Controls
+;   RMCFCN  T-function 40: Get Modem Status
+; External references:
+;   COMDRV
+;   EXITA   return A to the caller as the function result (saved A)
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	COMMGR
+	NAME	('COMMGR')
+	PUBLIC	?ORIG?,?UNIT?,CCSFCN,CCIFCN,CCOFCN,SCBFCN
+	PUBLIC	RCBFCN,SMCFCN,RMCFCN
+	EXTRN	COMDRV,EXITA
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	CSEG
+; ----------------------------------------------------------------------
+; CCSFCN - T-function 34: Get Comm Status
+; Uses: COMDRV, EXITA
+; ----------------------------------------------------------------------
+CCSFCN::	CALL	LC0044
+	LD	E,0
+	CALL	COMDRV
+	JP	EXITA	; return A to the caller as the function result (saved A)
+; ----------------------------------------------------------------------
+; CCIFCN - T-function 35: Comm Channel Input
+; Uses: COMDRV, EXITA
+; ----------------------------------------------------------------------
+CCIFCN::	CALL	LC0044
+	LD	E,1
+	CALL	COMDRV
+	JP	EXITA	; return A to the caller as the function result (saved A)
+; ----------------------------------------------------------------------
+; CCOFCN - T-function 36: Comm Channel Output
+; Uses: COMDRV
+; ----------------------------------------------------------------------
+CCOFCN::	CALL	LC0044
+	LD	E,2
+	JP	COMDRV
+; ----------------------------------------------------------------------
+; SCBFCN - T-function 37: Set Comm Baud Rate
+; Uses: COMDRV
+; ----------------------------------------------------------------------
+SCBFCN::	CALL	LC0044
+	LD	E,3
+	JP	COMDRV
+; ----------------------------------------------------------------------
+; RCBFCN - T-function 38: Get Comm Baud Rate
+; Uses: COMDRV, EXITA
+; ----------------------------------------------------------------------
+RCBFCN::	CALL	LC0044
+	LD	E,4
+	CALL	COMDRV
+	JP	EXITA	; return A to the caller as the function result (saved A)
+; ----------------------------------------------------------------------
+; SMCFCN - T-function 39: Set Modem Controls
+; Uses: COMDRV
+; ----------------------------------------------------------------------
+SMCFCN::	CALL	LC0044
+	LD	E,5
+	JP	COMDRV
+; ----------------------------------------------------------------------
+; RMCFCN - T-function 40: Get Modem Status
+; Uses: COMDRV, EXITA
+; ----------------------------------------------------------------------
+RMCFCN::	CALL	LC0044
+	LD	E,6
+	CALL	COMDRV
+	JP	EXITA	; return A to the caller as the function result (saved A)
+LC0044:	LD	C,(IX+49)	; PD+49: saved E
+	LD	B,(IX+50)	; PD+50: saved D
+	RES	7,B
+	RET
+
+	END

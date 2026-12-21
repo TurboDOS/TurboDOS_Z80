@@ -1,0 +1,513 @@
+;============================================================================
+; MODULE DSPOOL
+;============================================================================
+; De-spooler: processes background printing of queued spool files.
+;
+; Segment sizes: CSEG=800 bytes, DSEG=78 bytes, COMMON /?INIT?/=74 bytes
+; Public symbols:
+;   DSPINP
+;   DSPFCB
+;   DSPNIT
+;   SRDFCN  T-function 29: Get/Set De-Spool Mode
+;   QPFFCN  T-function 30: Queue a Print File
+; External references:
+;   ALLOC   allocate a memory segment from the dynamic pool (MEMMGR)
+;   CALCBV  compute bit vector: HL = 1 << (A and 0FH)
+;   CRPROC  create a new process (allocates the process descriptor and stack)
+;   DEALOC  return a memory segment to the dynamic pool
+;   DELAY   delay the calling process for a number of ticks
+;   DSKAST  disk assignment table (DSKTBL)
+;   DSPPAT  de-spooler process assignment table
+;   EXITA   return A to the caller as the function result (saved A)
+;   GETDER  get the caller's saved DE register (same entry as GETFA)
+;   GETFD
+;   GETTOS
+;   OCNTRY  kernel entry for C-functions (sets the C-function flag in the process descriptor, then falls into the common dispatch path)
+;   OTNTRY  kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+;   PTRAST  printer assignment table (LSTTBL)
+;   QUEAST  queue assignment table (LSTTBL)
+;   RCVMSG  receive a message from a message node (waits if empty)
+;   RETHLR  store HL as the caller's returned HL
+;   SETDDF
+;   SNDMSG  send a message to a message node
+;   WSRES
+;   XFRLD   list driver linkage routine (inferred from name)
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	DSPOOL
+	NAME	('DSPOOL')
+	PUBLIC	?ORIG?,?UNIT?,DSPINP,DSPFCB,DSPNIT,SRDFCN
+	PUBLIC	QPFFCN
+	EXTRN	ALLOC,CALCBV,CRPROC,DEALOC,DELAY,DSKAST
+	EXTRN	DSPPAT,EXITA,GETDER,GETFD,GETTOS,OCNTRY
+	EXTRN	OTNTRY,PTRAST,QUEAST,RCVMSG,RETHLR,SETDDF
+	EXTRN	SNDMSG,WSRES,XFRLD
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+DSPINP::	DB	00H,00H
+DSPFCB::	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+LD0022:	DB	00H,00H
+LD0024:	DB	01H,01H,01H,01H,01H,01H,01H,01H,01H,01H,01H,01H,01H,01H,01H,01H
+LD0034:	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+LD0044:	DB	00H,00H
+LD0046:	DW	LD0046
+	DW	LD0046
+LD004A:	DW	LD004A
+	DW	LD004A
+	COMMON	/?INIT?/
+; ----------------------------------------------------------------------
+; DSPNIT
+; Uses: ALLOC, CRPROC, SETDDF
+; ----------------------------------------------------------------------
+DSPNIT::	LD	BC,000FH
+LI0003:	CALL	LC0306
+	JR	NZ,LI001C
+	PUSH	BC
+	LD	HL,0082H
+	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
+	PUSH	HL
+	LD	DE,LC0000
+	CALL	CRPROC	; create a new process (allocates the process descriptor and stack)
+	CALL	SETDDF
+	POP	HL
+	POP	BC
+	LD	(HL),C
+LI001C:	CALL	LC030D
+	JR	NZ,LI0045
+	PUSH	BC
+	PUSH	HL
+	LD	HL,000AH
+	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
+	PUSH	HL
+	XOR	A
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	INC	HL
+	LD	C,2
+LI0031:	LD	E,L
+	LD	D,H
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	DEC	C
+	JR	NZ,LI0031
+	POP	DE
+	POP	HL
+	INC	HL
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	POP	BC
+LI0045:	DEC	C
+	JP	P,LI0003
+	RET
+	CSEG
+LC0000:	DB	11H
+	DW	LC012B
+	DB	0EH,07H,0CDH
+	DW	OTNTRY
+	DB	1EH,80H,0EH,0EH,0CDH
+	DW	OTNTRY
+	DB	0CDH
+	DW	LC02DA
+	DB	0EBH,0EH,1AH,0CDH
+	DW	OCNTRY
+LC0018:	DB	0EH,00H,0CDH
+	DW	OTNTRY
+	DB	0CDH
+	DW	LC017B
+	DB	0FDH,4EH,00H,06H,00H,21H
+	DW	LD0024
+	DB	09H,0EBH,21H
+	DW	DSPPAT
+	DB	09H,7EH,0B7H,28H,09H,0E5H,0CDH
+	DW	LC030B
+	DB	0E1H,28H,02H,0AFH,77H,12H,0CDH
+	DW	LC02F4
+	DB	0CDH
+	DW	RCVMSG
+	DB	0E5H
+	DB	'####^#Vz','3'+80H
+	DB	28H,14H,0CDH
+	DW	LC02E9
+	DB	's#r!!'
+	DB	00H,19H,7EH,23H,0DDH,77H,40H,7EH,0FDH,77H,01H,37H,0E1H,0F5H,0CDH
+	DW	DEALOC
+	DB	0F1H,30H,0B6H,11H
+	DW	LC010F
+	DB	0EH,08H,0CDH
+	DW	OTNTRY
+	DB	0CDH
+	DW	LC0171
+	DB	0CDH
+	DW	LC0149
+	DB	0CDH
+	DW	LC0316
+	DB	36H,00H,0CDH
+	DW	LC02E2
+	DB	0D5H,21H,0CH,00H,19H,36H,00H,0CDH
+	DW	LC013D
+	DB	0E1H,0C2H
+	DW	LC010F
+	DB	11H,21H,00H,19H
+	DB	'w#w#w','M'+80H
+	DW	LC0316
+	DB	7EH,0B7H
+	DB	'(<=('
+	DB	0CH,3DH,28H,2CH,0FDH,36H,01H,00H,0CDH
+	DW	LC01BB
+	DB	18H,4FH,0CDH
+	DW	LC02E2
+	DB	0CDH
+	DW	LC0144
+	DB	0CDH
+	DW	LC0153
+	DB	21H,1EH,00H,0CDH
+	DW	DELAY
+	DB	0CDH
+	DW	LC0316
+	DB	'~=(','s'+80H
+	DB	0CDH
+	DW	LC0149
+	DB	0CDH
+	DW	LC02E2
+	DB	0CDH
+	DW	LC013D
+	DB	20H,41H,18H,0C7H,0CDH
+	DW	LC01BB
+	DB	0CDH
+	DW	LC0316
+	DB	36H,01H,18H,0A3H,0CDH
+	DW	LC02E2
+	DB	0D5H,0EH,21H,0CDH
+	DW	OCNTRY
+	DB	0D1H,0B7H,20H,15H,21H,21H,00H,19H,34H,20H,06H,23H,34H,20H,02H,23H
+	DB	34H,0CDH
+	DW	LC02DA
+	DB	0CDH
+	DW	LC01AB
+	DB	18H,9BH,0CDH
+	DW	LC02E2
+	DB	0D5H,0CDH
+	DW	LC0144
+	DB	0D1H,0FDH,7EH,01H,0B7H,28H,05H,0EH,13H,0CDH
+	DW	OCNTRY
+LC010F:	DB	0CDH
+	DW	GETTOS
+	DB	0F9H,11H,00H,00H,0EH,08H,0CDH
+	DW	OTNTRY
+	DB	0CDH
+	DW	LC01BB
+	DB	0CDH
+	DW	LC02E2
+	DB	0EBH,0CDH
+	DW	DEALOC
+	DB	0CDH
+	DW	LC0153
+	DB	0C3H
+	DW	LC0018
+LC012B:	CALL	LC0161
+	JR	Z,LC013A
+	LD	C,(IY+0)
+	LD	B,0
+	LD	HL,DSPPAT	; de-spooler process assignment table
+	ADD	HL,BC
+	LD	(HL),B
+LC013A:	LD	A,0FFH
+	RET
+LC013D:	DB	0EH,0FH,0CDH
+	DW	OCNTRY
+	DB	0B7H,0C9H
+LC0144:	DB	0EH,10H,0C3H
+	DW	OCNTRY
+LC0149:	CALL	LC0166
+	CALL	LC019B
+	LD	(DSPINP),HL
+	RET
+LC0153:	CALL	LC0166
+	CALL	LC01A2
+	LD	(DSPINP),HL
+	LD	A,10H
+	JP	WSRES
+LC0161:	CALL	LC0166
+	JR	LC0189
+LC0166:	LD	A,(IY+0)
+	CALL	CALCBV	; compute bit vector: HL = 1 << (A and 0FH)
+	LD	DE,(DSPINP)
+	RET
+LC0171:	CALL	LC0190
+	CALL	LC019B
+	LD	(LD0022),HL
+	RET
+LC017B:	CALL	LC0190
+	CALL	LC01A2
+	LD	(LD0022),HL
+	RET
+LC0185:	LD	A,C
+	CALL	LC0193
+LC0189:	LD	A,L
+	AND	E
+	LD	L,A
+	LD	A,H
+	AND	D
+	OR	L
+	RET
+LC0190:	LD	A,(IY+0)
+LC0193:	CALL	CALCBV	; compute bit vector: HL = 1 << (A and 0FH)
+	LD	DE,(LD0022)
+	RET
+LC019B:	LD	A,E
+	OR	L
+	LD	L,A
+	LD	A,D
+	OR	H
+	LD	H,A
+	RET
+LC01A2:	LD	A,L
+	CPL	
+	AND	E
+	LD	L,A
+	LD	A,H
+	CPL	
+	AND	D
+	LD	H,A
+	RET
+LC01AB:	LD	B,80H
+LC01AD:	PUSH	BC
+	LD	C,(HL)
+	INC	HL
+	PUSH	HL
+	LD	E,2
+	CALL	LC01BD
+	POP	HL
+	POP	BC
+	DJNZ	LC01AD
+	RET
+LC01BB:	LD	E,7
+LC01BD:	LD	A,(IY+0)
+	INC	A
+	JP	XFRLD	; list driver linkage routine (inferred from name)
+; ----------------------------------------------------------------------
+; SRDFCN - T-function 29: Get/Set De-Spool Mode
+; Uses: ALLOC, DELAY, EXITA, GETDER, RETHLR, SNDMSG
+; ----------------------------------------------------------------------
+SRDFCN::	LD	A,(IX+48)	; PD+48: saved B
+	AND	0FH
+	LD	(IX+48),A	; PD+48: saved B
+	LD	C,A
+	LD	B,0
+	CALL	LC0306
+	LD	A,0FFH
+	JP	NZ,EXITA	; return A to the caller as the function result (saved A)
+	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	EX	DE,HL
+	LD	HL,LD0034
+	ADD	HL,BC
+	LD	A,D
+	AND	E
+	INC	A
+	JR	Z,LC0249
+	LD	A,D
+	INC	A
+	JR	Z,LC01FA
+	DEC	A
+	JR	Z,LC01FA
+	DEC	A
+	AND	0FH
+	INC	A
+	LD	D,A
+	PUSH	HL
+	CALL	LC030B
+	POP	HL
+	LD	A,0FFH
+	JP	NZ,EXITA	; return A to the caller as the function result (saved A)
+LC01FA:	LD	A,E
+	CP	0FFH
+	JR	Z,LC0202
+	AND	3
+	LD	(HL),A
+LC0202:	LD	A,D
+	INC	A
+	RET	Z
+	LD	C,(IX+48)	; PD+48: saved B
+	LD	HL,DSPPAT	; de-spooler process assignment table
+	ADD	HL,BC
+	LD	A,(HL)
+	CP	D
+	RET	Z
+	LD	(HL),D
+LC0210:	CALL	LC0185
+	RET	NZ
+	LD	HL,LD0024
+	ADD	HL,BC
+	LD	E,(HL)
+	LD	HL,DSPPAT	; de-spooler process assignment table
+	ADD	HL,BC
+	LD	A,(HL)
+	CP	E
+	RET	Z
+	PUSH	BC
+	PUSH	DE
+	LD	HL,6
+	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
+	POP	DE
+	POP	BC
+	OR	A
+	JP	NZ,EXITA	; return A to the caller as the function result (saved A)
+	PUSH	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	POP	HL
+	PUSH	BC
+	EX	DE,HL
+	LD	A,L
+	CALL	LC02F4
+	CALL	SNDMSG	; send a message to a message node
+	LD	HL,0
+	CALL	DELAY	; delay the calling process for a number of ticks
+	POP	BC
+	JR	LC0210
+LC0249:	LD	E,(HL)
+	LD	HL,LD0024
+	ADD	HL,BC
+	LD	D,(HL)
+	EX	DE,HL
+	JP	RETHLR	; store HL as the caller's returned HL
+; ----------------------------------------------------------------------
+; QPFFCN - T-function 30: Queue a Print File
+; Uses: ALLOC, DEALOC, EXITA, GETDER, GETFD, SNDMSG
+; ----------------------------------------------------------------------
+QPFFCN::	LD	B,0
+	LD	A,(IX+52)	; PD+52: saved H
+	AND	0FH
+	INC	A
+	CALL	LC02F4
+	LD	A,(HL)
+	INC	A
+	JP	M,LC02D5
+	LD	A,(IX+52)	; PD+52: saved H
+	AND	0FH
+	INC	A
+	CALL	LC030B
+	JR	NZ,LC02D5
+	CALL	GETFD
+	LD	C,A
+	LD	HL,DSKAST	; disk assignment table (DSKTBL)
+	ADD	HL,BC
+	ADD	HL,BC
+	ADD	HL,BC
+	LD	A,(HL)
+	INC	A
+	JR	Z,LC02D5
+	LD	A,(IX+51)	; PD+51: saved L
+	INC	A
+	RET	Z
+	LD	HL,6
+	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
+	OR	A
+	JR	NZ,LC02D7
+	PUSH	HL
+	LD	HL,0024H
+	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
+	POP	DE
+	EX	DE,HL
+	OR	A
+	JR	NZ,LC02D2
+	PUSH	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	LD	A,(HL)
+	INC	HL
+	OR	A
+	JR	NZ,LC02AA
+	LD	A,(IX+61)
+	INC	A
+LC02AA:	LD	(DE),A
+	INC	DE
+	LD	BC,000BH
+	LDIR	
+	LD	HL,0015H
+	ADD	HL,DE
+	LD	A,(IX+51)	; PD+51: saved L
+	AND	1FH
+	LD	(HL),A
+	INC	HL
+	XOR	A
+	BIT	7,(IX+51)	; PD+51: saved L
+	JR	Z,LC02C4
+	CPL	
+LC02C4:	LD	(HL),A
+	LD	A,(IX+52)	; PD+52: saved H
+	AND	0FH
+	INC	A
+	CALL	LC02F4
+	POP	DE
+	JP	SNDMSG	; send a message to a message node
+LC02D2:	CALL	DEALOC	; return a memory segment to the dynamic pool
+LC02D5:	LD	A,0FFH
+LC02D7:	JP	EXITA	; return A to the caller as the function result (saved A)
+LC02DA:	PUSH	IY
+	POP	HL
+	LD	BC,2
+	ADD	HL,BC
+	RET
+LC02E2:	CALL	LC02E9
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	RET
+LC02E9:	LD	C,(IY+0)
+	LD	B,0
+	LD	HL,DSPFCB
+	ADD	HL,BC
+	ADD	HL,BC
+	RET
+LC02F4:	OR	A
+	JR	Z,LC0302
+	CALL	LC030B
+	JR	NZ,LC0302
+	INC	HL
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+	RET
+LC0302:	LD	HL,LD0044
+	RET
+LC0306:	LD	HL,PTRAST	; printer assignment table (LSTTBL)
+	JR	LC0310
+LC030B:	LD	C,A
+	DEC	C
+LC030D:	LD	HL,QUEAST	; queue assignment table (LSTTBL)
+LC0310:	ADD	HL,BC
+	ADD	HL,BC
+	ADD	HL,BC
+	BIT	7,(HL)
+	RET
+LC0316:	LD	C,(IY+0)
+	LD	B,0
+	LD	HL,LD0034
+	ADD	HL,BC
+	RET
+
+	END

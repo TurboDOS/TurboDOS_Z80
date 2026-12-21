@@ -1,0 +1,318 @@
+;============================================================================
+; MODULE CONMGR
+;============================================================================
+; Console manager: all console I/O, input editing control characters,
+; attention handling, string I/O.
+;
+; Segment sizes: CSEG=339 bytes, DSEG=2 bytes
+; Public symbols:
+;   COLCNT
+;   CIFCN   C-function 1: Console Input
+;   COFCN   C-function 2: Console Output
+;   ECHO
+;   RCIFCN  C-function 3: Raw Console Input
+;   RCOFCN  C-function 4: Raw Console Output
+;   DCFCN   C-function 6: Direct Console I/O
+;   PBFCN   C-function 9: Print String
+;   CIBFCN  C-function 10: Read Console Buffer
+;   CSFCN   C-function 11: Get Console Status
+;   SRTFCN  C-function 110: Get/Set Delimiter
+;   PBCFCN  C-function 111: Print Block
+;   CONST   console status: returns status in A (console driver interface)
+;   CONIN   console input of one character to A
+;   CONINI
+;   CKATTN  check for a pending console attention request (name/usage inferred)
+;   CONOUT  console output of the character in C
+;   CONOI
+;   CONSO
+;   CONSI
+;   XFRCD   console driver linkage routine (inferred from name)
+; External references:
+;   ABTCHR  abort character (default ^C)
+;   ATNBEL  attention bell character (^G)
+;   ATNCHR  attention character (default ^S)
+;   CKDOST
+;   CONAST  console assignment table (CONTBL)
+;   DOCONI
+;   ECOCHR  echo-toggle character
+;   EOPFCN  T-function 28: Signal End-of-Print
+;   ERRXIT  error exit: restores the saved caller SP, sets return code FFH (A for T/HL-A for C) and returns to the caller, via the process error address if one is set
+;   EXITL   return A in the caller's L register
+;   GETDER  get the caller's saved DE register (same entry as GETFA)
+;   INPLN
+;   LSTOUT
+;   PRTCHR  printer toggle character (default ^L)
+;   RESCHR  resume character (default ^Q)
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	CONMGR
+	NAME	('CONMGR')
+	PUBLIC	?ORIG?,?UNIT?,COLCNT,CIFCN,COFCN,ECHO
+	PUBLIC	RCIFCN,RCOFCN,DCFCN,PBFCN,CIBFCN,CSFCN
+	PUBLIC	SRTFCN,PBCFCN,CONST,CONIN,CONINI,CKATTN
+	PUBLIC	CONOUT,CONOI,CONSO,CONSI,XFRCD
+	EXTRN	ABTCHR,ATNBEL,ATNCHR,CKDOST,CONAST,DOCONI
+	EXTRN	ECOCHR,EOPFCN,ERRXIT,EXITL,GETDER,INPLN
+	EXTRN	LSTOUT,PRTCHR,RESCHR
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+COLCNT::	DB	00H
+LD0001:	DB	24H
+	CSEG
+; ----------------------------------------------------------------------
+; CIFCN - C-function 1: Console Input
+; Uses: EXITL
+; ----------------------------------------------------------------------
+CIFCN::	CALL	CONIN
+	CP	20H
+	JR	NC,LC0017
+	CP	0DH
+	JR	Z,LC0017
+	CP	0AH
+	JR	Z,LC0017
+	CP	9
+	JR	Z,LC0017
+	CP	8
+	JR	NZ,LC001C
+LC0017:	PUSH	AF
+	CALL	ECHO
+	POP	AF
+LC001C:	JP	EXITL	; return A in the caller's L register
+; ----------------------------------------------------------------------
+; COFCN - C-function 2: Console Output
+; ----------------------------------------------------------------------
+COFCN::	LD	A,(IX+49)	; PD+49: saved E
+; ----------------------------------------------------------------------
+; ECHO
+; ----------------------------------------------------------------------
+ECHO::	LD	C,A
+	LD	HL,COLCNT
+	CP	20H
+	JR	NC,LC0049
+	CP	9
+	JR	Z,LC0036
+	CP	0DH
+	JR	NZ,LC004A
+	LD	(HL),0
+	JR	LC004A
+LC0036:	LD	A,(HL)
+	AND	0F8H
+	ADD	A,8
+	SUB	(HL)
+	LD	B,A
+	LD	C,20H
+LC003F:	PUSH	BC
+	PUSH	HL
+	CALL	LC0049
+	POP	HL
+	POP	BC
+	DJNZ	LC003F
+	RET
+LC0049:	INC	(HL)
+LC004A:	JP	CONOUT
+; ----------------------------------------------------------------------
+; RCIFCN - C-function 3: Raw Console Input
+; Uses: EXITL
+; ----------------------------------------------------------------------
+RCIFCN::	CALL	CONIN
+	JP	EXITL	; return A in the caller's L register
+; ----------------------------------------------------------------------
+; RCOFCN - C-function 4: Raw Console Output
+; ----------------------------------------------------------------------
+RCOFCN::	LD	C,(IX+49)	; PD+49: saved E
+	JP	CONOUT
+; ----------------------------------------------------------------------
+; DCFCN - C-function 6: Direct Console I/O
+; Uses: EXITL
+; ----------------------------------------------------------------------
+DCFCN::	LD	A,(IX+49)	; PD+49: saved E
+	LD	C,A
+	INC	A
+	JR	Z,LC006E
+	INC	A
+	JR	Z,LC0069
+	INC	A
+	JP	NZ,CONOUT
+	JR	LC0073
+LC0069:	CALL	CONST
+	JR	LC0076
+LC006E:	CALL	CONST
+	OR	A
+	RET	Z
+LC0073:	CALL	CONIN
+LC0076:	JP	EXITL	; return A in the caller's L register
+; ----------------------------------------------------------------------
+; PBFCN - C-function 9: Print String
+; Uses: GETDER
+; ----------------------------------------------------------------------
+PBFCN::	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+LC007C:	LD	A,(LD0001)
+	CP	(HL)
+	RET	Z
+	LD	A,(HL)
+	INC	HL
+	PUSH	HL
+	CALL	ECHO
+	POP	HL
+	JR	LC007C
+; ----------------------------------------------------------------------
+; CIBFCN - C-function 10: Read Console Buffer
+; Uses: GETDER, INPLN
+; ----------------------------------------------------------------------
+CIBFCN::	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	JP	INPLN
+; ----------------------------------------------------------------------
+; CSFCN - C-function 11: Get Console Status
+; Uses: EXITL
+; ----------------------------------------------------------------------
+CSFCN::	CALL	CONST
+	JP	EXITL	; return A in the caller's L register
+; ----------------------------------------------------------------------
+; SRTFCN - C-function 110: Get/Set Delimiter
+; Uses: EXITL, GETDER
+; ----------------------------------------------------------------------
+SRTFCN::	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	LD	A,H
+	AND	L
+	INC	A
+	JR	Z,LC00A3
+	LD	A,L
+	LD	(LD0001),A
+	RET
+LC00A3:	LD	A,(LD0001)
+	JP	EXITL	; return A in the caller's L register
+; ----------------------------------------------------------------------
+; PBCFCN - C-function 111: Print Block
+; Uses: GETDER
+; ----------------------------------------------------------------------
+PBCFCN::	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+	EX	DE,HL
+LC00B5:	LD	A,D
+	OR	E
+	RET	Z
+	LD	A,(HL)
+	INC	HL
+	DEC	DE
+	PUSH	DE
+	PUSH	HL
+	CALL	ECHO
+	POP	HL
+	POP	DE
+	JR	LC00B5
+; ----------------------------------------------------------------------
+; CONST - console status: returns status in A (console driver interface)
+; ----------------------------------------------------------------------
+CONST::	LD	E,0
+	JP	XFRCD
+; ----------------------------------------------------------------------
+; CONIN - console input of one character to A
+; Uses: CKDOST, DOCONI
+; ----------------------------------------------------------------------
+CONIN::	CALL	LC00D7
+	LD	BC,(ATNCHR)	; attention character (default ^S)
+	CP	C
+	RET	NZ
+	CALL	LC00F4
+	JR	CONIN
+LC00D7:	CALL	CONST
+	OR	A
+	JR	NZ,CONINI
+	CALL	CKDOST
+	JP	NZ,DOCONI
+; ----------------------------------------------------------------------
+; CONINI
+; ----------------------------------------------------------------------
+CONINI::	LD	E,1
+	JR	XFRCD
+; ----------------------------------------------------------------------
+; CKATTN - check for a pending console attention request (name/usage inferred)
+; Uses: EOPFCN, ERRXIT
+; ----------------------------------------------------------------------
+CKATTN::	CALL	CONST
+	OR	A
+	RET	Z
+	LD	A,(ATNCHR)	; attention character (default ^S)
+	CP	C
+	RET	NZ
+	CALL	CONINI
+LC00F4:	LD	A,(ATNBEL)	; attention bell character (^G)
+	LD	C,A
+	OR	A
+	CALL	NZ,CONOI
+	CALL	CONINI
+	LD	C,A
+	LD	A,(RESCHR)	; resume character (default ^Q)
+	CP	C
+	RET	Z
+	LD	A,(ABTCHR)	; abort character (default ^C)
+	CP	C
+	JP	Z,ERRXIT	; error exit: restores the saved caller SP, sets return code FFH (A for T/HL-A for C) and returns to the caller, via the process error address if one is set
+	LD	A,(PRTCHR)	; printer toggle character (default ^L)
+	CP	C
+	JR	Z,LC0123
+	LD	A,(ECOCHR)	; echo-toggle character
+	CP	C
+	JR	NZ,LC00F4
+	LD	A,(IX+91)
+	XOR	10H
+	LD	(IX+91),A
+	AND	10H
+	RET	NZ
+LC0123:	JP	EOPFCN	; T-function 28: Signal End-of-Print
+; ----------------------------------------------------------------------
+; CONOUT - console output of the character in C
+; Uses: LSTOUT
+; ----------------------------------------------------------------------
+CONOUT::	BIT	4,(IX+91)
+	JR	Z,CONOI
+	PUSH	BC
+	CALL	LSTOUT
+	POP	BC
+; ----------------------------------------------------------------------
+; CONOI
+; ----------------------------------------------------------------------
+CONOI::	LD	E,2
+	JR	XFRCD
+; ----------------------------------------------------------------------
+; CONSO
+; ----------------------------------------------------------------------
+CONSO::	LD	E,8
+	JR	XFRCD
+; ----------------------------------------------------------------------
+; CONSI
+; ----------------------------------------------------------------------
+CONSI::	LD	E,9
+; ----------------------------------------------------------------------
+; XFRCD - console driver linkage routine (inferred from name)
+; ----------------------------------------------------------------------
+XFRCD::	LD	A,(IX+59)
+	OR	A
+	RET	Z
+	DEC	A
+	PUSH	DE
+	LD	E,A
+	LD	D,0
+	LD	HL,CONAST	; console assignment table (CONTBL)
+	ADD	HL,DE
+	ADD	HL,DE
+	ADD	HL,DE
+	LD	B,(HL)
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	EX	DE,HL
+	POP	DE
+	JP	(HL)
+
+	END

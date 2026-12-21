@@ -1,0 +1,148 @@
+;============================================================================
+; MODULE LCLMSG
+;============================================================================
+; Table of all operating-system error messages (sign-bit terminated strings)
+; plus the disk-error reporter LCLDES.
+;
+; Segment sizes: CSEG=253 bytes, DSEG=132 bytes
+; Public symbols:
+;   MSG001  marker string printed after an offending command: " <-- ", BEL, $
+;   MSG002  "Invalid command" ($-terminated)
+;   MSG003  "Command not found" ($-terminated)
+;   MSG004  "Insufficient memory" ($-terminated)
+;   MSG005  "Non-privileged user" ($-terminated)
+;   MSG006  CR LF "Program terminated due to insufficient memory" CR LF BEL $
+;   LCLDES  disk-error reporter: prints "<BEL>Read|Write|Not ready error, Drive: x, Track: n, Sector: n[ - n] (Retry, Ignore, Abort)" and reads the user reply; returns Z for Retry, otherwise processes Ignore/Abort. IX points at the error descriptor (+0 type, +1 drive, +2/3 track, +4/5 sector, +6/7 count)
+; External references:
+;   CONINI
+;   CONOUT  console output of the character in C
+;   CONSI
+;   CONSO
+;   CONST   console status: returns status in A (console driver interface)
+;   DECOUT  display HL as an unsigned decimal number on the console
+;   DMS     display the in-line message following the CALL (sign-bit terminated)
+;   UPRCAS  convert A to upper case
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	LCLMSG
+	NAME	('LCLMSG')
+	PUBLIC	?ORIG?,?UNIT?,MSG001,MSG002,MSG003,MSG004
+	PUBLIC	MSG005,MSG006,LCLDES
+	EXTRN	CONINI,CONOUT,CONSI,CONSO,CONST,DECOUT
+	EXTRN	DMS,UPRCAS
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; MSG001 - marker string printed after an offending command: " <-- ", BEL, $
+MSG001::	DB	' <-- '
+	DB	07H
+	DB	24H
+; MSG002 - "Invalid command" ($-terminated)
+MSG002::	DB	'Invalid command$'
+; MSG003 - "Command not found" ($-terminated)
+MSG003::	DB	'Command not found$'
+; MSG004 - "Insufficient memory" ($-terminated)
+MSG004::	DB	'Insufficient memory$'
+; MSG005 - "Non-privileged user" ($-terminated)
+MSG005::	DB	'Non-privileged user$'
+; MSG006 - CR LF "Program terminated due to insufficient memory" CR LF BEL $
+MSG006::	DB	0DH,0AH,'Program terminated due to insufficient memory',0DH,0AH
+	DB	07H,24H
+	CSEG
+; ----------------------------------------------------------------------
+; LCLDES - disk-error reporter: prints "<BEL>Read|Write|Not ready error, Drive: x, Track: n, Sector: n[ - n] (Retry, Ignore, Abort)" and reads the user reply; returns Z for Retry, otherwise processes Ignore/Abort. IX points at the error descriptor (+0 type, +1 drive, +2/3 track, +4/5 sector, +6/7 count)
+; Uses: CONINI, CONOUT, CONSI, CONSO, CONST, DECOUT, UPRCAS
+; ----------------------------------------------------------------------
+LCLDES::	CALL	DMS	; display the in-line message following the CALL (sign-bit terminated)
+	DB	87H
+	CALL	CONSO
+	LD	A,(IX+0)
+	OR	A
+	JR	Z,LC0019
+	DEC	A
+	JR	Z,LC0022
+	DEC	A
+	JR	Z,LC002C
+	LD	A,(LC00A1+2)
+	JP	LC00D4
+LC0019:	CALL	DMS	; display the in-line message following the CALL (sign-bit terminated)
+	DB	'Rea','d'+80H
+	JR	LC0038
+LC0022:	CALL	DMS	; display the in-line message following the CALL (sign-bit terminated)
+	DB	'Writ','e'+80H
+	JR	LC0038
+LC002C:	CALL	DMS	; display the in-line message following the CALL (sign-bit terminated)
+	DB	'Not read','y'+80H
+LC0038:	CALL	DMS	; display the in-line message following the CALL (sign-bit terminated)
+	DB	' error, Drive:',' '+80H
+	LD	A,(IX+1)
+	ADD	A,41H
+	LD	C,A
+	CALL	CONOUT	; console output of the character in C
+	LD	A,(IX+0)
+	CP	2
+	JR	Z,LC009E
+	CALL	DMS	; display the in-line message following the CALL (sign-bit terminated)
+	DB	', Track:',' '+80H
+	LD	L,(IX+2)
+	LD	H,(IX+3)
+	CALL	DECOUT	; display HL as an unsigned decimal number on the console
+	CALL	DMS	; display the in-line message following the CALL (sign-bit terminated)
+	DB	', Sector:',' '+80H
+	LD	L,(IX+4)
+	LD	H,(IX+5)
+	PUSH	HL
+	CALL	DECOUT	; display HL as an unsigned decimal number on the console
+	POP	HL
+	LD	E,(IX+6)
+	LD	D,(IX+7)
+	DEC	DE
+	LD	A,D
+	OR	E
+	JR	Z,LC009E
+	ADD	HL,DE
+	PUSH	HL
+	CALL	DMS	; display the in-line message following the CALL (sign-bit terminated)
+	DB	' -',' '+80H
+	POP	HL
+	CALL	DECOUT	; display HL as an unsigned decimal number on the console
+LC009E:	CALL	DMS	; display the in-line message following the CALL (sign-bit terminated)
+LC00A1:	DB	' (Retry,',' '+80H
+	LD	A,(IX+0)
+	CP	2
+	JR	Z,LC00BC
+	CALL	DMS	; display the in-line message following the CALL (sign-bit terminated)
+LC00B4:	DB	'Ignore,',' '+80H
+LC00BC:	CALL	DMS	; display the in-line message following the CALL (sign-bit terminated)
+LC00BF:	DB	'Abort)',' '+80H
+LC00C6:	CALL	CONST	; console status: returns status in A (console driver interface)
+	OR	A
+	JR	Z,LC00D1
+	CALL	CONINI
+	JR	LC00C6
+LC00D1:	CALL	CONINI
+LC00D4:	PUSH	AF
+	CALL	CONSI
+	POP	AF
+	CALL	UPRCAS	; convert A to upper case
+	LD	C,A
+	LD	A,(LC00A1+2)
+	SUB	C
+	RET	Z
+	LD	A,(LC00BF)
+	DEC	A
+	SUB	C
+	CP	0FFH
+	RET	Z
+	LD	A,(IX+0)
+	CP	2
+	JP	Z,LCLDES
+	LD	A,(LC00B4)
+	INC	A
+	SUB	C
+	CP	1
+	RET	Z
+	JP	LCLDES
+
+	END

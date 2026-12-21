@@ -1,0 +1,688 @@
+;============================================================================
+; MODULE LCLUSR
+;============================================================================
+; Local user process support: runs the local console user's TPA activities,
+; supplies the CP/M BIOS branch table and the CP/M-style (CALL 5 / JP 0)
+; entry points, and handles the local disk-error and warm-start paths.
+;
+; Segment sizes: CSEG=892 bytes, DSEG=61 bytes, COMMON /?PAGE?/=251 bytes, COMMON /?INIT?/=12 bytes
+; Public symbols:
+;   MEMRES  memory reserve: safety margin between base of dynamic memory and top of bank-0 TPA when loading a program (default 0100H)
+;   DSKSAV
+;   USRSAV
+;   BIOSBT  CP/M BIOS cold-boot entry (start of BIOS branch table)
+;   WBOOTE  CP/M BIOS warm-boot entry
+;   LCLNIT  local-user initialization (INIT common): creates the local user process (CRPROC) and continues into CLBNIT
+;   LCNTRY  C-function entry from the local user: switches to the system stack, loads IX with the local process descriptor and calls CINTRY
+;   LTNTRY  T-function entry from the local user (as LCNTRY, with flag A=0)
+;   CINTRY  common local-user entry: A<>0 = C-function, C = function number; C=00H warm-starts, C=FFH jumps to LC0168 (also the start address of the local user process); other functions are first offered to the local pre-processor, then passed to OCNTRY/OTNTRY
+;   LCLERR  error return path of the local entry: a disk error flag was set while processing the request
+;   WARMST  warm start: reload the base page and restart the command interpreter
+;   LCLMET
+; External references:
+;   ATNCHR  attention character (default ^S)
+;   AUTLOG
+;   CIRES
+;   CKBMST
+;   CKDOST
+;   CLBNIT
+;   CLSAQP
+;   CMDINT
+;   COLCNT
+;   COLDLD
+;   CONST   console status: returns status in A (console driver interface)
+;   CRPROC  create a new process (allocates the process descriptor and stack)
+;   CURBNK
+;   DSPIFR
+;   GETDDF
+;   LCLDES  disk-error reporter: prints "<BEL>Read|Write|Not ready error, Drive: x, Track: n, Sector: n[ - n] (Retry, Ignore, Abort)" and reads the user reply; returns Z for Retry, otherwise processes Ignore/Abort. IX points at the error descriptor (+0 type, +1 drive, +2/3 track, +4/5 sector, +6/7 count)
+;   LOGUSR  default log-on user number/privilege
+;   MEMBAS
+;   MSG006  CR LF "Program terminated due to insufficient memory" CR LF BEL $
+;   OCNTRY  kernel entry for C-functions (sets the C-function flag in the process descriptor, then falls into the common dispatch path)
+;   OTNTRY  kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+;   PRTMOD  print mode: 0 = print direct, 1 = spooled
+;   QUEPTR  queue pointer used when spooling
+;   RDYSPH
+;   SETBDA
+;   SETBMC
+;   SETDR2  drive setup hooks called on entry to the kernel (inferred from usage)
+;   SETPPC
+;   SPLDRV  spool drive (OFF = default)
+;   SUBMIT  optional CP/M $$$.SUB emulation
+;   SYSDSK  system disk drive (set by SYSNIT)
+;   TSTUND  test DE against the default undefined-symbol routine ?UND? (Z if equal)
+;   USRSOM  user sign-on message area
+;   WARMLD
+;   WSRES
+;   XFRBNK  bank-switch transfer routine (BNKMGR, inferred from name)
+;   XFRCD   console driver linkage routine (inferred from name)
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	LCLUSR
+	NAME	('LCLUSR')
+	PUBLIC	?ORIG?,?UNIT?,MEMRES,DSKSAV,USRSAV,BIOSBT
+	PUBLIC	WBOOTE,LCLNIT,LCNTRY,LTNTRY,CINTRY,LCLERR
+	PUBLIC	WARMST,LCLMET
+	EXTRN	ATNCHR,AUTLOG,CIRES,CKBMST,CKDOST,CLBNIT
+	EXTRN	CLSAQP,CMDINT,COLCNT,COLDLD,CONST,CRPROC
+	EXTRN	CURBNK,DSPIFR,GETDDF,LCLDES,LOGUSR,MEMBAS
+	EXTRN	MSG006,OCNTRY,OTNTRY,PRTMOD,QUEPTR,RDYSPH
+	EXTRN	SETBDA,SETBMC,SETDR2,SETPPC,SPLDRV,SUBMIT
+	EXTRN	SYSDSK,TSTUND,USRSOM,WARMLD,WSRES,XFRBNK
+	EXTRN	XFRCD
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; MEMRES - memory reserve: safety margin between base of dynamic memory and top of bank-0 TPA when loading a program (default 0100H)
+MEMRES::	DB	00H,01H
+LD0002:	DB	00H,00H
+LD0004:	DB	00H,00H
+LD0006:	DB	00H,00H
+LD0008:	DB	00H,00H
+LD000A:	DB	00H,00H
+LD000C:	DB	00H,00H
+LD000E:	DB	00H,00H
+LD0010:	DB	0FFH
+LD0011:	DB	00H
+LD0012:	DB	00H
+DSKSAV::	DB	00H
+USRSAV::	DB	00H
+LD0015:	DB	00H,00H
+LD0017:	DB	00H,00H
+LD0019:	DB	00H
+	DB	'$       DSK'
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H
+LD003A:	DB	00H,00H
+LD003C:	DB	00H
+	COMMON	/?PAGE?/
+; ----------------------------------------------------------------------
+; BIOSBT - CP/M BIOS cold-boot entry (start of BIOS branch table)
+; ----------------------------------------------------------------------
+; BIOS branch table entry 0: BOOT (C=FFH: cold boot)
+BIOSBT::	JP	LP0033
+; ----------------------------------------------------------------------
+; WBOOTE - CP/M BIOS warm-boot entry
+; ----------------------------------------------------------------------
+; BIOS branch table entry 1: WBOOT (C-function 0: system reset)
+WBOOTE::	JP	LP0037
+; BIOS branch table entry 2: CONST (C-function 11: get console status)
+	JP	LP003B
+; BIOS branch table entry 3: CONIN (C-function 3: raw console input)
+	JP	LP0040
+; BIOS branch table entry 4: CONOUT (C-function 4: raw console output)
+	JP	LP0044
+; BIOS branch table entry 5: LIST (C-function 5: list output)
+	JP	LP004A
+; BIOS branch table entry 6: PUNCH (mapped to raw console output)
+	JP	LP0044
+; BIOS branch table entry 7: READER (mapped to raw console input)
+	JP	LP0040
+; BIOS branch table entry 8: HOME (set track 0)
+	JP	LP0057
+; BIOS branch table entry 9: SELDSK (C-function 14: select disk)
+	JP	LP004F
+; BIOS branch table entry 10: SETTRK (save track in BC)
+	JP	LP005A
+; BIOS branch table entry 11: SETSEC (save sector)
+	JP	LP005F
+; BIOS branch table entry 12: SETDMA (set DMA address)
+	JP	LP0065
+; BIOS branch table entry 13: READ (sector read)
+	JP	LP006B
+; BIOS branch table entry 14: WRITE (sector write)
+	JP	LP006F
+; BIOS branch table entry 15: LISTST (list status)
+	JP	LP00BA
+; BIOS branch table entry 16: SECTRAN (sector translate)
+	JP	LP00BD
+LP0033:	LD	C,0FFH
+	JR	LP0069
+LP0037:	LD	C,0
+	JR	LP0069
+LP003B:	LD	C,0BH
+	JP	5	; CP/M BDOS entry (C-function dispatch)
+LP0040:	LD	C,3
+	JR	LP0069
+LP0044:	LD	E,C
+	LD	C,4
+	JP	5	; CP/M BDOS entry (C-function dispatch)
+LP004A:	LD	E,C
+	LD	C,5
+	JR	LP0069
+LP004F:	LD	E,C
+	LD	C,0EH
+	CALL	5	; CP/M BDOS entry (C-function dispatch)
+	DEC	HL
+	RET
+LP0057:	LD	BC,0
+LP005A:	LD	(LD0015),BC
+	RET
+LP005F:	DEC	BC
+	LD	(LD0017),BC
+	RET
+LP0065:	LD	D,B
+	LD	E,C
+	LD	C,1AH
+LP0069:	JR	LP00B7
+LP006B:	LD	C,21H
+	JR	LP0071
+LP006F:	LD	C,22H
+LP0071:	PUSH	BC
+	LD	C,19H
+	CALL	5	; CP/M BDOS entry (C-function dispatch)
+	LD	E,A
+	LD	C,14H
+	CALL	0050H
+LP007D:	DEC	A
+	JP	M,LP0084
+	ADD	HL,HL
+	JR	LP007D
+LP0084:	EX	DE,HL
+	LD	HL,0
+	XOR	A
+	PUSH	AF
+	LD	BC,(LD0015)
+LP008E:	LD	A,B
+	OR	C
+	JR	Z,LP009B
+	ADD	HL,DE
+	JR	NC,LP0098
+	POP	AF
+	INC	A
+	PUSH	AF
+LP0098:	DEC	BC
+	JR	LP008E
+LP009B:	POP	AF
+	LD	DE,(LD0017)
+	ADD	HL,DE
+	JR	NC,LP00A4
+	INC	A
+LP00A4:	LD	(LD003A),HL
+	LD	(LD003C),A
+	LD	DE,LD0019
+	PUSH	DE
+	LD	C,0FH
+	CALL	5	; CP/M BDOS entry (C-function dispatch)
+	POP	DE
+	POP	BC
+	OR	A
+	RET	NZ
+LP00B7:	JP	5	; CP/M BDOS entry (C-function dispatch)
+LP00BA:	OR	0FFH
+	RET
+LP00BD:	INC	BC
+	LD	H,B
+	LD	L,C
+	RET
+LP00C1:	DB	28H
+	DB	24H
+LP00C3:	DB	2FH
+	DB	24H
+LP00C5:	DB	29H
+	DB	24H
+LP00C7:	DB	'TurboDOS 1.43, Copyright 1986, Software 2000, Inc. $'
+	COMMON	/?INIT?/
+; ----------------------------------------------------------------------
+; LCLNIT - local-user initialization (INIT common): creates the local user process (CRPROC) and continues into CLBNIT
+; Uses: CLBNIT, CRPROC
+; ----------------------------------------------------------------------
+LCLNIT::	LD	DE,LC0168
+	CALL	CRPROC	; create a new process (allocates the process descriptor and stack)
+	LD	(LD000E),HL
+	JP	CLBNIT
+	CSEG
+; ----------------------------------------------------------------------
+; LCNTRY - C-function entry from the local user: switches to the system stack, loads IX with the local process descriptor and calls CINTRY
+; ----------------------------------------------------------------------
+; Entry from a local user C-function call (A=FFH flags a C-function).
+; Switch to the system stack (LD0002), save the user SP and IX, load IX with the
+; local process descriptor (LD0004) and call CINTRY. On return, test the disk-error
+; flag (LD0010) and, if set, go to LCLERR; otherwise restore IX/SP and return.
+LCNTRY::	LD	A,0FFH
+	JR	LC0005
+; ----------------------------------------------------------------------
+; LTNTRY - T-function entry from the local user (as LCNTRY, with flag A=0)
+; ----------------------------------------------------------------------
+; T-function entry: same as LCNTRY but with A=0.
+LTNTRY::	XOR	A
+LC0005:	LD	(LD0006),SP
+	LD	SP,(LD0002)
+	LD	(LD0008),IX
+	LD	IX,(LD0004)
+	CALL	CINTRY
+	PUSH	AF
+	LD	A,(LD0010)
+	DEC	A
+	JP	Z,LCLERR
+	POP	AF
+	LD	IX,(LD0008)
+	LD	SP,(LD0006)
+	RET
+; ----------------------------------------------------------------------
+; CINTRY - common local-user entry: A<>0 = C-function, C = function number; C=00H warm-starts, C=FFH jumps to LC0168 (also the start address of the local user process); other functions are first offered to the local pre-processor, then passed to OCNTRY/OTNTRY
+; Uses: CIRES, CKBMST, CKDOST, COLDLD, CONST, DSPIFR, OCNTRY, OTNTRY,
+;   SETBDA, SETBMC, SETDR2, TSTUND, XFRCD
+; ----------------------------------------------------------------------
+CINTRY::	OR	A
+	JR	Z,LC0035
+	INC	C
+	JP	Z,LC0168
+	DEC	C
+	JP	Z,WARMST
+; Not a reset/special case: save the C/T flag in LD0011 and run the local pre-processor.
+LC0035:	LD	(LD0011),A
+	CALL	LC0054
+	OR	A
+	JR	Z,LC0048
+	LD	A,(LD0011)
+	OR	A
+	JP	NZ,OCNTRY	; kernel entry for C-functions (sets the C-function flag in the process descriptor, then falls into the common dispatch path)
+	JP	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+; Function was handled locally: SETDR2, DSPIFR (dispatch), return HL=0, A=L, B=H.
+LC0048:	CALL	SETDR2	; drive setup hooks called on entry to the kernel (inferred from usage)
+	CALL	DSPIFR
+	LD	HL,0
+	LD	A,L
+	LD	B,H
+	RET
+; Local pre-processor: decodes the function number in C. Returns A=0 if the request was
+; completed here, else A<>0 to pass it on to the kernel (OCNTRY / OTNTRY).
+LC0054:	OR	A
+	LD	A,C
+	JP	Z,LC00F5
+	DEC	A
+	JR	Z,LC00A6
+	DEC	A
+	JR	Z,LC00AC
+	DEC	A
+	JR	Z,LC00A6
+	DEC	A
+	JR	Z,LC00AC
+	CP	2
+	JR	Z,LC0087
+	SUB	6
+	JR	Z,LC00A6
+	DEC	A
+	JR	Z,LC008E
+	CP	2
+	JR	Z,LC00E8
+	CP	0FH
+	JR	Z,LC00EB
+	CP	21H	; '!'
+	JR	Z,LC00F0
+	CP	84H
+	JP	Z,WARMST
+LC0081:	XOR	A
+	LD	(LD0012),A
+	JR	LC00A9
+LC0087:	LD	A,E
+	CP	0FDH
+	JR	Z,LC00A6
+	JR	C,LC00AC
+LC008E:	LD	A,(LD0012)
+	BIT	5,A
+	JR	NZ,LC009E
+	INC	A
+	LD	(LD0012),A
+	BIT	5,A
+	CALL	NZ,LC014C
+LC009E:	PUSH	BC
+	PUSH	DE
+	CALL	CONST	; console status: returns status in A (console driver interface)
+	POP	DE
+	POP	BC
+	RET
+LC00A6:	CALL	LC014C
+LC00A9:	LD	A,0FFH
+	RET
+LC00AC:	BIT	4,(IX+91)
+	JR	NZ,LC0081
+	LD	A,E
+	CP	9
+	JR	Z,LC0081
+	PUSH	BC
+	PUSH	DE
+	CALL	CONST	; console status: returns status in A (console driver interface)
+	LD	L,C
+	POP	DE
+	POP	BC
+	OR	A
+	JR	Z,LC00C8
+	LD	A,(ATNCHR)	; attention character (default ^S)
+	CP	L
+	JR	Z,LC0081
+LC00C8:	PUSH	BC
+	PUSH	DE
+	LD	C,E
+	LD	E,0AH
+	CALL	XFRCD	; console driver linkage routine (inferred from name)
+	POP	DE
+	POP	BC
+	OR	A
+	JR	Z,LC0081
+	LD	HL,COLCNT
+	LD	A,E
+	CP	20H
+	JR	NC,LC00E5
+	CP	0DH
+	JR	NZ,LC0147
+	LD	(HL),0
+	JR	LC0147
+LC00E5:	INC	(HL)
+	JR	LC0147
+LC00E8:	LD	DE,0080H
+LC00EB:	CALL	SETBDA
+	CPL	
+	RET
+LC00F0:	CALL	SETBMC
+	CPL	
+	RET
+LC00F5:	SUB	7
+	JR	Z,LC013D
+	DEC	A
+	JR	Z,LC0143
+	CP	6
+	JR	Z,LC010E
+	CP	14H
+	JP	NZ,LC0081
+	BIT	4,(IX+91)
+	JR	NZ,LC0147
+	JP	LC0081
+LC010E:	PUSH	DE
+	CALL	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+	POP	DE
+	OR	A
+	JP	NZ,LC0081
+	LD	A,E
+	INC	A
+	JR	Z,LC012D
+	LD	A,E
+	AND	1FH
+	LD	(USRSAV),A
+	LD	A,D
+	CP	0FFH
+	JR	Z,LC0147
+LC0126:	AND	0FH
+LC0128:	LD	(DSKSAV),A
+	JR	LC0147
+LC012D:	LD	A,(LOGUSR)	; default log-on user number/privilege
+	LD	(USRSAV),A
+	LD	A,D
+	CP	0FFH
+	JR	NZ,LC0126
+	LD	A,(SYSDSK)	; system disk drive (set by SYSNIT)
+	JR	LC0128
+LC013D:	LD	(LD000A),DE
+	JR	LC0147
+LC0143:	LD	(LD000C),DE
+LC0147:	XOR	A
+	LD	(LD0012),A
+	RET
+LC014C:	PUSH	BC
+	PUSH	DE
+	LD	C,1FH
+	CALL	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+	CALL	CKDOST
+	JR	NZ,LC0160
+	CALL	CKBMST
+	LD	A,40H
+	CALL	NZ,CIRES
+LC0160:	LD	HL,LD0012
+	LD	(HL),20H
+	POP	DE
+	POP	BC
+	RET
+LC0168:	LD	HL,(LD0002)
+	LD	A,H
+	OR	L
+	JR	NZ,LC0177
+	LD	(LD0002),SP
+	LD	(LD0004),IX
+LC0177:	LD	SP,(LD0002)
+	LD	IX,(LD0004)
+	LD	(IX+59),1
+	LD	DE,0FFFFH
+	LD	C,0EH
+	XOR	A
+	CALL	CINTRY
+	LD	DE,LC030D
+	LD	C,7
+	CALL	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+	LD	DE,LC0316
+	LD	C,8
+	CALL	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+	LD	DE,0024H
+	LD	C,6EH
+	CALL	OCNTRY	; kernel entry for C-functions (sets the C-function flag in the process descriptor, then falls into the common dispatch path)
+	LD	DE,LP00C7
+	CALL	LC0377
+	LD	C,0CH
+	CALL	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+	PUSH	HL
+	CALL	TSTUND	; test DE against the default undefined-symbol routine ?UND? (Z if equal)
+	POP	HL
+	JR	Z,LC01D2
+	PUSH	DE
+	PUSH	HL
+	LD	DE,LP00C1
+	CALL	LC0377
+	POP	HL
+	CALL	LC0339
+	LD	DE,LP00C3
+	CALL	LC0377
+	POP	HL
+	CALL	LC0339
+	LD	DE,LP00C5
+	CALL	LC0377
+LC01D2:	LD	DE,USRSOM	; user sign-on message area
+	CALL	TSTUND	; test DE against the default undefined-symbol routine ?UND? (Z if equal)
+	CALL	NZ,LC0377
+	LD	A,(SYSDSK)	; system disk drive (set by SYSNIT)
+	LD	B,A
+	LD	A,(SPLDRV)	; spool drive (OFF = default)
+	CP	0FFH
+	JR	Z,LC01E7
+	LD	B,A
+LC01E7:	LD	A,(PRTMOD)	; print mode: 0 = print direct, 1 = spooled
+	LD	E,A
+	LD	A,(QUEPTR)	; queue pointer used when spooling
+	LD	D,A
+	LD	C,1BH
+	CALL	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+	CALL	LC0296
+	CALL	COLDLD
+; ----------------------------------------------------------------------
+; LCLERR - error return path of the local entry: a disk error flag was set while processing the request
+; ----------------------------------------------------------------------
+LCLERR::	LD	SP,(LD0002)
+	LD	IX,(LD0004)
+	CALL	LC0329
+; ----------------------------------------------------------------------
+; WARMST - warm start: reload the base page and restart the command interpreter
+; Uses: AUTLOG, CLSAQP, CMDINT, OCNTRY, OTNTRY, SUBMIT, WARMLD, WSRES,
+;   XFRBNK
+; ----------------------------------------------------------------------
+WARMST::	LD	SP,(LD0002)
+	LD	IX,(LD0004)
+	LD	DE,MSG006	; CR LF "Program terminated due to insufficient memory" CR LF BEL $
+	LD	A,(LD0010)
+	DEC	A
+	CALL	Z,LC0377
+	BIT	6,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	CALL	NZ,LC0329
+	CALL	LC0296
+	CALL	SUBMIT	; optional CP/M $$$.SUB emulation
+	OR	A
+	JR	NZ,LC022D
+	CALL	WARMLD
+	INC	A
+	JR	Z,LC0235
+LC022D:	LD	C,0
+	CALL	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+	CALL	CMDINT
+LC0235:	LD	C,0DH
+	LD	A,0FFH
+	CALL	CINTRY
+	LD	A,0C3H
+	LD	(0),A
+	LD	HL,WBOOTE
+	LD	(1),HL
+	LD	(0050H),A
+	LD	HL,LTNTRY
+	LD	(0051H),HL
+	LD	E,0FFH
+	LD	C,20H
+	CALL	OCNTRY	; kernel entry for C-functions (sets the C-function flag in the process descriptor, then falls into the common dispatch path)
+	ADD	A,A
+	ADD	A,A
+	ADD	A,A
+	ADD	A,A
+	PUSH	AF
+	LD	C,19H
+	CALL	OCNTRY	; kernel entry for C-functions (sets the C-function flag in the process descriptor, then falls into the common dispatch path)
+	LD	C,A
+	POP	AF
+	OR	C
+	LD	(4),A
+	LD	C,0
+	CALL	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+	XOR	A
+	LD	(LD0010),A
+	CALL	XFRBNK	; bank-switch transfer routine (BNKMGR, inferred from name)
+	LD	HL,(MEMBAS)
+	LD	DE,(MEMRES)
+	OR	A
+	SBC	HL,DE
+	LD	DE,LCNTRY
+	LD	A,0C3H
+	DEC	HL
+	LD	(HL),D
+	DEC	HL
+	LD	(HL),E
+	DEC	HL
+	LD	(HL),A
+	LD	(6),HL
+	LD	(5),A
+	LD	SP,HL
+	LD	HL,0
+	PUSH	HL
+	JP	0100H
+LC0296:	LD	HL,0
+	LD	(LD000A),HL
+	LD	(LD000C),HL
+	SET	0,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	LD	A,0FFH
+	LD	(LD0010),A
+	LD	C,1CH
+	XOR	A
+	CALL	CINTRY
+	LD	E,1
+	LD	C,2CH
+	LD	A,0FFH
+	CALL	CINTRY
+	CALL	CLSAQP
+	LD	C,0
+	CALL	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+	LD	C,0
+	CALL	OCNTRY	; kernel entry for C-functions (sets the C-function flag in the process descriptor, then falls into the common dispatch path)
+	CALL	AUTLOG
+	LD	A,(DSKSAV)
+	LD	E,A
+	LD	C,0EH
+	CALL	OCNTRY	; kernel entry for C-functions (sets the C-function flag in the process descriptor, then falls into the common dispatch path)
+	LD	A,(USRSAV)
+	LD	E,A
+	LD	C,20H
+	CALL	OCNTRY	; kernel entry for C-functions (sets the C-function flag in the process descriptor, then falls into the common dispatch path)
+	LD	A,40H
+	JP	WSRES
+; ----------------------------------------------------------------------
+; LCLMET
+; Uses: GETDDF, LCLDES, OCNTRY, OTNTRY, SETPPC
+; ----------------------------------------------------------------------
+LCLMET::	LD	A,(CURBNK)
+	OR	A
+	RET	NZ
+	LD	A,(LD0010)
+	OR	A
+	RET	NZ
+	EX	DE,HL
+	LD	HL,(6)
+	INC	HL
+	INC	HL
+	SBC	HL,DE
+	RET	C
+	LD	A,1
+	LD	(LD0010),A
+	LD	HL,(RDYSPH+2)
+	LD	DE,(LD000E)
+	SBC	HL,DE
+	RET	Z
+	EX	DE,HL
+	PUSH	HL
+	CALL	GETDDF
+	POP	HL
+	RET	NZ
+	LD	DE,LCLERR
+	JP	SETPPC
+LC030D:	LD	HL,(LD000A)
+	LD	A,H
+	OR	L
+	JP	Z,LCLDES	; disk-error reporter: prints "<BEL>Read|Write|Not ready error, Drive: x, Track: n, Sector: n[ - n] (Retry, Ignore, Abort)" and reads the user reply; returns Z for Retry, otherwise processes Ignore/Abort. IX points at the error descriptor (+0 type, +1 drive, +2/3 track, +4/5 sector, +6/7 count)
+	JP	(HL)
+LC0316:	LD	HL,(LD000C)
+	LD	A,H
+	OR	L
+	JP	Z,LCLERR
+	LD	SP,(LD0006)
+	LD	IX,(LD0008)
+	LD	A,0FFH
+	JP	(HL)
+LC0329:	LD	DE,0
+	LD	C,10H
+	CALL	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+	LD	DE,0
+	LD	C,12H
+	JP	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
+LC0339:	LD	B,0
+	LD	DE,2710H
+	CALL	LC0357
+	LD	DE,03E8H
+	CALL	LC0357
+	LD	DE,0064H
+	CALL	LC0357
+	LD	DE,000AH
+	CALL	LC0357
+	INC	B
+	LD	DE,1
+LC0357:	LD	C,0FFH
+	OR	A
+LC035A:	INC	C
+	SBC	HL,DE
+	JR	NC,LC035A
+	ADD	HL,DE
+	LD	A,C
+	OR	A
+	JR	NZ,LC0367
+	INC	B
+	DEC	B
+	RET	Z
+LC0367:	ADD	A,30H
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	E,A
+	LD	C,2
+	CALL	OCNTRY	; kernel entry for C-functions (sets the C-function flag in the process descriptor, then falls into the common dispatch path)
+	POP	HL
+	POP	DE
+	POP	BC
+	INC	B
+	RET
+LC0377:	LD	C,9
+	JP	OCNTRY	; kernel entry for C-functions (sets the C-function flag in the process descriptor, then falls into the common dispatch path)
+
+	END

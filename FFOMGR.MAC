@@ -1,0 +1,698 @@
+;============================================================================
+; MODULE FFOMGR
+;============================================================================
+; FIFO (queue file) support routines, called by FILLOK.
+;
+; Segment sizes: CSEG=997 bytes, DSEG=4 bytes
+; Public symbols:
+;   OPNFFO
+;   CLSFFO
+;   DRFFO1
+;   DRFFO2
+;   RDFIFO
+;   WRFIFO
+;   GETF1A
+;   GETF1C
+; External references:
+;   ALLOC   allocate a memory segment from the dynamic pool (MEMMGR)
+;   BUFMGR
+;   CKDRO
+;   CKFCBW
+;   CKFRO
+;   CKOPNF
+;   CLSEXT
+;   CMPFFO
+;   CMPLEN
+;   DEALOC  return a memory segment to the dynamic pool
+;   DELFIL
+;   EXITL   return A in the caller's L register
+;   FFPCOM
+;   FLOADC
+;   FREFIL
+;   GETBLK
+;   GETBLM
+;   GETCRA
+;   GETDMA  get the user DMA address (saved process descriptor field)
+;   GETFA   get the caller's DE register (file/FCB address) from the saved registers
+;   GETFXA
+;   GETMMB
+;   GETRCA
+;   GETS1A
+;   LNKEND  link node DE at the end of the list whose head is at HL
+;   LOKFIL
+;   MAKEXT
+;   OPNEXT
+;   RDRAND
+;   RDRECC
+;   RESBIT
+;   RESCUR
+;   SAVFCB
+;   SIGNAL  signal (increment) a semaphore, waking a waiter
+;   UNLINK  unlink a node from a doubly-linked list (HL=node)
+;   UPDAFP
+;   WAIT    wait on a semaphore
+;   WRITDE
+;   WRRAND
+;   WRRECC
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	FFOMGR
+	NAME	('FFOMGR')
+	PUBLIC	?ORIG?,?UNIT?,OPNFFO,CLSFFO,DRFFO1,DRFFO2
+	PUBLIC	RDFIFO,WRFIFO,GETF1A,GETF1C
+	EXTRN	ALLOC,BUFMGR,CKDRO,CKFCBW,CKFRO,CKOPNF
+	EXTRN	CLSEXT,CMPFFO,CMPLEN,DEALOC,DELFIL,EXITL
+	EXTRN	FFPCOM,FLOADC,FREFIL,GETBLK,GETBLM,GETCRA
+	EXTRN	GETDMA,GETFA,GETFXA,GETMMB,GETRCA,GETS1A
+	EXTRN	LNKEND,LOKFIL,MAKEXT,OPNEXT,RDRAND,RDRECC
+	EXTRN	RESBIT,RESCUR,SAVFCB,SIGNAL,UNLINK,UPDAFP
+	EXTRN	WAIT,WRITDE,WRRAND,WRRECC
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+LD0000:	DW	LD0000
+	DW	LD0000
+	CSEG
+; ----------------------------------------------------------------------
+; OPNFFO
+; Uses: ALLOC, FFPCOM, LNKEND
+; ----------------------------------------------------------------------
+OPNFFO::	CALL	GETF1A
+	RET	Z
+	CALL	LC03A8
+	INC	A
+	RET	Z
+	CALL	LC0317
+	RET	NZ
+	LD	HL,002DH
+	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
+	OR	A
+	RET	NZ
+	PUSH	HL
+	CALL	FFPCOM
+	LD	BC,000BH
+	LDIR	
+	PUSH	DE
+	LD	L,(IX+39)
+	LD	H,(IX+40)
+	LD	BC,000AH
+	LDIR	
+	EX	DE,HL
+	XOR	A
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	INC	HL
+	CALL	LC005E
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	INC	HL
+	CALL	LC005E
+	LD	(HL),1
+	INC	HL
+	LD	(HL),A
+	INC	HL
+	CALL	LC005E
+	POP	HL
+	LD	A,(HL)
+	OR	A
+	JR	NZ,LC0055
+	INC	HL
+	INC	HL
+	RES	7,(HL)
+	INC	HL
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	INC	HL
+	CALL	LC005E
+LC0055:	POP	DE
+	LD	HL,LD0000
+	CALL	LNKEND	; link node DE at the end of the list whose head is at HL
+	XOR	A
+	RET
+LC005E:	LD	E,L
+	LD	D,H
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	RET
+; ----------------------------------------------------------------------
+; CLSFFO
+; Uses: BUFMGR, CKDRO, CKFCBW, CKFRO, CKOPNF, DEALOC, DELFIL, FLOADC,
+;   FREFIL, GETFA, GETRCA, GETS1A, LOKFIL, MAKEXT, OPNEXT, UNLINK, WRITDE,
+;   WRRECC
+; ----------------------------------------------------------------------
+CLSFFO::	CALL	GETF1A
+	RET	Z
+	CALL	LC03A8
+	OR	A
+	RET	Z
+	EX	DE,HL
+	CALL	LC03CB
+	INC	C
+	JR	Z,LC0089
+	BIT	0,(IX+93)
+	RET	NZ
+	CALL	LC0121
+	RET	NZ
+	CALL	LC03CB
+	RET	NZ
+	JP	LC0119
+LC0089:	CALL	LC02EF
+	RET	NZ
+	BIT	0,(IX+93)
+	RET	NZ
+	CALL	LC0121
+	RET	NZ
+	CALL	LC03CB
+	JP	NZ,LC0119
+	PUSH	DE
+	CALL	CKDRO
+	JR	C,LC0118
+	CALL	GETFA	; get the caller's DE register (file/FCB address) from the saved registers
+	CALL	CKFRO
+	JR	NZ,LC0118
+	CALL	CKFCBW
+	OR	A
+	JR	NZ,LC0118
+	LD	C,(IX+64)
+	PUSH	BC
+	CALL	GETS1A
+	BIT	5,(HL)
+	JR	Z,LC00BF
+	LD	(IX+64),0
+LC00BF:	RES	2,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	CALL	DELFIL
+	POP	BC
+	LD	(IX+64),C
+	OR	A
+	JR	NZ,LC0118
+	CALL	OPNEXT
+	OR	A
+	JR	Z,LC0118
+	CALL	MAKEXT
+	OR	A
+	JR	NZ,LC0118
+	CALL	LOKFIL
+	CALL	WRRECC
+	CALL	FREFIL
+	OR	A
+	JR	NZ,LC0118
+	CALL	FLOADC
+	SET	7,(IX+41)
+	LD	(IX+34),2
+	CALL	LOKFIL
+	CALL	BUFMGR
+	CALL	FREFIL
+	POP	DE
+	PUSH	DE
+	CALL	LC0307
+	EX	DE,HL
+	LD	B,76H
+LC0101:	LD	(HL),0
+	INC	HL
+	DJNZ	LC0101
+	CALL	LOKFIL
+	CALL	WRITDE
+	CALL	FREFIL
+	CALL	GETRCA
+	LD	(HL),1
+	DEC	HL
+	DEC	HL
+	SET	7,(HL)
+LC0118:	POP	DE
+LC0119:	EX	DE,HL
+	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	EX	DE,HL
+	JP	DEALOC	; return a memory segment to the dynamic pool
+LC0121:	PUSH	DE
+	CALL	CKOPNF
+	POP	DE
+	OR	A
+	RET
+; ----------------------------------------------------------------------
+; DRFFO1
+; ----------------------------------------------------------------------
+DRFFO1::	CALL	GETF1A
+	RET	NZ
+; ----------------------------------------------------------------------
+; DRFFO2
+; Uses: DEALOC, UNLINK
+; ----------------------------------------------------------------------
+DRFFO2::	CALL	LC03A8
+	OR	A
+	RET	Z
+	EX	DE,HL
+	CALL	LC03CB
+	INC	C
+	RET	Z
+	OR	A
+	JR	Z,LC014A
+	LD	B,A
+	INC	HL
+	PUSH	DE
+LC013D:	PUSH	BC
+	PUSH	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	CALL	LC014A
+	POP	HL
+	POP	BC
+	DJNZ	LC013D
+	POP	DE
+LC014A:	EX	DE,HL
+	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	EX	DE,HL
+	JP	DEALOC	; return a memory segment to the dynamic pool
+; ----------------------------------------------------------------------
+; RDFIFO
+; Uses: DEALOC, EXITL, GETBLK, GETBLM, GETCRA, GETDMA, GETFXA, GETMMB,
+;   GETS1A, RDRAND, RESBIT, RESCUR, SAVFCB, SIGNAL, UNLINK, UPDAFP, WAIT
+; ----------------------------------------------------------------------
+RDFIFO::	CALL	LC039A
+	RET	Z
+LC0156:	CALL	LC02DC
+	CALL	LC03CB
+	JR	NZ,LC0178
+	LD	A,B
+	CALL	LC02E3
+	OR	A
+	LD	A,1
+	JP	Z,EXITL	; return A in the caller's L register
+	BIT	0,(IX+93)
+	JP	NZ,EXITL	; return A in the caller's L register
+	LD	HL,001BH
+	ADD	HL,DE
+	CALL	WAIT	; wait on a semaphore
+	JR	LC0156
+LC0178:	PUSH	DE
+	LD	A,C
+	CALL	LC03D9
+	INC	HL
+	INC	HL
+	INC	A
+	JR	Z,LC019D
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	EX	DE,HL
+	CALL	UNLINK	; unlink a node from a doubly-linked list (HL=node)
+	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+	EX	DE,HL
+	PUSH	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	BC,0080H
+	LDIR	
+	POP	HL
+	CALL	DEALOC	; return a memory segment to the dynamic pool
+	JR	LC0213
+LC019D:	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	DEC	HL
+	INC	BC
+	PUSH	HL
+	LD	HL,0013H
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	EX	DE,HL
+	XOR	A
+	SBC	HL,BC
+	POP	HL
+	JR	NC,LC01B5
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	DEC	HL
+LC01B5:	CALL	LC0361
+	CALL	RDRAND
+	CALL	LC0380
+	JR	NZ,LC0223
+	CALL	RESCUR
+	POP	DE
+	PUSH	DE
+	CALL	LC03CB
+	JR	NZ,LC01D4
+	INC	HL
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	JR	LC01DF
+LC01D4:	CALL	GETBLM
+	CALL	GETCRA
+	INC	(HL)
+	AND	(HL)
+	JR	NZ,LC0213
+	DEC	(HL)
+LC01DF:	CALL	GETBLK
+	CPL	
+	JR	Z,LC0220
+	LD	A,B
+	OR	C
+	JR	NZ,LC01F6
+	PUSH	DE
+	PUSH	HL
+	CALL	GETFXA
+	LD	A,(HL)
+	INC	HL
+	INC	HL
+	OR	(HL)
+	POP	HL
+	POP	DE
+	JR	Z,LC0213
+LC01F6:	CALL	GETMMB
+	JR	Z,LC01FE
+	LD	(HL),0
+	DEC	HL
+LC01FE:	LD	(HL),0
+	PUSH	DE
+	CALL	UPDAFP
+	OR	A
+	JR	NZ,LC020C
+	CALL	GETS1A
+	SET	7,(HL)
+LC020C:	CALL	SAVFCB
+	POP	DE
+	CALL	RESBIT
+LC0213:	POP	DE
+	LD	HL,0021H
+	ADD	HL,DE
+	LD	A,(HL)
+	PUSH	DE
+	OR	A
+	CALL	NZ,SIGNAL	; signal (increment) a semaphore, waking a waiter
+	JR	LC0223
+LC0220:	LD	(IX+51),A	; PD+51: saved L
+LC0223:	POP	DE
+	LD	A,0FFH
+	JP	LC02E3
+; ----------------------------------------------------------------------
+; WRFIFO
+; Uses: ALLOC, BUFMGR, CKFCBW, CLSEXT, CMPFFO, EXITL, FLOADC, FREFIL,
+;   GETCRA, GETDMA, GETFXA, LNKEND, LOKFIL, OPNEXT, RDRECC, RESCUR,
+;   SAVFCB, SIGNAL, WAIT, WRITDE, WRRAND
+; ----------------------------------------------------------------------
+WRFIFO::	CALL	LC039A
+	RET	Z
+	PUSH	DE
+	CALL	CKFCBW
+	POP	DE
+	OR	A
+	LD	A,2
+	JP	NZ,EXITL	; return A in the caller's L register
+LC0238:	CALL	LC02DC
+	LD	HL,0013H
+	ADD	HL,DE
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	INC	HL
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+	OR	A
+	SBC	HL,BC
+	JR	C,LC0269
+	CALL	LC02E3
+	CALL	LC03CB
+	LD	A,B
+	OR	A
+	LD	A,2
+	JP	Z,EXITL	; return A in the caller's L register
+	BIT	0,(IX+93)
+	JP	NZ,EXITL	; return A in the caller's L register
+	LD	HL,0021H
+	ADD	HL,DE
+	CALL	WAIT	; wait on a semaphore
+	JR	LC0238
+LC0269:	PUSH	DE
+	CALL	LC03CB
+	LD	A,C
+	LD	HL,0013H
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	INC	BC
+	LD	(HL),B
+	DEC	HL
+	LD	(HL),C
+	INC	HL
+	INC	HL
+	INC	A
+	JR	Z,LC02A6
+	PUSH	HL
+	LD	HL,0084H
+	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
+	POP	BC
+	POP	DE
+	OR	A
+	JR	NZ,LC02D0
+	PUSH	DE
+	PUSH	HL
+	EX	DE,HL
+	LD	H,B
+	LD	L,C
+	CALL	LNKEND	; link node DE at the end of the list whose head is at HL
+	POP	DE
+	INC	DE
+	INC	DE
+	INC	DE
+	INC	DE
+	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+	LD	BC,0080H
+	LDIR	
+	POP	DE
+	JR	LC02C4
+LC02A6:	INC	HL
+	INC	HL
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	DEC	HL
+	INC	BC
+	EX	DE,HL
+	XOR	A
+	SBC	HL,BC
+	EX	DE,HL
+	JR	NC,LC02B8
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	DEC	HL
+LC02B8:	CALL	LC0361
+	CALL	WRRAND
+	CALL	LC0380
+	POP	DE
+	JR	NZ,LC02D3
+LC02C4:	LD	HL,001BH
+	ADD	HL,DE
+	LD	A,(HL)
+	PUSH	DE
+	OR	A
+	CALL	NZ,SIGNAL	; signal (increment) a semaphore, waking a waiter
+	JR	LC02D7
+LC02D0:	LD	(IX+51),A	; PD+51: saved L
+LC02D3:	PUSH	DE
+	CALL	LC03D9
+LC02D7:	POP	DE
+	LD	A,0FFH
+	JR	LC02E3
+LC02DC:	LD	HL,0027H
+	ADD	HL,DE
+	JP	WAIT	; wait on a semaphore
+LC02E3:	PUSH	AF
+	LD	HL,0027H
+	ADD	HL,DE
+	PUSH	DE
+	CALL	SIGNAL	; signal (increment) a semaphore, waking a waiter
+	POP	DE
+	POP	AF
+	RET
+LC02EF:	PUSH	DE
+	CALL	LC0317
+	POP	DE
+	JP	NZ,EXITL	; return A in the caller's L register
+	PUSH	DE
+	CALL	LC0307
+	CALL	LOKFIL
+	CALL	WRITDE
+	CALL	FREFIL
+	POP	DE
+	XOR	A
+	RET
+LC0307:	LD	HL,0011H
+	ADD	HL,DE
+	LD	E,(IX+39)
+	LD	D,(IX+40)
+	LD	BC,000AH
+	LDIR	
+	RET
+LC0317:	CALL	GETFXA
+	LD	A,(HL)
+	INC	HL
+	INC	HL
+	OR	(HL)
+	JR	Z,LC0339
+	CALL	CLSEXT
+	OR	A
+	RET	NZ
+	CALL	SAVFCB
+	CALL	GETFXA
+	LD	(HL),0
+	INC	HL
+	INC	HL
+	LD	(HL),0
+	CALL	OPNEXT
+	OR	A
+	RET	NZ
+	CALL	SAVFCB
+LC0339:	CALL	GETCRA
+	LD	(HL),0
+	CALL	LOKFIL
+	CALL	RDRECC
+	CALL	FREFIL
+	OR	A
+	LD	A,0FFH
+	RET	NZ
+	CALL	FLOADC
+	RES	7,(IX+41)
+	LD	(IX+34),2
+	CALL	LOKFIL
+	CALL	BUFMGR
+	CALL	FREFIL
+	XOR	A
+	RET
+LC0361:	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	INC	BC
+	LD	(HL),B
+	DEC	HL
+	LD	(HL),C
+	EX	(SP),HL
+	PUSH	HL
+	CALL	GETCRA
+	POP	DE
+	INC	HL
+	LD	A,(HL)
+	PUSH	AF
+	LD	(HL),C
+	INC	HL
+	LD	A,(HL)
+	PUSH	AF
+	LD	(HL),B
+	INC	HL
+	LD	A,(HL)
+	PUSH	AF
+	LD	(HL),0
+	PUSH	HL
+	PUSH	DE
+	JP	RESCUR
+LC0380:	POP	DE
+	POP	HL
+	POP	AF
+	LD	(HL),A
+	DEC	HL
+	POP	AF
+	LD	(HL),A
+	DEC	HL
+	POP	AF
+	LD	(HL),A
+	POP	HL
+	LD	A,(IX+51)	; PD+51: saved L
+	OR	A
+	JR	Z,LC0398
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	DEC	BC
+	LD	(HL),B
+	DEC	HL
+	LD	(HL),C
+LC0398:	EX	DE,HL
+	JP	(HL)
+LC039A:	CALL	GETF1A
+	RET	Z
+	CALL	LC03A8
+	OR	A
+	CPL	
+	JP	Z,EXITL	; return A in the caller's L register
+	EX	DE,HL
+	RET
+LC03A8:	LD	A,0BH
+	LD	(CMPLEN),A
+	LD	DE,(LD0000)
+LC03B1:	LD	HL,LD0000
+	XOR	A
+	SBC	HL,DE
+	RET	Z
+	PUSH	DE
+	CALL	CMPFFO
+	POP	HL
+	RET	Z
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	JR	LC03B1
+; ----------------------------------------------------------------------
+; GETF1A
+; Uses: GETFA
+; ----------------------------------------------------------------------
+GETF1A::	CALL	GETFA	; get the caller's DE register (file/FCB address) from the saved registers
+; ----------------------------------------------------------------------
+; GETF1C
+; ----------------------------------------------------------------------
+GETF1C::	INC	HL
+	XOR	A
+	BIT	7,(HL)
+	RET
+LC03CB:	LD	HL,0011H
+	ADD	HL,DE
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	INC	HL
+	OR	(HL)
+	RET
+LC03D9:	LD	HL,0015H
+	ADD	HL,DE
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	DEC	BC
+	LD	(HL),B
+	DEC	HL
+	LD	(HL),C
+	RET
+
+	END

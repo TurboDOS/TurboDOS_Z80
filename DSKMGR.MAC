@@ -1,0 +1,348 @@
+;============================================================================
+; MODULE DSKMGR
+;============================================================================
+; Disk manager: physical access to local disks; called by BUFMGR and the
+; program loader.
+;
+; Segment sizes: CSEG=529 bytes, DSEG=48 bytes, COMMON /?INIT?/=54 bytes
+; Public symbols:
+;   DSTPT
+;   DSKNIT
+;   PDAFCN  T-function 22: Physical Disk Access
+;   SELDRV
+;   DSKMGR
+;   GETXDR
+; External references:
+;   DSKAST  disk assignment table (DSKTBL)
+;   DSKERR
+;   ERRXIT  error exit: restores the saved caller SP, sets return code FFH (A for T/HL-A for C) and returns to the caller, via the process error address if one is set
+;   EXITA   return A to the caller as the function result (saved A)
+;   GETDER  get the caller's saved DE register (same entry as GETFA)
+;   SHL7HL  shift HL left 7 bits (multiply by 128, record to byte offset)
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	DSKMGR
+	NAME	('DSKMGR')
+	PUBLIC	?ORIG?,?UNIT?,DSTPT,DSKNIT,PDAFCN,SELDRV
+	PUBLIC	DSKMGR,GETXDR
+	EXTRN	DSKAST,DSKERR,ERRXIT,EXITA,GETDER,SHL7HL
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+DSTPT::	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+LD0020:	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+LD002F:	DB	00H
+	COMMON	/?INIT?/
+LI0000:	NOP	
+	NOP	
+; ----------------------------------------------------------------------
+; DSKNIT
+; ----------------------------------------------------------------------
+DSKNIT::	LD	HL,LD002F
+	LD	BC,000FH
+LI0008:	PUSH	BC
+	PUSH	HL
+	LD	HL,DSKAST	; disk assignment table (DSKTBL)
+	ADD	HL,BC
+	ADD	HL,BC
+	ADD	HL,BC
+	LD	(LI0000),HL
+	LD	C,0
+	LD	DE,DSKAST	; disk assignment table (DSKTBL)
+LI0018:	LD	HL,(LI0000)
+	LD	B,3
+LI001D:	LD	A,(DE)
+	CP	(HL)
+	JR	NZ,LI0027
+	INC	DE
+	INC	HL
+	DJNZ	LI001D
+	JR	LI002D
+LI0027:	INC	DE
+	DJNZ	LI0027
+	INC	C
+	JR	LI0018
+LI002D:	POP	HL
+	LD	(HL),C
+	DEC	HL
+	POP	BC
+	DEC	C
+	JP	P,LI0008
+	RET
+	CSEG
+; ----------------------------------------------------------------------
+; PDAFCN - T-function 22: Physical Disk Access
+; Uses: EXITA, GETDER
+; ----------------------------------------------------------------------
+PDAFCN::	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	PUSH	IX
+	POP	DE
+	LD	BC,000EH
+	LDIR	
+	BIT	7,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	JR	Z,LC0042
+	CALL	LC01FB
+	CALL	LC01CD
+	LD	A,(IX+1)
+	LD	(IX+26),A
+	CALL	LC01DF
+	LD	(IX+46),A	; PD+46: saved A (function result/return code)
+	OR	A
+	RET	Z
+	LD	A,(IX+0)
+	CP	2
+	RET	NZ
+	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
+	LD	DE,000CH
+	ADD	HL,DE
+	CALL	LC01FB
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	EX	DE,HL
+	LD	E,(IX+10)
+	LD	D,(IX+11)
+	JP	LC01D5
+LC0042:	LD	A,(IX+0)
+	CP	4
+	JR	NC,LC004C
+	CP	2
+	RET	NC
+LC004C:	LD	A,0FFH
+	JP	EXITA	; return A to the caller as the function result (saved A)
+; ----------------------------------------------------------------------
+; SELDRV
+; ----------------------------------------------------------------------
+SELDRV::	LD	(IX+26),A
+	LD	(IX+25),2
+; ----------------------------------------------------------------------
+; DSKMGR
+; Uses: DSKERR, ERRXIT, SHL7HL
+; ----------------------------------------------------------------------
+DSKMGR::	LD	A,(IX+25)
+	SUB	2
+	JR	C,LC0067
+	JP	Z,LC018D
+	DEC	A
+	JP	Z,LC01DB
+	RET
+LC0067:	LD	C,(IX+32)
+	LD	B,(IX+33)
+	DEC	BC
+	LD	A,(IX+18)
+LC0071:	DEC	A
+	JP	M,LC007B
+	SRL	B
+	RR	C
+	JR	LC0071
+LC007B:	INC	BC
+	LD	(IX+6),C
+	LD	(IX+7),B
+	LD	L,(IX+32)
+	LD	H,(IX+33)
+	CALL	SHL7HL	; shift HL left 7 bits (multiply by 128, record to byte offset)
+	CALL	LC0186
+	LD	E,(IX+27)
+	LD	D,(IX+28)
+	LD	A,(IX+29)
+	LD	B,(IX+18)
+LC009A:	DEC	B
+	JP	M,LC00A6
+	SRL	A
+	RR	D
+	RR	E
+	JR	LC009A
+LC00A6:	LD	L,(IX+19)
+	LD	H,(IX+20)
+	LD	B,0
+LC00AE:	BIT	7,H
+	JR	NZ,LC00B6
+	ADD	HL,HL
+	INC	B
+	JR	LC00AE
+LC00B6:	EX	DE,HL
+	PUSH	BC
+	LD	BC,0FFFFH
+LC00BB:	OR	A
+LC00BC:	INC	BC
+	SBC	HL,DE
+	JR	NC,LC00BC
+	DEC	A
+	JP	P,LC00BB
+	ADD	HL,DE
+	DEC	BC
+	POP	AF
+LC00C8:	INC	BC
+LC00C9:	DEC	A
+	JP	M,LC00DD
+	SRL	D
+	RR	E
+	SLA	C
+	RL	B
+	OR	A
+	SBC	HL,DE
+	JR	NC,LC00C8
+	ADD	HL,DE
+	JR	LC00C9
+LC00DD:	EX	DE,HL
+	LD	L,(IX+23)
+	LD	H,(IX+24)
+	ADD	HL,BC
+	LD	C,(IX+30)
+	LD	B,(IX+31)
+LC00EB:	LD	(IX+10),C
+	LD	(IX+11),B
+	LD	(IX+2),L
+	LD	(IX+3),H
+	LD	(IX+4),E
+	LD	(IX+5),D
+	EX	DE,HL
+	LD	C,(IX+6)
+	LD	B,(IX+7)
+	ADD	HL,BC
+	EX	DE,HL
+	LD	L,(IX+19)
+	LD	H,(IX+20)
+	OR	A
+	SBC	HL,DE
+	JR	NC,LC014C
+	PUSH	HL
+	ADD	HL,BC
+	LD	(IX+6),L
+	LD	(IX+7),H
+	CALL	LC0176
+	CALL	LC014C
+	POP	DE
+	OR	A
+	RET	NZ
+	LD	L,(IX+10)
+	LD	H,(IX+11)
+	LD	C,(IX+8)
+	LD	B,(IX+9)
+	ADD	HL,BC
+	LD	B,H
+	LD	C,L
+	LD	HL,0
+	OR	A
+	SBC	HL,DE
+	LD	(IX+6),L
+	LD	(IX+7),H
+	CALL	LC0176
+	LD	DE,0
+	LD	L,(IX+2)
+	LD	H,(IX+3)
+	INC	HL
+	JR	LC00EB
+LC014C:	LD	A,(IX+25)
+	LD	(IX+0),A
+	LD	L,(IX+2)
+	LD	H,(IX+3)
+	LD	E,(IX+21)
+	LD	D,(IX+22)
+	XOR	A
+	SBC	HL,DE
+	RET	NC
+LC0162:	CALL	LC01DF
+	OR	A
+	RET	Z
+	LD	A,(IX+26)
+	LD	DE,0FFFFH
+	CALL	DSKERR
+	DEC	A
+	RET	Z
+	INC	A
+	JR	Z,LC0162
+	RET
+LC0176:	CALL	SHL7HL	; shift HL left 7 bits (multiply by 128, record to byte offset)
+	LD	A,(IX+18)
+LC017C:	DEC	A
+	JP	M,LC0186
+	SLA	L
+	RL	H
+	JR	LC017C
+LC0186:	LD	(IX+8),L
+	LD	(IX+9),H
+	RET
+LC018D:	LD	A,(IX+26)
+	AND	0FH
+	ADD	A,A
+	LD	E,A
+	LD	D,0
+	LD	HL,DSTPT
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	A,D
+	OR	E
+	JR	NZ,LC01C6
+	PUSH	HL
+	LD	(IX+0),2
+LC01A6:	CALL	LC01DF
+	OR	A
+	JR	NZ,LC01BF
+LC01AC:	LD	A,(IX+26)
+	LD	DE,0FFFFH
+	CALL	DSKERR
+	OR	A
+	JR	Z,LC01A6
+	CP	0FFH
+	JR	NZ,LC01AC
+	JP	ERRXIT	; error exit: restores the saved caller SP, sets return code FFH (A for T/HL-A for C) and returns to the caller, via the process error address if one is set
+LC01BF:	POP	HL
+	CALL	LC01FB
+	LD	(HL),D
+	DEC	HL
+	LD	(HL),E
+LC01C6:	LD	(IX+12),E
+	LD	(IX+13),D
+	XOR	A
+LC01CD:	PUSH	IX
+	POP	HL
+	LD	BC,000EH
+	ADD	HL,BC
+	EX	DE,HL
+LC01D5:	LD	BC,000BH
+	LDIR	
+	RET
+LC01DB:	LD	(IX+0),3
+LC01DF:	LD	A,(IX+26)
+	AND	0FH
+	LD	E,A
+	LD	D,0
+	LD	HL,DSKAST	; disk assignment table (DSKTBL)
+	ADD	HL,DE
+	ADD	HL,DE
+	ADD	HL,DE
+	XOR	A
+	BIT	7,(HL)
+	RET	NZ
+	LD	A,(HL)
+	INC	HL
+	LD	(IX+1),A
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	EX	DE,HL
+	JP	(HL)
+LC01FB:	LD	E,(IX+12)
+	LD	D,(IX+13)
+	RET
+; ----------------------------------------------------------------------
+; GETXDR
+; ----------------------------------------------------------------------
+GETXDR::	PUSH	DE
+	PUSH	HL
+	AND	0FH
+	LD	E,A
+	LD	D,0
+	LD	HL,LD0020
+	ADD	HL,DE
+	LD	A,(HL)
+	POP	HL
+	POP	DE
+	RET
+
+	END

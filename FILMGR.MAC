@@ -1,0 +1,1374 @@
+;============================================================================
+; MODULE FILMGR
+;============================================================================
+; File manager: handles requests involving local files (open, close, search,
+; delete, read/write sequential and random, make, rename, ...).
+;
+; Segment sizes: CSEG=2163 bytes, DSEG=2 bytes
+; Public symbols:
+;   ROVECT
+;   OFFCN   C-function 15: Open File
+;   OPNFIL
+;   CFFCN   C-function 16: Close File
+;   CLSFIL
+;   SFFFCN  C-function 17: Search for First
+;   SNFFCN  C-function 18: Search for Next
+;   DFFCN   C-function 19: Delete File
+;   DELFIL
+;   RSFFCN  C-function 20: Read Sequential
+;   WSFFCN  C-function 21: Write Sequential
+;   MFFCN   C-function 22: Make File
+;   MAKFIL
+;   RFFCN   C-function 23: Rename File
+;   SFAFCN  C-function 30: Set File Attributes
+;   RDRAND
+;   RRFFCN  C-function 33: Read Random
+;   WRRAND
+;   WRFFCN  C-function 34: Write Random; C-function 40: Write Random Zero Fill
+;   CKLERR
+;   CKLEXT
+;   CFSFCN  C-function 35: Compute File Size
+;   CFSFIL
+;   SRRFCN  C-function 36: Set Random Record
+;   LFFCN   T-function 15: Load File
+;   RAVFCN  T-function 19: Return Alloc Info
+;   RDPFCN  T-function 20: Return Physical Info
+;   SRSFCN  T-function 21: Get/Set Drive Status
+;   RDMFCN  T-function 11: Rebuild Disk Map
+;   RDDFCN  T-function 42: Reorg Disk Directory
+;   CQMCOM
+; External references:
+;   ADVDNO
+;   ALVNIT
+;   ASWEXT
+;   CALCBV  compute bit vector: HL = 1 << (A and 0FH)
+;   CHKALV
+;   CHKHDS
+;   CHKTFF
+;   CKDRO
+;   CKDRVL
+;   CKFRO
+;   CKOPND
+;   CKOPNF
+;   CKSPFN
+;   CKWRLK
+;   CKWSLK
+;   CLSEXT
+;   CLSFFO
+;   CLSFP
+;   CRFCBP
+;   DAFCBP
+;   DRFFO1
+;   DRFFO2
+;   DSKMGR
+;   EXITA   return A to the caller as the function result (saved A)
+;   EXITL   return A in the caller's L register
+;   FNDDDE
+;   FNDDE
+;   FNDDEC
+;   FNDFFP
+;   FNDNDE
+;   FNDNFP
+;   FREFIL
+;   GET78C
+;   GET78D
+;   GET78F
+;   GETABA
+;   GETABN
+;   GETABS
+;   GETAVL
+;   GETBKS
+;   GETCRA
+;   GETDCT
+;   GETDDN
+;   GETDEA
+;   GETDEN
+;   GETDLS
+;   GETDMA  get the user DMA address (saved process descriptor field)
+;   GETDNO
+;   GETEXM
+;   GETF1A
+;   GETF1C
+;   GETF5A
+;   GETFA   get the caller's DE register (file/FCB address) from the saved registers
+;   GETFXA
+;   GETLSA
+;   GETNAB
+;   GETS1A
+;   GETS2A
+;   GETSFA
+;   GETTSV
+;   GETXDR
+;   INCRRN
+;   LCLLOD
+;   LOKFIL
+;   MAKEXT
+;   OCECOM
+;   OMFXIT
+;   OPNEXT
+;   OPNFFO
+;   OSMCOM
+;   RDFIFO
+;   RDREC
+;   RESBIT
+;   RESCUR
+;   RESFCB
+;   RESRRN
+;   RETHLR  store HL as the caller's returned HL
+;   SAVEDM
+;   SAVFCB
+;   SAVRRN
+;   SELDSK
+;   SELFCB
+;   SET78C
+;   SET78D
+;   SET78F
+;   SETAAF
+;   SETDCT
+;   SETDDN
+;   SETDMA  set the user DMA address
+;   SETDNO
+;   SRHNIT
+;   VALOPN
+;   WRFIFO
+;   WRITDE
+;   WRREC
+;   ZERODN
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	FILMGR
+	NAME	('FILMGR')
+	PUBLIC	?ORIG?,?UNIT?,ROVECT,OFFCN,OPNFIL,CFFCN
+	PUBLIC	CLSFIL,SFFFCN,SNFFCN,DFFCN,DELFIL,RSFFCN
+	PUBLIC	WSFFCN,MFFCN,MAKFIL,RFFCN,SFAFCN,RDRAND
+	PUBLIC	RRFFCN,WRRAND,WRFFCN,CKLERR,CKLEXT,CFSFCN
+	PUBLIC	CFSFIL,SRRFCN,LFFCN,RAVFCN,RDPFCN,SRSFCN
+	PUBLIC	RDMFCN,RDDFCN,CQMCOM
+	EXTRN	ADVDNO,ALVNIT,ASWEXT,CALCBV,CHKALV,CHKHDS
+	EXTRN	CHKTFF,CKDRO,CKDRVL,CKFRO,CKOPND,CKOPNF
+	EXTRN	CKSPFN,CKWRLK,CKWSLK,CLSEXT,CLSFFO,CLSFP
+	EXTRN	CRFCBP,DAFCBP,DRFFO1,DRFFO2,DSKMGR,EXITA
+	EXTRN	EXITL,FNDDDE,FNDDE,FNDDEC,FNDFFP,FNDNDE
+	EXTRN	FNDNFP,FREFIL,GET78C,GET78D,GET78F,GETABA
+	EXTRN	GETABN,GETABS,GETAVL,GETBKS,GETCRA,GETDCT
+	EXTRN	GETDDN,GETDEA,GETDEN,GETDLS,GETDMA,GETDNO
+	EXTRN	GETEXM,GETF1A,GETF1C,GETF5A,GETFA,GETFXA
+	EXTRN	GETLSA,GETNAB,GETS1A,GETS2A,GETSFA,GETTSV
+	EXTRN	GETXDR,INCRRN,LCLLOD,LOKFIL,MAKEXT,OCECOM
+	EXTRN	OMFXIT,OPNEXT,OPNFFO,OSMCOM,RDFIFO,RDREC
+	EXTRN	RESBIT,RESCUR,RESFCB,RESRRN,RETHLR,SAVEDM
+	EXTRN	SAVFCB,SAVRRN,SELDSK,SELFCB,SET78C,SET78D
+	EXTRN	SET78F,SETAAF,SETDCT,SETDDN,SETDMA,SETDNO
+	EXTRN	SRHNIT,VALOPN,WRFIFO,WRITDE,WRREC,ZERODN
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+ROVECT::	DB	00H,00H
+	CSEG
+; ----------------------------------------------------------------------
+; OFFCN - C-function 15: Open File
+; Uses: EXITL, GETTSV, OSMCOM
+; ----------------------------------------------------------------------
+OFFCN::	CALL	OSMCOM
+	CALL	GETTSV
+	CALL	OPNFIL
+	JP	EXITL	; return A in the caller's L register
+; ----------------------------------------------------------------------
+; OPNFIL
+; Uses: DAFCBP, FNDDE, GETCRA, GETFA, GETS1A, OCECOM, OMFXIT, OPNEXT,
+;   OPNFFO, VALOPN
+; ----------------------------------------------------------------------
+OPNFIL::	LD	(IX+76),A
+	CALL	VALOPN
+	OR	A
+	RET	NZ
+	CALL	OPNEXT
+	OR	A
+	JR	Z,LC0038
+	CALL	DAFCBP
+	CALL	LC0060
+	JR	Z,LC005D
+	CALL	VALOPN
+	OR	A
+	RET	NZ
+	CALL	OPNEXT
+	OR	A
+	JR	NZ,LC005A
+	CALL	GETFA	; get the caller's DE register (file/FCB address) from the saved registers
+	LD	DE,000AH
+	ADD	HL,DE
+	BIT	7,(HL)
+	JR	Z,LC005A
+LC0038:	CALL	OMFXIT
+	CALL	OPNFFO
+	OR	A
+	JR	NZ,LC005A
+	CALL	GETCRA
+	LD	A,(HL)
+	INC	A
+	JR	NZ,LC0058
+	CALL	OCECOM
+	CALL	FNDDE
+	OR	A
+	RET	NZ
+	CALL	LC0827
+	LD	A,(HL)
+	CALL	GETCRA
+	LD	(HL),A
+LC0058:	XOR	A
+	RET
+LC005A:	CALL	DAFCBP
+LC005D:	LD	A,0FFH
+	RET
+LC0060:	LD	A,(IX+93)
+	AND	4
+	CP	4
+	RET	Z
+	BIT	5,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	RET	Z
+	LD	A,(IX+64)
+	OR	A
+	RET	Z
+	CALL	GETS1A
+	SET	5,(HL)
+	RET
+; ----------------------------------------------------------------------
+; CFFCN - C-function 16: Close File
+; Uses: DAFCBP, EXITL, RESFCB, SELFCB
+; ----------------------------------------------------------------------
+CFFCN::	CALL	SELFCB
+	CALL	RESFCB
+	OR	A
+	JR	NZ,LC008D
+	CALL	CLSFIL
+	PUSH	AF
+	BIT	0,(IX+93)
+	CALL	Z,DAFCBP
+	POP	AF
+LC008D:	JP	EXITL	; return A in the caller's L register
+; ----------------------------------------------------------------------
+; CLSFIL
+; Uses: CHKTFF, CKOPNF, CLSEXT, CLSFFO, GETS1A, SETAAF
+; ----------------------------------------------------------------------
+CLSFIL::	CALL	CLSFFO
+	CALL	CLSEXT
+	OR	A
+	RET	NZ
+	CALL	GETS1A
+	BIT	6,(HL)
+	RET	Z
+	PUSH	HL
+	RES	1,(IX+93)
+	CALL	CHKTFF
+	POP	HL
+	LD	C,(HL)
+	DEC	HL
+	DEC	HL
+	LD	B,(HL)
+	RES	7,(HL)
+	OR	A
+	JR	NZ,LC00BC
+	BIT	7,B
+	RET	Z
+	PUSH	BC
+	CALL	CKOPNF
+	POP	BC
+	OR	A
+	JP	NZ,SETAAF
+LC00BC:	LD	A,(IX+64)
+	PUSH	AF
+	BIT	5,C
+	JR	Z,LC00C8
+	LD	(IX+64),0
+LC00C8:	CALL	LC0422
+	POP	AF
+	LD	(IX+64),A
+	XOR	A
+	RET
+; ----------------------------------------------------------------------
+; SFFFCN - C-function 17: Search for First
+; Uses: FNDDE, GETFA, SET78F
+; ----------------------------------------------------------------------
+SFFFCN::	CALL	GETFA	; get the caller's DE register (file/FCB address) from the saved registers
+	CALL	SET78F
+	CALL	LC0104
+	RET	Z
+	CALL	FNDDE
+	JR	LC013B
+; ----------------------------------------------------------------------
+; SNFFCN - C-function 18: Search for Next
+; Uses: CHKHDS, CKSPFN, EXITL, FNDDEC, GET78C, GET78D, GET78F, GETDCT,
+;   GETDEN, GETDMA, GETDNO, GETFA, OSMCOM, SELFCB, SET78C, SET78D, SETDCT,
+;   SETDNO, SRHNIT
+; ----------------------------------------------------------------------
+SNFFCN::	CALL	GET78F
+	LD	(IX+49),L	; PD+49: saved E
+	LD	(IX+50),H	; PD+50: saved D
+	CALL	GET78D
+	CALL	SETDNO
+	CALL	GET78C
+	CALL	SETDCT
+	CALL	LC0104
+	CPL	
+	JP	Z,EXITL	; return A in the caller's L register
+	CALL	CHKHDS
+	CALL	FNDDEC
+	JR	LC013B
+LC0104:	CALL	GETFA	; get the caller's DE register (file/FCB address) from the saved registers
+	LD	A,(HL)
+	AND	7FH
+	CP	3FH	; '?'
+	JR	NZ,LC0117
+	LD	(IX+110),A
+	CALL	SELFCB
+	XOR	A
+	DEC	A
+	RET
+LC0117:	CALL	OSMCOM
+	CALL	CKSPFN
+	JP	NZ,SRHNIT
+	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+	EX	DE,HL
+	CALL	GETFA	; get the caller's DE register (file/FCB address) from the saved registers
+	INC	HL
+	LD	A,(IX+64)
+	LD	(DE),A
+	INC	DE
+	LD	BC,000BH
+	LDIR	
+	EX	DE,HL
+	XOR	A
+	LD	B,14H
+LC0136:	LD	(HL),A
+	INC	HL
+	DJNZ	LC0136
+	RET
+LC013B:	OR	A
+	JP	NZ,EXITL	; return A in the caller's L register
+	CALL	GETDCT
+	CALL	SET78C
+	CALL	GETDNO
+	CALL	SET78D
+	LD	A,L
+	AND	3
+	LD	(IX+51),A	; PD+51: saved L
+	LD	A,L
+	AND	0FCH
+	LD	L,A
+	CALL	SETDNO
+	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+	EX	DE,HL
+	CALL	GETDEN
+	LD	BC,0080H
+	LDIR	
+	RET
+; ----------------------------------------------------------------------
+; DFFCN - C-function 19: Delete File
+; Uses: DAFCBP, EXITL, GETF5A
+; ----------------------------------------------------------------------
+DFFCN::	CALL	GETF5A
+	RET	NZ
+	SET	2,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	CALL	LC07B7
+	JR	C,LC017A
+	CALL	DELFIL
+	PUSH	AF
+	CALL	DAFCBP
+	POP	AF
+LC017A:	JP	EXITL	; return A in the caller's L register
+; ----------------------------------------------------------------------
+; DELFIL
+; Uses: CHKALV, CKFRO, CKSPFN, FREFIL, GETABN, GETDEN, GETF1C, LOKFIL,
+;   RESBIT, SAVEDM, WRITDE
+; ----------------------------------------------------------------------
+DELFIL::	CALL	CKSPFN
+	LD	A,0
+	RET	Z
+	CALL	LOKFIL
+	CALL	CHKALV
+	PUSH	AF
+	CALL	LC07D3
+	JR	NZ,LC01C0
+LC018F:	CALL	GETDEN
+	PUSH	HL
+	CALL	CKFRO
+	POP	HL
+	JR	NZ,LC01BB
+	PUSH	HL
+	BIT	2,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	CALL	NZ,GETF1C
+	POP	HL
+	JR	NZ,LC01BB
+	LD	(HL),0E5H
+	CALL	WRITDE
+	POP	AF
+	PUSH	AF
+	JR	C,LC01BB
+	CALL	GETDEN
+	CALL	SAVEDM
+LC01B3:	CALL	GETABN
+	CALL	NZ,RESBIT
+	DJNZ	LC01B3
+LC01BB:	CALL	LC07F5
+	JR	NZ,LC018F
+LC01C0:	LD	C,A
+	POP	AF
+	LD	A,C
+	INC	C
+	JR	Z,LC01CC
+	JR	NC,LC01CC
+	CALL	CHKALV
+	XOR	A
+LC01CC:	PUSH	AF
+	CALL	FREFIL
+	POP	AF
+	RET
+; ----------------------------------------------------------------------
+; RSFFCN - C-function 20: Read Sequential
+; Uses: CLSEXT, EXITL, GETCRA, GETDMA, OPNEXT, RDFIFO, RDREC, SAVFCB,
+;   SETDMA
+; ----------------------------------------------------------------------
+RSFFCN::	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+	PUSH	HL
+	LD	B,(IX+94)
+	INC	B
+LC01DA:	PUSH	BC
+	CALL	LC01F5
+	POP	BC
+	LD	A,(IX+51)	; PD+51: saved L
+	OR	A
+	JR	NZ,LC01F1
+	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+	LD	DE,0080H
+	ADD	HL,DE
+	CALL	SETDMA	; set the user DMA address
+	DJNZ	LC01DA
+LC01F1:	POP	HL
+	JP	SETDMA	; set the user DMA address
+LC01F5:	CALL	LC02E6
+	OR	A
+	JR	NZ,LC023C
+	CALL	RDFIFO
+	OR	A
+	RET	NZ
+	CALL	GETCRA
+	LD	A,80H
+	CP	(HL)
+	JR	C,LC023C
+	JR	NZ,LC022C
+	CALL	CLSEXT
+	OR	A
+	JR	NZ,LC023C
+	CALL	SAVFCB
+	CALL	LC0576
+	CALL	LC02F1
+	OR	A
+	JR	NZ,LC0237
+	CALL	OPNEXT
+	OR	A
+	LD	A,1
+	JR	NZ,LC0237
+	CALL	SAVFCB
+	CALL	GETCRA
+	LD	(HL),0
+LC022C:	CALL	RDREC
+	OR	A
+	JR	NZ,LC023C
+	CALL	GETCRA
+	INC	(HL)
+	RET
+LC0237:	PUSH	AF
+	CALL	LC0509
+	POP	AF
+LC023C:	JP	EXITL	; return A in the caller's L register
+; ----------------------------------------------------------------------
+; WSFFCN - C-function 21: Write Sequential
+; Uses: ASWEXT, CKWSLK, CLSEXT, EXITL, GETCRA, GETDMA, GETFXA, MAKEXT,
+;   OPNEXT, RESCUR, RESFCB, SAVFCB, SELFCB, SETDMA, WRFIFO, WRREC
+; ----------------------------------------------------------------------
+WSFFCN::	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+	PUSH	HL
+	LD	B,(IX+94)
+	INC	B
+LC0247:	PUSH	BC
+	CALL	LC0262
+	POP	BC
+	LD	A,(IX+51)	; PD+51: saved L
+	OR	A
+	JR	NZ,LC025E
+	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+	LD	DE,0080H
+	ADD	HL,DE
+	CALL	SETDMA	; set the user DMA address
+	DJNZ	LC0247
+LC025E:	POP	HL
+	JP	SETDMA	; set the user DMA address
+LC0262:	CALL	LC02E6
+	OR	A
+	JP	NZ,EXITL	; return A in the caller's L register
+	CALL	WRFIFO
+	OR	A
+	RET	NZ
+	CALL	GETCRA
+	LD	A,80H
+	CP	(HL)
+	JR	C,LC02E3
+	JR	NZ,LC029A
+	CALL	CLSEXT
+	OR	A
+	JR	NZ,LC02E3
+	CALL	SAVFCB
+	CALL	LC0576
+	CALL	LC02F1
+	OR	A
+	JR	NZ,LC02D7
+	CALL	LC02DD
+	CALL	OPNEXT
+	OR	A
+	CALL	NZ,MAKEXT
+	OR	A
+	JR	NZ,LC02D2
+	CALL	SAVFCB
+LC029A:	CALL	CKWSLK
+	OR	A
+	JR	NZ,LC02E3
+	CALL	RESCUR
+	CALL	WRREC
+	OR	A
+	JR	NZ,LC02E3
+	CALL	GETCRA
+	INC	(HL)
+	JP	P,SAVFCB
+	CALL	CLSEXT
+	OR	A
+	JR	NZ,LC02E3
+	CALL	SAVFCB
+	CALL	LC0576
+	CALL	LC02F1
+	OR	A
+	JR	NZ,LC02DA
+	CALL	OPNEXT
+	OR	A
+	CALL	NZ,MAKEXT
+	OR	A
+	JR	NZ,LC02DA
+	CALL	LC02DD
+	JP	SAVFCB
+LC02D2:	CALL	GETCRA
+	LD	(HL),80H
+LC02D7:	LD	(IX+51),A	; PD+51: saved L
+LC02DA:	JP	LC0509
+LC02DD:	CALL	GETCRA
+	LD	(HL),0
+	RET
+LC02E3:	JP	EXITL	; return A in the caller's L register
+LC02E6:	CALL	SELFCB
+	CALL	RESFCB
+	OR	A
+	RET	NZ
+	JP	ASWEXT
+LC02F1:	CALL	GETFXA
+	INC	(HL)
+	LD	A,(HL)
+	CP	20H
+	LD	A,0
+	RET	C
+	LD	(HL),A
+	INC	HL
+	INC	HL
+	INC	(HL)
+	RET	NZ
+	INC	A
+	RET
+; ----------------------------------------------------------------------
+; MFFCN - C-function 22: Make File
+; Uses: EXITL, GETF5A, GETTSV, OSMCOM
+; ----------------------------------------------------------------------
+MFFCN::	CALL	LC0815
+	JR	Z,LC0316
+	CALL	GETF5A
+	INC	HL
+	RES	7,(HL)
+	CALL	OSMCOM
+	CALL	GETTSV
+	CALL	MAKFIL
+LC0316:	JP	EXITL	; return A in the caller's L register
+; ----------------------------------------------------------------------
+; MAKFIL
+; Uses: CKSPFN, DAFCBP, GETF1A, GETFA, MAKEXT, OMFXIT, OPNEXT, VALOPN
+; ----------------------------------------------------------------------
+MAKFIL::	LD	(IX+76),A
+	CALL	VALOPN
+	OR	A
+	RET	NZ
+	CALL	OPNEXT
+	OR	A
+	JR	NZ,LC0331
+	CALL	GETF1A
+	JR	NZ,LC0341
+	CALL	CKSPFN
+	JR	LC033F
+LC0331:	CALL	GETFA	; get the caller's DE register (file/FCB address) from the saved registers
+	LD	B,0BH
+LC0336:	INC	HL
+	RES	7,(HL)
+	DJNZ	LC0336
+	CALL	MAKEXT
+	OR	A
+LC033F:	JR	NZ,LC0346
+LC0341:	CALL	OMFXIT
+	XOR	A
+	RET
+LC0346:	CALL	DAFCBP
+	LD	A,0FFH
+	RET
+; ----------------------------------------------------------------------
+; RFFCN - C-function 23: Rename File
+; Uses: CKFRO, DAFCBP, DRFFO2, EXITL, FREFIL, GETDDN, GETDEN, GETDNO,
+;   GETEXM, GETFA, GETSFA, LOKFIL, SETDDN, SETDNO
+; ----------------------------------------------------------------------
+RFFCN::	CALL	LC0815
+	JR	Z,LC0366
+	CALL	LC0403
+	CALL	CQMCOM
+	JR	Z,LC0366
+	CALL	LC07B7
+	JR	C,LC0366
+	CALL	LC0369
+	PUSH	AF
+	CALL	DAFCBP
+	POP	AF
+LC0366:	JP	EXITL	; return A in the caller's L register
+LC0369:	CALL	LOKFIL
+	CALL	LC07D3
+	JP	NZ,LC03FD
+	CALL	GETDEN
+	CALL	CKFRO
+	JP	NZ,LC03FD
+	CALL	DRFFO2
+LC037E:	CALL	GETSFA
+	INC	DE
+	CALL	LC0403
+	LD	BC,000BH
+	LDIR	
+	CALL	LC083E
+	JP	Z,LC03FD
+LC0390:	CALL	GETDNO
+	PUSH	HL
+	LD	A,(IX+122)
+	PUSH	AF
+	CALL	LC082F
+	INC	DE
+	CALL	LC0403
+	EX	DE,HL
+	LD	B,0BH
+LC03A2:	LD	A,(DE)
+	AND	7FH
+	BIT	7,(HL)
+	LD	(HL),A
+	JR	Z,LC03B0
+	LD	A,B
+	DEC	A
+	JR	Z,LC03B0
+	SET	7,(HL)
+LC03B0:	INC	DE
+	INC	HL
+	DJNZ	LC03A2
+	POP	AF
+	CP	3FH	; '?'
+	JR	Z,LC03CA
+	CALL	GETDDN
+	JR	NZ,LC03C3
+	POP	HL
+	PUSH	HL
+	CALL	SETDDN
+LC03C3:	CALL	LC0854
+	POP	HL
+	JR	NZ,LC03FD
+	PUSH	HL
+LC03CA:	CALL	LC0861
+	LD	C,(IX+122)
+	LD	B,(IX+124)
+	PUSH	BC
+	CALL	LC07DB
+	POP	BC
+	LD	(IX+124),B
+	LD	A,(IX+122)
+	CP	3FH	; '?'
+	JR	Z,LC03EA
+	CALL	GETEXM
+	CPL	
+	AND	C
+	LD	(IX+122),A
+LC03EA:	POP	HL
+	CALL	SETDNO
+	CALL	LC07F5
+	JR	Z,LC03FD
+	LD	A,(IX+122)
+	CP	3FH	; '?'
+	JP	NZ,LC037E
+	JR	LC0390
+LC03FD:	PUSH	AF
+	CALL	FREFIL
+	POP	AF
+	RET
+LC0403:	CALL	GETFA	; get the caller's DE register (file/FCB address) from the saved registers
+	LD	BC,0011H
+	ADD	HL,BC
+	RET
+; ----------------------------------------------------------------------
+; SFAFCN - C-function 30: Set File Attributes
+; Uses: CKSPFN, DAFCBP, DRFFO1, EXITL, FREFIL, GETCRA, GETDEN, GETFA,
+;   LOKFIL, WRITDE
+; ----------------------------------------------------------------------
+SFAFCN::	CALL	LC07B7
+	JR	C,LC041F
+	CALL	GETCRA
+	LD	A,(HL)
+	LD	(IX+107),A
+	CALL	LC0422
+	PUSH	AF
+	CALL	DAFCBP
+	POP	AF
+LC041F:	JP	EXITL	; return A in the caller's L register
+LC0422:	CALL	CKSPFN
+	LD	A,0
+	RET	Z
+	CALL	LOKFIL
+	CALL	LC07D3
+	JP	NZ,LC0469
+LC0431:	CALL	DRFFO1
+	CALL	GETFA	; get the caller's DE register (file/FCB address) from the saved registers
+	INC	HL
+	EX	DE,HL
+	CALL	GETDEN
+	INC	HL
+	LD	B,0BH
+LC043F:	RES	7,(HL)
+	LD	A,B
+	CP	4
+	JR	C,LC044A
+	CP	8
+	JR	C,LC0450
+LC044A:	LD	A,(DE)
+	RLCA	
+	JR	NC,LC0450
+	SET	7,(HL)
+LC0450:	INC	DE
+	INC	HL
+	DJNZ	LC043F
+	BIT	1,(IX+93)
+	JR	Z,LC0461
+	CALL	LC0827
+	LD	A,(IX+107)
+	LD	(HL),A
+LC0461:	CALL	WRITDE
+	CALL	LC07F5
+	JR	NZ,LC0431
+LC0469:	PUSH	AF
+	CALL	FREFIL
+	POP	AF
+	RET
+; ----------------------------------------------------------------------
+; RDRAND
+; ----------------------------------------------------------------------
+RDRAND::	CALL	CKLEXT
+	JR	LC0499
+; ----------------------------------------------------------------------
+; RRFFCN - C-function 33: Read Random
+; Uses: EXITL, GETDMA, OPNEXT, RDREC, RESRRN, SAVFCB, SAVRRN, SETDMA
+; ----------------------------------------------------------------------
+RRFFCN::	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+	PUSH	HL
+	CALL	SAVRRN
+	LD	B,(IX+94)
+	INC	B
+LC047F:	PUSH	BC
+	CALL	LC0496
+	POP	BC
+	LD	A,(IX+51)	; PD+51: saved L
+	OR	A
+	JR	NZ,LC048F
+	CALL	LC0585
+	DJNZ	LC047F
+LC048F:	CALL	RESRRN
+	POP	HL
+	JP	SETDMA	; set the user DMA address
+LC0496:	CALL	LC0518
+LC0499:	JR	C,LC04AC
+	OR	A
+	JR	Z,LC04A9
+	CALL	OPNEXT
+	OR	A
+	LD	A,4
+	JR	NZ,LC04FF
+	CALL	SAVFCB
+LC04A9:	CALL	RDREC
+LC04AC:	JP	EXITL	; return A in the caller's L register
+; ----------------------------------------------------------------------
+; WRRAND
+; ----------------------------------------------------------------------
+WRRAND::	CALL	CKLEXT
+	JR	LC04D9
+; ----------------------------------------------------------------------
+; WRFFCN - C-function 34: Write Random; C-function 40: Write Random Zero Fill
+; Uses: CKWRLK, EXITL, GETDMA, MAKEXT, OPNEXT, RESCUR, RESRRN, SAVFCB,
+;   SAVRRN, SETDMA, WRREC
+; ----------------------------------------------------------------------
+WRFFCN::	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+	PUSH	HL
+	CALL	SAVRRN
+	LD	B,(IX+94)
+	INC	B
+LC04BF:	PUSH	BC
+	CALL	LC04D6
+	POP	BC
+	LD	A,(IX+51)	; PD+51: saved L
+	OR	A
+	JR	NZ,LC04CF
+	CALL	LC0585
+	DJNZ	LC04BF
+LC04CF:	CALL	RESRRN
+	POP	HL
+	JP	SETDMA	; set the user DMA address
+LC04D6:	CALL	LC0518
+LC04D9:	JP	C,EXITL	; return A in the caller's L register
+	OR	A
+	JR	Z,LC04EE
+	CALL	OPNEXT
+	OR	A
+	CALL	NZ,MAKEXT
+	OR	A
+	LD	A,5
+	JR	NZ,LC04FF
+	CALL	SAVFCB
+LC04EE:	CALL	CKWRLK
+	OR	A
+	JP	NZ,EXITL	; return A in the caller's L register
+	CALL	RESCUR
+	CALL	WRREC
+	OR	A
+	JP	Z,SAVFCB
+LC04FF:	LD	(IX+51),A	; PD+51: saved L
+; ----------------------------------------------------------------------
+; CKLERR
+; Uses: GETCRA, GETFXA, GETS2A, RESFCB, SELFCB
+; ----------------------------------------------------------------------
+CKLERR::	CALL	GETCRA
+	LD	A,(IX+107)
+	LD	(HL),A
+LC0509:	CALL	GETFXA
+	LD	A,(IX+106)
+	LD	(HL),A
+	CALL	GETS2A
+	LD	A,(IX+105)
+	LD	(HL),A
+	RET
+LC0518:	CALL	SELFCB
+	CALL	RESFCB
+	OR	A
+	SCF	
+	RET	NZ
+; ----------------------------------------------------------------------
+; CKLEXT
+; Uses: CLSEXT, GETCRA, GETDMA, GETFXA, GETS2A, INCRRN, SAVFCB, SETDMA
+; ----------------------------------------------------------------------
+CKLEXT::	CALL	LC0576
+	CALL	GETCRA
+	LD	A,(HL)
+	LD	(IX+107),A
+	INC	HL
+	LD	A,(HL)
+	AND	7FH
+	DEC	HL
+	LD	(HL),A
+	INC	HL
+	LD	A,(HL)
+	INC	HL
+	RLA	
+	LD	A,(HL)
+	RLA	
+	AND	1FH
+	LD	B,A
+	LD	A,(HL)
+	INC	HL
+	RRA	
+	RRA	
+	RRA	
+	RRA	
+	AND	0FH
+	LD	C,A
+	LD	A,0FH
+	CP	(HL)
+	LD	A,6
+	RET	C
+	LD	A,(HL)
+	ADD	A,A
+	ADD	A,A
+	ADD	A,A
+	ADD	A,A
+	OR	C
+	LD	C,A
+	LD	DE,0FFE9H
+	ADD	HL,DE
+	LD	A,B
+	CP	(HL)
+	JR	NZ,LC055D
+	INC	HL
+	INC	HL
+	LD	A,C
+	SUB	(HL)
+	RET	Z
+LC055D:	PUSH	BC
+	CALL	CLSEXT
+	POP	BC
+	OR	A
+	LD	A,3
+	SCF	
+	RET	NZ
+	PUSH	BC
+	CALL	SAVFCB
+	POP	BC
+	CALL	GETFXA
+	LD	(HL),B
+	INC	HL
+	INC	HL
+	LD	(HL),C
+	XOR	A
+	DEC	A
+	RET
+LC0576:	CALL	GETS2A
+	LD	A,(HL)
+	LD	(IX+105),A
+	CALL	GETFXA
+	LD	A,(HL)
+	LD	(IX+106),A
+	RET
+LC0585:	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+	LD	DE,0080H
+	ADD	HL,DE
+	CALL	SETDMA	; set the user DMA address
+	JP	INCRRN
+; ----------------------------------------------------------------------
+; CFSFCN - C-function 35: Compute File Size
+; Uses: EXITL, SELFCB
+; ----------------------------------------------------------------------
+CFSFCN::	CALL	SELFCB
+	CALL	CFSFIL
+	JP	EXITL	; return A in the caller's L register
+; ----------------------------------------------------------------------
+; CFSFIL
+; Uses: CKSPFN, FNDFFP, FNDNFP, GETABS, GETBKS, GETDEN, GETS1A
+; ----------------------------------------------------------------------
+CFSFIL::	CALL	LC0815
+	RET	Z
+	CALL	CKSPFN
+	JR	Z,LC061D
+	XOR	A
+	LD	(IX+105),A
+	LD	(IX+106),A
+	LD	(IX+107),A
+	LD	C,(IX+64)
+	PUSH	BC
+	CALL	LC07D3
+	JR	NZ,LC05C2
+LC05B7:	CALL	GETDEN
+	CALL	LC063A
+	CALL	LC07F5
+	JR	NZ,LC05B7
+LC05C2:	OR	A
+	JR	Z,LC05EA
+	BIT	5,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	JR	Z,LC060A
+	LD	A,(IX+64)
+	OR	A
+	CPL	
+	JR	Z,LC060A
+	LD	(IX+64),0
+	CALL	LC07D3
+	JR	NZ,LC060A
+	CALL	GETDEN
+	LD	DE,000AH
+	ADD	HL,DE
+	BIT	7,(HL)
+	JR	NZ,LC05B7
+	LD	A,0FFH
+	JR	LC060A
+LC05EA:	CALL	GETS1A
+	BIT	5,(HL)
+	PUSH	AF
+	RES	5,(HL)
+	CALL	FNDFFP
+LC05F5:	OR	A
+	JR	Z,LC0600
+	CALL	LC063A
+	CALL	FNDNFP
+	JR	LC05F5
+LC0600:	CALL	GETS1A
+	POP	AF
+	LD	A,0
+	JR	Z,LC060A
+	SET	5,(HL)
+LC060A:	POP	BC
+	LD	(IX+64),C
+	LD	H,(IX+107)
+	LD	E,(IX+106)
+	LD	D,(IX+105)
+	PUSH	AF
+	CALL	LC0677
+	POP	AF
+	RET
+LC061D:	DEC	A
+	JR	Z,LC0627
+	LD	L,(IX+17)
+	LD	H,0
+	JR	LC062A
+LC0627:	CALL	GETBKS
+LC062A:	CALL	GETABS
+	LD	B,A
+	XOR	A
+LC062F:	ADD	HL,HL
+	ADC	A,A
+	DJNZ	LC062F
+	LD	C,L
+	LD	B,H
+	CALL	LC069B
+	XOR	A
+	RET
+LC063A:	LD	DE,000EH
+	ADD	HL,DE
+	LD	A,(IX+105)
+	CP	(HL)
+	JR	C,LC0658
+	RET	NZ
+	DEC	HL
+	DEC	HL
+	LD	A,(IX+106)
+	CP	(HL)
+	JR	C,LC065E
+	RET	NZ
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	A,(IX+107)
+	CP	(HL)
+	JR	C,LC0665
+	RET
+LC0658:	LD	A,(HL)
+	LD	(IX+105),A
+	DEC	HL
+	DEC	HL
+LC065E:	LD	A,(HL)
+	LD	(IX+106),A
+	INC	HL
+	INC	HL
+	INC	HL
+LC0665:	LD	A,(HL)
+	LD	(IX+107),A
+	RET
+; ----------------------------------------------------------------------
+; SRRFCN - C-function 36: Set Random Record
+; Uses: GETCRA
+; ----------------------------------------------------------------------
+SRRFCN::	CALL	GETCRA
+	LD	A,(HL)
+	LD	DE,0FFECH
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	INC	HL
+	LD	D,(HL)
+	LD	H,A
+LC0677:	LD	A,E
+	RRCA	
+	AND	80H
+	ADD	A,H
+	LD	C,A
+	LD	A,0
+	ADC	A,A
+	LD	B,A
+	LD	A,E
+	RRCA	
+	AND	0FH
+	ADD	A,B
+	LD	B,A
+	LD	A,D
+	ADD	A,A
+	ADD	A,A
+	ADD	A,A
+	ADD	A,A
+	ADD	A,B
+	LD	B,A
+	PUSH	AF
+	LD	A,D
+	RRA	
+	RRA	
+	RRA	
+	RRA	
+	AND	0FH
+	LD	E,A
+	POP	AF
+	LD	A,0
+	ADC	A,E
+LC069B:	CALL	GETCRA
+	INC	HL
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	INC	HL
+	LD	(HL),A
+	RET
+; ----------------------------------------------------------------------
+; LFFCN - T-function 15: Load File
+; Uses: LCLLOD
+; ----------------------------------------------------------------------
+LFFCN::	JP	LCLLOD
+; ----------------------------------------------------------------------
+; RAVFCN - T-function 19: Return Alloc Info
+; Uses: CHKALV, EXITA, GETABA, GETAVL, GETBKS, GETNAB, RETHLR, SELDSK
+; ----------------------------------------------------------------------
+RAVFCN::	CALL	SELDSK
+	CALL	CHKALV
+	LD	DE,0FFFFH
+	JR	C,LC06CD
+	INC	DE
+	PUSH	DE
+	CALL	GETABA
+	CALL	GETAVL
+LC06BB:	LD	D,8
+	LD	A,(HL)
+LC06BE:	RRCA	
+	JR	C,LC06C4
+	EX	(SP),HL
+	INC	HL
+	EX	(SP),HL
+LC06C4:	DEC	D
+	JR	NZ,LC06BE
+	CALL	GETNAB
+	JR	NZ,LC06BB
+	POP	DE
+LC06CD:	LD	(IX+49),E	; PD+49: saved E
+	LD	(IX+50),D	; PD+50: saved D
+	CALL	GETBKS
+	CALL	RETHLR	; store HL as the caller's returned HL
+	LD	A,(IX+17)
+	LD	(IX+47),A	; PD+47: saved C
+	LD	A,(IX+14)
+	JP	EXITA	; return A to the caller as the function result (saved A)
+; ----------------------------------------------------------------------
+; RDPFCN - T-function 20: Return Physical Info
+; Uses: EXITA, RETHLR, SELDSK
+; ----------------------------------------------------------------------
+RDPFCN::	CALL	SELDSK
+	LD	L,(IX+19)
+	LD	H,(IX+20)
+	CALL	RETHLR	; store HL as the caller's returned HL
+	LD	A,(IX+21)
+	LD	(IX+49),A	; PD+49: saved E
+	LD	A,(IX+22)
+	LD	(IX+50),A	; PD+50: saved D
+	LD	A,(IX+23)
+	LD	(IX+47),A	; PD+47: saved C
+	LD	A,(IX+24)
+	LD	(IX+48),A	; PD+48: saved B
+	LD	A,(IX+18)
+	JP	EXITA	; return A to the caller as the function result (saved A)
+; ----------------------------------------------------------------------
+; SRSFCN - T-function 21: Get/Set Drive Status
+; Uses: CALCBV, CKDRVL, CKOPND, DSKMGR, EXITA, GETXDR, RETHLR
+; ----------------------------------------------------------------------
+SRSFCN::	LD	A,(IX+49)	; PD+49: saved E
+	CALL	GETXDR
+	CALL	CALCBV	; compute bit vector: HL = 1 << (A and 0FH)
+	LD	DE,(ROVECT)
+	INC	(IX+50)	; PD+50: saved D
+	JR	Z,LC074A
+	PUSH	DE
+	PUSH	HL
+	LD	A,(IX+49)	; PD+49: saved E
+	CALL	CKOPND
+	POP	HL
+	POP	DE
+	OR	A
+	JP	NZ,EXITA	; return A to the caller as the function result (saved A)
+	DEC	(IX+50)	; PD+50: saved D
+	JR	NZ,LC0740
+	LD	A,L
+	CPL	
+	AND	E
+	LD	L,A
+	LD	A,H
+	CPL	
+	AND	D
+	LD	H,A
+	LD	(ROVECT),HL
+	RET
+LC0740:	LD	A,E
+	OR	L
+	LD	L,A
+	LD	A,D
+	OR	H
+	LD	H,A
+	LD	(ROVECT),HL
+	RET
+LC074A:	LD	A,E
+	AND	L
+	LD	C,A
+	LD	A,D
+	AND	H
+	OR	C
+	JR	Z,LC0754
+	LD	A,0FFH
+LC0754:	LD	H,A
+	PUSH	HL
+	LD	A,(IX+49)	; PD+49: saved E
+	LD	(IX+26),A
+	LD	(IX+25),3
+	CALL	CKDRVL
+	INC	A
+	CALL	NZ,DSKMGR
+	POP	HL
+	LD	L,A
+	JP	RETHLR	; store HL as the caller's returned HL
+; ----------------------------------------------------------------------
+; RDMFCN - T-function 11: Rebuild Disk Map
+; Uses: ALVNIT, CHKALV, CKDRO, EXITA, GETLSA, SELDSK, ZERODN
+; ----------------------------------------------------------------------
+RDMFCN::	CALL	SELDSK
+	CALL	CKDRO
+	JR	C,LC0784
+	CALL	GETLSA
+	LD	(HL),0
+	CALL	CHKALV
+	JR	C,LC0784
+	CALL	ZERODN
+	CALL	ALVNIT
+LC0784:	JP	EXITA	; return A to the caller as the function result (saved A)
+; ----------------------------------------------------------------------
+; RDDFCN - T-function 42: Reorg Disk Directory
+; Uses: ADVDNO, CKDRO, CKOPNF, CLSFP, CRFCBP, EXITA, FNDDE, FNDNDE,
+;   GETDEA, GETDLS, GETDNO, GETEXM, GETFA, GETS1A, SELDSK, SELFCB, SETDNO,
+;   SRHNIT, ZERODN
+; ----------------------------------------------------------------------
+RDDFCN::	CALL	SELDSK
+	CALL	ZERODN
+LC078D:	CALL	GETDEA
+	LD	A,(HL)
+	CP	0E5H
+	JR	Z,LC07B1
+	CALL	LC082F
+	CALL	LC083E
+	JP	Z,EXITA	; return A to the caller as the function result (saved A)
+	CALL	GETDNO
+	PUSH	HL
+	CALL	LC0854
+	POP	HL
+	JP	NZ,EXITA	; return A to the caller as the function result (saved A)
+	PUSH	HL
+	CALL	LC0861
+	POP	HL
+	CALL	SETDNO
+LC07B1:	CALL	ADVDNO
+	JR	C,LC078D
+	RET
+LC07B7:	CALL	SELFCB
+	CALL	CKDRO
+	RET	C
+	CALL	GETS1A
+	RES	5,(HL)
+	CALL	CKOPNF
+	OR	A
+	JR	NZ,LC07D1
+	CALL	CLSFP
+	CALL	CRFCBP
+	OR	A
+	RET	Z
+LC07D1:	SCF	
+	RET
+LC07D3:	CALL	LC07DB
+	CALL	FNDDE
+	OR	A
+	RET
+LC07DB:	CALL	SRHNIT
+	LD	(IX+122),0
+	LD	(IX+124),0
+	CALL	LC0815
+	JR	Z,LC07F0
+	CALL	GETDLS
+	INC	A
+	RET	Z
+LC07F0:	LD	(IX+122),3FH
+	RET
+LC07F5:	LD	A,(IX+122)
+	CP	3FH	; '?'
+	JR	Z,LC0810
+	LD	C,A
+	CALL	GETEXM
+	INC	A
+	ADD	A,C
+	LD	(IX+122),A
+	CP	20H
+	JR	C,LC0810
+	LD	(IX+122),0
+	INC	(IX+124)
+LC0810:	CALL	FNDNDE
+	INC	A
+	RET
+LC0815:	CALL	GETFA	; get the caller's DE register (file/FCB address) from the saved registers
+	INC	HL
+; ----------------------------------------------------------------------
+; CQMCOM
+; Uses: FNDDDE, FNDDE, GETDCT, GETDEN, GETDNO, GETSFA, SETDCT, SETDNO,
+;   WRITDE
+; ----------------------------------------------------------------------
+CQMCOM::	LD	B,0BH
+LC081B:	LD	A,(HL)
+	INC	HL
+	AND	7FH
+	CP	3FH	; '?'
+	LD	A,0FFH
+	RET	Z
+	DJNZ	LC081B
+	RET
+LC0827:	CALL	GETDEN
+	LD	BC,000DH
+	ADD	HL,BC
+	RET
+LC082F:	CALL	LC086A
+	PUSH	DE
+	PUSH	HL
+	LDIR	
+	POP	HL
+	LD	(HL),0E5H
+	CALL	WRITDE
+	POP	DE
+	RET
+LC083E:	CALL	GETDNO
+	PUSH	HL
+	CALL	GETDCT
+	PUSH	DE
+	CALL	FNDDE
+	POP	DE
+	CALL	SETDCT
+	POP	HL
+	CALL	SETDNO
+	OR	A
+	CPL	
+	RET
+LC0854:	CALL	GETDCT
+	PUSH	DE
+	CALL	FNDDDE
+	POP	DE
+	CALL	SETDCT
+	OR	A
+	RET
+LC0861:	CALL	LC086A
+	EX	DE,HL
+	LDIR	
+	JP	WRITDE
+LC086A:	CALL	GETSFA
+	LD	BC,0020H
+	JP	GETDEN
+
+	END
