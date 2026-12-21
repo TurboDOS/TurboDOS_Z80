@@ -1,0 +1,167 @@
+;======================================================================
+;  DSPSGL - Single-process dispatcher
+;======================================================================
+;  Null dispatcher used instead of DSPCHR when only one process is
+;  needed (OSLOAD.COM, single-user without spooling). Provides
+;  WAIT/SIGNAL semaphores, DELAY, the poll list (LNKPOL), process
+;  creation/resume stubs and the interrupt exit ISRXIT.
+;
+;  Reconstructed from DSPSGL.REL; descriptions are drawn from the TurboDOS 1.4
+;  Implementor's/Programmer's Guides and from code reading (inferred where noted).
+;======================================================================
+
+	.Z80
+	TITLE	DSPSGL
+	NAME	('DSPSGL')
+	PUBLIC	?ORIG?,?UNIT?,TICCNT,LNKPOL,DPFCN,DELAY
+	PUBLIC	WAIT,DLYTIC,SIGNAL,CRPROC,RESUME,ISRXIT
+	PUBLIC	DISDSP,GETTOS
+	EXTRN	ALLOC,GETDER,LNKBEG
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+
+;------------------------------------------------------------
+;  TICCNT - Tick counter.
+;------------------------------------------------------------
+TICCNT::	DB	00H,00H
+LD0002:	DB	00H,00H
+LD0004:	DB	00H,00H
+LD0006:	DW	LD0006
+	DW	LD0006
+LD000A:	DB	00H,00H
+LD000C:	DB	00H,00H
+LD000E:	DB	00H,00H
+	CSEG
+
+;------------------------------------------------------------
+;  LNKPOL - Link a poll routine.
+;------------------------------------------------------------
+LNKPOL::	LD	HL,LD0006
+	JP	LNKBEG
+
+;------------------------------------------------------------
+;  DPFCN - Dispatcher function.
+;------------------------------------------------------------
+DPFCN::	CALL	GETDER	; get process error/delay record
+
+;------------------------------------------------------------
+;  DELAY - Delay calling process for DE ticks.
+;------------------------------------------------------------
+DELAY::	LD	A,H
+	OR	L
+	JP	Z,DISDSP
+	LD	(LD0004),HL
+	LD	HL,LD0002
+
+;------------------------------------------------------------
+;  WAIT - Wait on semaphore.
+;------------------------------------------------------------
+WAIT::	DEC	(HL)
+	JP	P,LC0021
+	EI
+LC0019:	CALL	DISDSP
+	LD	A,(HL)
+	OR	A
+	JP	M,LC0019
+LC0021:	XOR	A
+	RET
+
+;------------------------------------------------------------
+;  DLYTIC - Clock tick: process delays.
+;------------------------------------------------------------
+DLYTIC::	LD	HL,(TICCNT)
+	INC	HL
+	LD	(TICCNT),HL
+	LD	A,(LD0002)
+	OR	A
+	RET	Z
+	LD	HL,(LD0004)
+	DEC	HL
+	LD	(LD0004),HL
+	LD	A,H
+	OR	L
+	RET	NZ
+	LD	HL,LD0002
+
+;------------------------------------------------------------
+;  SIGNAL - Signal semaphore.
+;------------------------------------------------------------
+SIGNAL::	INC	(HL)
+	XOR	A
+	RET
+
+;------------------------------------------------------------
+;  CRPROC - Create process.
+;------------------------------------------------------------
+CRPROC::	LD	(LD000A),DE
+	LD	HL,0080H
+	PUSH	HL
+	CALL	ALLOC	; allocate memory block
+	POP	DE
+	ADD	HL,DE
+	LD	(LD000C),HL
+	LD	HL,008FH
+	PUSH	HL
+	CALL	ALLOC	; allocate memory block
+	LD	(LD000E),HL
+	POP	BC
+LC005A:	LD	(HL),0
+	INC	HL
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,LC005A
+	RET
+
+;------------------------------------------------------------
+;  RESUME - Resume process.
+;------------------------------------------------------------
+RESUME::	LD	SP,(LD000C)
+	LD	IX,(LD000E)
+	LD	HL,(LD000A)
+	JP	(HL)
+
+;------------------------------------------------------------
+;  ISRXIT - Interrupt exit: EI, RETI.
+;------------------------------------------------------------
+ISRXIT::	EI
+	RETI
+
+;------------------------------------------------------------
+;  DISDSP - Disable dispatch.
+;------------------------------------------------------------
+DISDSP::	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	DE,(LD0006)
+LC0079:	LD	HL,LD0006
+	OR	A
+	SBC	HL,DE
+	JR	Z,LC0091
+	EX	DE,HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	PUSH	DE
+	LD	DE,LC008E
+	PUSH	DE
+	INC	HL
+	INC	HL
+	JP	(HL)
+LC008E:	POP	DE
+	JR	LC0079
+LC0091:	POP	HL
+	POP	DE
+	POP	BC
+	RET
+
+;------------------------------------------------------------
+;  GETTOS - Get top-of-stack.
+;------------------------------------------------------------
+GETTOS::	LD	HL,(LD000C)
+	RET
+
+	END

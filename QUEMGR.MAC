@@ -1,0 +1,624 @@
+;======================================================================
+;  QUEMGR - MP/M queue manager (optional)
+;======================================================================
+;  Emulates MP/M queues for C-functions 134-140: make, open, delete,
+;  read, conditional read, write and conditional write queue; CLSAQP
+;  closes all queues of a process. QUEDRV/QUEDLY are the queue-driver
+;  and delay helpers.
+;
+;  Reconstructed from QUEMGR.REL; descriptions are drawn from the TurboDOS 1.4
+;  Implementor's/Programmer's Guides and from code reading (inferred where noted).
+;======================================================================
+
+	.Z80
+	TITLE	QUEMGR
+	NAME	('QUEMGR')
+	PUBLIC	?ORIG?,?UNIT?,QUEDRV,QUEDLY,MQFCN,OQFCN
+	PUBLIC	DQFCN,URQFCN,CRQFCN,UWQFCN,CWQFCN,CLSAQP
+	EXTRN	ALLOC,DEALOC,DELAY,EXITL,GETDER,GETDMA
+	EXTRN	LNKBEG,SETDMA,SYSDSK,UNLINK,UPRCAS,XCNTRY
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+
+;------------------------------------------------------------
+;  QUEDRV - Queue driver.
+;------------------------------------------------------------
+QUEDRV::	DB	0FFH
+
+;------------------------------------------------------------
+;  QUEDLY - Queue delay.
+;------------------------------------------------------------
+QUEDLY::	DB	00H,00H
+LD0003:	DW	LD0003
+	DW	LD0003
+LD0007:
+	DS	36	; uninitialized space (36 bytes)
+LD002B:
+	DS	128	; uninitialized space (128 bytes)
+	CSEG
+
+;------------------------------------------------------------
+;  MQFCN - C-function 134: make queue.
+;------------------------------------------------------------
+MQFCN::	CALL	GETDER	; get process error/delay record
+	INC	HL
+	INC	HL
+	LD	DE,LD0007
+	CALL	LC0388
+	CALL	GETDMA	; get DMA address
+	PUSH	HL
+	LD	A,(IX+92)
+	PUSH	AF
+	RES	0,(IX+92)
+	LD	HL,LD002B
+	CALL	SETDMA	; set DMA address
+	LD	A,(IX+64)
+	PUSH	AF
+	LD	(IX+64),0
+	LD	DE,LD0007
+	LD	C,1EH
+	CALL	XCNTRY	; recursive C-function entry
+	OR	A
+	JR	NZ,LC003C
+	LD	DE,LD0007
+	LD	C,13H
+	CALL	XCNTRY	; recursive C-function entry
+	OR	A
+	JP	NZ,LC00DC
+LC003C:	LD	DE,LD0007
+	LD	C,16H
+	CALL	XCNTRY	; recursive C-function entry
+	OR	A
+	JP	NZ,LC00DC
+	LD	HL,LD002B
+	PUSH	HL
+	LD	B,80H
+LC004E:	LD	(HL),0
+	INC	HL
+	DJNZ	LC004E
+	CALL	GETDER	; get process error/delay record
+	LD	BC,000AH
+	ADD	HL,BC
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	PUSH	DE
+	PUSH	HL
+	EX	DE,HL
+	LD	A,H
+	OR	L
+	JR	NZ,LC0066
+	INC	HL
+LC0066:	LD	BC,0080H
+	LD	DE,0FFFFH
+	OR	A
+LC006D:	INC	DE
+	SBC	HL,BC
+	JR	NC,LC006D
+	ADD	HL,BC
+	LD	A,H
+	OR	L
+	JR	Z,LC0078
+	INC	DE
+LC0078:	POP	HL
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	HL,0
+LC007F:	ADD	HL,DE
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	Z,LC0092
+	PUSH	HL
+	PUSH	DE
+	LD	DE,0080H
+	SBC	HL,DE
+	POP	DE
+	POP	HL
+	JR	C,LC007F
+	SBC	HL,DE
+LC0092:	LD	C,L
+	LD	B,H
+	POP	DE
+	POP	HL
+	LD	(HL),0
+	INC	HL
+	LD	(HL),0
+	INC	HL
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	LD	BC,007BH
+	ADD	HL,BC
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	LD	DE,LD0007
+	LD	HL,0021H
+	ADD	HL,DE
+	XOR	A
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	LD	C,22H
+	CALL	XCNTRY	; recursive C-function entry
+	OR	A
+	JR	NZ,LC00DC
+	LD	DE,LD0007
+	LD	C,10H
+	CALL	XCNTRY	; recursive C-function entry
+	OR	A
+	JR	NZ,LC00DC
+	LD	DE,LD0007
+	LD	HL,1
+	ADD	HL,DE
+	SET	7,(HL)
+	LD	BC,9
+	ADD	HL,BC
+	SET	7,(HL)
+	LD	C,1EH
+	CALL	XCNTRY	; recursive C-function entry
+	JR	LC00E0
+LC00DC:	LD	(IX+51),0FFH
+LC00E0:	POP	AF
+	LD	(IX+64),A
+	POP	AF
+	BIT	0,A
+	JR	Z,LC00ED
+	SET	0,(IX+92)
+LC00ED:	POP	HL
+	JP	SETDMA	; set DMA address
+
+;------------------------------------------------------------
+;  OQFCN - C-function 135: open queue.
+;------------------------------------------------------------
+OQFCN::	CALL	GETDER	; get process error/delay record
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	CALL	LC03B1
+	OR	A
+	JR	NZ,LC012F
+	LD	HL,00B2H
+	CALL	ALLOC	; allocate memory block
+	OR	A
+	JP	NZ,EXITL	; return HL to caller
+	PUSH	HL
+	EX	DE,HL
+	INC	DE
+	INC	DE
+	INC	DE
+	INC	DE
+	CALL	GETDER	; get process error/delay record
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	BC,8
+	LDIR
+	POP	DE
+	PUSH	DE
+	CALL	LC03D9
+	LD	BC,4
+	ADD	HL,BC
+	CALL	LC0388
+	POP	DE
+	PUSH	DE
+	LD	HL,LD0003
+	CALL	LNKBEG
+	POP	HL
+LC012F:	EX	DE,HL
+	CALL	GETDMA	; get DMA address
+	PUSH	HL
+	LD	A,(IX+92)
+	PUSH	AF
+	RES	0,(IX+92)
+	LD	HL,0032H
+	ADD	HL,DE
+	CALL	SETDMA	; set DMA address
+	PUSH	DE
+	CALL	LC03D9
+	LD	HL,5
+	ADD	HL,DE
+	SET	7,(HL)
+	LD	C,0FH
+	CALL	XCNTRY	; recursive C-function entry
+	POP	DE
+	OR	A
+	JR	NZ,LC0188
+	PUSH	DE
+	CALL	LC03D9
+	LD	HL,0021H
+	ADD	HL,DE
+	LD	(HL),0
+	INC	HL
+	LD	(HL),0
+	INC	HL
+	LD	(HL),0
+	LD	C,21H
+	CALL	XCNTRY	; recursive C-function entry
+	POP	DE
+	OR	A
+	JR	NZ,LC0185
+	LD	HL,00B0H
+	ADD	HL,DE
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	HL,000CH
+	ADD	HL,DE
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	CALL	GETDER	; get process error/delay record
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	JR	LC018F
+LC0185:	CALL	LC0372
+LC0188:	LD	(IX+51),0FFH
+	CALL	LC037D
+LC018F:	POP	AF
+	BIT	0,A
+	JR	Z,LC0198
+	SET	0,(IX+92)
+LC0198:	POP	HL
+	JP	SETDMA	; set DMA address
+
+;------------------------------------------------------------
+;  DQFCN - C-function 136: delete queue.
+;------------------------------------------------------------
+DQFCN::	CALL	LC03DF
+	CALL	LC0372
+	OR	A
+	JR	NZ,LC01C5
+	PUSH	DE
+	CALL	LC03D9
+	LD	HL,1
+	ADD	HL,DE
+	RES	7,(HL)
+	LD	C,1EH
+	CALL	XCNTRY	; recursive C-function entry
+	POP	DE
+	OR	A
+	JR	NZ,LC01C9
+	PUSH	DE
+	CALL	LC03D9
+	LD	C,13H
+	CALL	XCNTRY	; recursive C-function entry
+	POP	DE
+	OR	A
+	JR	Z,LC01C9
+LC01C5:	LD	(IX+51),0FFH
+LC01C9:	JP	LC037D
+
+;------------------------------------------------------------
+;  URQFCN - C-function 137: read queue.
+;------------------------------------------------------------
+URQFCN::	CALL	GETDMA	; get DMA address
+	PUSH	HL
+	LD	A,(IX+92)
+	PUSH	AF
+	RES	0,(IX+92)
+LC01D8:	CALL	LC0321
+	OR	A
+	JR	NZ,LC01F6
+	LD	HL,0032H
+	ADD	HL,DE
+	CALL	SETDMA	; set DMA address
+	CALL	LC023D
+	OR	A
+	JR	Z,LC01FA
+	CALL	LC0341
+	LD	HL,(QUEDLY)
+	CALL	DELAY	; delay process
+	JR	LC01D8
+LC01F6:	LD	(IX+51),0FFH
+LC01FA:	CALL	LC0341
+	POP	AF
+	BIT	0,A
+	JR	Z,LC0206
+	SET	0,(IX+92)
+LC0206:	POP	HL
+	JP	SETDMA	; set DMA address
+
+;------------------------------------------------------------
+;  CRQFCN - C-function 138: conditional read queue.
+;------------------------------------------------------------
+CRQFCN::	CALL	GETDMA	; get DMA address
+	PUSH	HL
+	LD	A,(IX+92)
+	PUSH	AF
+	RES	0,(IX+92)
+	CALL	LC0321
+	OR	A
+	JR	NZ,LC0229
+	LD	HL,0032H
+	ADD	HL,DE
+	CALL	SETDMA	; set DMA address
+	CALL	LC023D
+	OR	A
+	JR	Z,LC022D
+LC0229:	LD	(IX+51),0FFH
+LC022D:	CALL	LC0341
+	POP	AF
+	BIT	0,A
+	JR	Z,LC0239
+	SET	0,(IX+92)
+LC0239:	POP	HL
+	JP	SETDMA	; set DMA address
+LC023D:	CALL	GETDER	; get process error/delay record
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+LC0246:	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	CALL	LC03D9
+	LD	C,14H
+	CALL	XCNTRY	; recursive C-function entry
+	POP	HL
+	POP	DE
+	POP	BC
+	OR	A
+	RET	NZ
+	LD	A,B
+	OR	C
+	RET	Z
+	PUSH	DE
+	PUSH	BC
+	EX	DE,HL
+	LD	BC,0032H
+	ADD	HL,BC
+	LD	B,80H
+LC0262:	LD	A,(HL)
+	INC	HL
+	LD	(DE),A
+	INC	DE
+	EX	(SP),HL
+	DEC	HL
+	LD	A,H
+	OR	L
+	EX	(SP),HL
+	JR	Z,LC026F
+	DJNZ	LC0262
+LC026F:	EX	DE,HL
+	POP	BC
+	POP	DE
+	JR	NZ,LC0246
+	RET
+
+;------------------------------------------------------------
+;  UWQFCN - C-function 139: write queue.
+;------------------------------------------------------------
+UWQFCN::	CALL	GETDMA	; get DMA address
+	PUSH	HL
+	LD	A,(IX+92)
+	PUSH	AF
+	RES	0,(IX+92)
+LC0281:	CALL	LC0321
+	OR	A
+	JR	NZ,LC029F
+	LD	HL,0032H
+	ADD	HL,DE
+	CALL	SETDMA	; set DMA address
+	CALL	LC02E6
+	OR	A
+	JR	Z,LC02A3
+	CALL	LC0341
+	LD	HL,(QUEDLY)
+	CALL	DELAY	; delay process
+	JR	LC0281
+LC029F:	LD	(IX+51),0FFH
+LC02A3:	CALL	LC0341
+	POP	AF
+	BIT	0,A
+	JR	Z,LC02AF
+	SET	0,(IX+92)
+LC02AF:	POP	HL
+	JP	SETDMA	; set DMA address
+
+;------------------------------------------------------------
+;  CWQFCN - C-function 140: conditional write queue.
+;------------------------------------------------------------
+CWQFCN::	CALL	GETDMA	; get DMA address
+	PUSH	HL
+	LD	A,(IX+92)
+	PUSH	AF
+	RES	0,(IX+92)
+	CALL	LC0321
+	OR	A
+	JR	NZ,LC02D2
+	LD	HL,0032H
+	ADD	HL,DE
+	CALL	SETDMA	; set DMA address
+	CALL	LC02E6
+	OR	A
+	JR	Z,LC02D6
+LC02D2:	LD	(IX+51),0FFH
+LC02D6:	CALL	LC0341
+	POP	AF
+	BIT	0,A
+	JR	Z,LC02E2
+	SET	0,(IX+92)
+LC02E2:	POP	HL
+	JP	SETDMA	; set DMA address
+LC02E6:	CALL	GETDER	; get process error/delay record
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+	LD	A,B
+	OR	C
+	JR	Z,LC030C
+LC02F3:	PUSH	DE
+	PUSH	BC
+	EX	DE,HL
+	LD	BC,0032H
+	ADD	HL,BC
+	EX	DE,HL
+	LD	B,80H
+LC02FD:	LD	A,(HL)
+	INC	HL
+	LD	(DE),A
+	INC	DE
+	EX	(SP),HL
+	DEC	HL
+	LD	A,H
+	OR	L
+	EX	(SP),HL
+	JR	Z,LC030A
+	DJNZ	LC02FD
+LC030A:	POP	BC
+	POP	DE
+LC030C:	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	CALL	LC03D9
+	LD	C,15H
+	CALL	XCNTRY	; recursive C-function entry
+	POP	HL
+	POP	DE
+	POP	BC
+	OR	A
+	RET	NZ
+	LD	A,B
+	OR	C
+	JR	NZ,LC02F3
+	RET
+LC0321:	POP	BC
+	LD	A,(IX+93)
+	PUSH	AF
+	PUSH	BC
+	SET	6,(IX+93)
+	CALL	LC03DF
+	PUSH	DE
+	CALL	LC034F
+	LD	C,2AH
+	CALL	XCNTRY	; recursive C-function entry
+	POP	DE
+	LD	HL,000CH
+	ADD	HL,DE
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	OR	A
+	RET
+LC0341:	CALL	LC034F
+	LD	C,2BH
+	CALL	XCNTRY	; recursive C-function entry
+	POP	HL
+	POP	AF
+	LD	(IX+93),A
+	JP	(HL)
+LC034F:	CALL	LC03D9
+	LD	HL,0021H
+	ADD	HL,DE
+	LD	(HL),0FFH
+	INC	HL
+	LD	(HL),0FFH
+	INC	HL
+	LD	(HL),0FFH
+	RET
+
+;------------------------------------------------------------
+;  CLSAQP - Close all queues of process.
+;------------------------------------------------------------
+CLSAQP::	LD	DE,(LD0003)
+	LD	HL,LD0003
+	OR	A
+	SBC	HL,DE
+	RET	Z
+	CALL	LC0372
+	CALL	LC037D
+	JR	CLSAQP
+LC0372:	PUSH	DE
+	CALL	LC03D9
+	LD	C,10H
+	CALL	XCNTRY	; recursive C-function entry
+	POP	DE
+	RET
+LC037D:	LD	A,D
+	OR	E
+	RET	Z
+	EX	DE,HL
+	CALL	UNLINK	; unlink poll routine
+	EX	DE,HL
+	JP	DEALOC	; free memory block
+LC0388:	LD	A,(QUEDRV)
+	CP	0FFH
+	JR	NZ,LC0392
+	LD	A,(SYSDSK)
+LC0392:	AND	0FH
+	INC	A
+	LD	(DE),A
+	INC	DE
+	LD	B,8
+LC0399:	LD	A,(HL)
+	INC	HL
+	AND	7FH
+	CALL	UPRCAS
+	LD	(DE),A
+	INC	DE
+	DJNZ	LC0399
+	EX	DE,HL
+	LD	(HL),51H
+	INC	HL
+	LD	(HL),55H
+	INC	HL
+	LD	(HL),45H
+	INC	HL
+	LD	(HL),0
+	RET
+LC03B1:	LD	DE,(LD0003)
+	PUSH	HL
+LC03B6:	LD	HL,LD0003
+	XOR	A
+	SBC	HL,DE
+	POP	HL
+	RET	Z
+	PUSH	HL
+	PUSH	DE
+	INC	DE
+	INC	DE
+	INC	DE
+	INC	DE
+	LD	B,8
+LC03C6:	LD	A,(DE)
+	INC	DE
+	CP	(HL)
+	INC	HL
+	JR	NZ,LC03CE
+	DJNZ	LC03C6
+LC03CE:	POP	HL
+	POP	DE
+	LD	A,0FFH
+	RET	Z
+	PUSH	DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	JR	LC03B6
+LC03D9:	LD	HL,000EH
+	ADD	HL,DE
+	EX	DE,HL
+	RET
+LC03DF:	CALL	GETDER	; get process error/delay record
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	RET
+
+	END

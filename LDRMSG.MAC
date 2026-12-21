@@ -1,0 +1,107 @@
+;======================================================================
+;  LDRMSG - Loader messages
+;======================================================================
+;  Text of the OSLOAD error and status messages MSG001..MSG012, each
+;  terminated by a byte with bit 7 set, printed through LDRDMS.
+;
+;  Reconstructed from LDRMSG.REL; descriptions are drawn from the TurboDOS 1.4
+;  Implementor's/Programmer's Guides and from code reading (inferred where noted).
+;======================================================================
+
+	.Z80
+	TITLE	LDRMSG
+	NAME	('LDRMSG')
+	PUBLIC	?ORIG?,?UNIT?,MSG001,MSG002,MSG003,MSG004
+	PUBLIC	MSG005,MSG006,MSG007,MSG008,MSG009,MSG010
+	PUBLIC	MSG011,MSG012
+	EXTRN	LDRDMS
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	CSEG
+
+;------------------------------------------------------------
+;  MSG001 - Loader message 1.
+;------------------------------------------------------------
+MSG001::	CALL	LDRDMS	; loader: print inline message
+	DB	'Fatal error loading O/S: <CR> to retry',' '+80H
+	RET
+
+;------------------------------------------------------------
+;  MSG002 - Loader message 2.
+;------------------------------------------------------------
+MSG002::	CALL	LDRDMS	; loader: print inline message
+	DB	' not foun','d'+80H
+	RET
+
+;------------------------------------------------------------
+;  MSG003 - Loader message 3.
+;------------------------------------------------------------
+MSG003::	CALL	LDRDMS	; loader: print inline message
+	DB	'Testing',' '+80H
+	RET
+
+;------------------------------------------------------------
+;  MSG004 - Loader message 4.
+;------------------------------------------------------------
+MSG004::	CALL	LDRDMS	; loader: print inline message
+	DB	'K of memor','y'+80H
+	RET
+
+;------------------------------------------------------------
+;  MSG005 - Loader message 5.
+;------------------------------------------------------------
+MSG005::	CALL	LDRDMS	; loader: print inline message
+	DB	'no error','s'+80H
+	RET
+
+;------------------------------------------------------------
+;  MSG006 - Loader message 6.
+;------------------------------------------------------------
+MSG006::	CALL	LDRDMS	; loader: print inline message
+	DB	'Bad Memory @',' '+80H
+	RET
+
+;------------------------------------------------------------
+;  MSG007 - Loader message 7.
+;------------------------------------------------------------
+MSG007::	CALL	LDRDMS	; loader: print inline message
+	DB	' loading from',' '+80H
+	RET
+
+;------------------------------------------------------------
+;  MSG008 - Loader message 8.
+;------------------------------------------------------------
+MSG008::	CALL	LDRDMS	; loader: print inline message
+	DB	' to',' '+80H
+	RET
+
+;------------------------------------------------------------
+;  MSG009 - Loader message 9.
+;------------------------------------------------------------
+MSG009::	CALL	LDRDMS	; loader: print inline message
+	DB	', size',' '+80H
+	RET
+
+;------------------------------------------------------------
+;  MSG010 - Loader message 10.
+;------------------------------------------------------------
+MSG010::	CALL	LDRDMS	; loader: print inline message
+	DB	', unexpected end-of-fil','e'+80H
+	RET
+
+;------------------------------------------------------------
+;  MSG011 - Loader message 11.
+;------------------------------------------------------------
+MSG011::	CALL	LDRDMS	; loader: print inline message
+	DB	', not enough memor','y'+80H
+	RET
+
+;------------------------------------------------------------
+;  MSG012 - Loader message 12.
+;------------------------------------------------------------
+MSG012::	CALL	LDRDMS	; loader: print inline message
+	DB	', bad memor','y'+80H
+	RET
+
+	END

@@ -1,0 +1,68 @@
+;======================================================================
+;  SUBMIT - CP/M SUBMIT emulation
+;======================================================================
+;  Emulates processing of $$$.SUB files: SUBFN holds the FCB for '$$$
+;  SUB'; SUBMIT opens it, reads the last record and feeds the command
+;  to the console input.
+;
+;  Reconstructed from SUBMIT.REL; descriptions are drawn from the TurboDOS 1.4
+;  Implementor's/Programmer's Guides and from code reading (inferred where noted).
+;======================================================================
+
+	.Z80
+	TITLE	SUBMIT
+	NAME	('SUBMIT')
+	PUBLIC	?ORIG?,?UNIT?,SUBFN,SUBMIT
+	EXTRN	CINTRY
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+
+;------------------------------------------------------------
+;  SUBFN - FCB for $$$.SUB.
+;------------------------------------------------------------
+SUBFN::	DB	00H
+	DB	'$$$     SUB'
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H
+LD0020:	DB	00H,00H,00H,00H
+	CSEG
+
+;------------------------------------------------------------
+;  SUBMIT - SUBMIT emulation entry.
+;------------------------------------------------------------
+SUBMIT::	LD	DE,SUBFN
+	LD	C,0FH
+	CALL	LC0047
+	INC	A
+	RET	Z
+	RES	0,(IX+92)
+	XOR	A
+	LD	(LD0020),A
+	LD	DE,0080H
+	LD	C,1AH
+	CALL	LC0047
+LC001A:	LD	DE,SUBFN
+	LD	C,14H
+	CALL	LC0047
+	OR	A
+	JR	NZ,LC0030
+	LD	DE,0080H
+	LD	C,12H
+	XOR	A
+	CALL	CINTRY
+	JR	LC001A
+LC0030:	LD	DE,SUBFN
+	LD	C,10H
+	CALL	LC0047
+	LD	DE,SUBFN
+	LD	C,13H
+	CALL	LC0047
+	SET	0,(IX+92)
+	LD	A,0FFH
+	RET
+LC0047:	LD	A,0FFH
+	JP	CINTRY
+
+	END

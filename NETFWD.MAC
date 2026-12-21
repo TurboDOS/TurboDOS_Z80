@@ -1,0 +1,193 @@
+;======================================================================
+;  NETFWD - Network message forwarding
+;======================================================================
+;  Manages forwarding of network messages: NETFWD handles forwarding
+;  sub-requests and FWDREQ re-addresses a request to the next processor
+;  using the forwarding table. Requires NETREQ and NETSVC.
+;
+;  Reconstructed from NETFWD.REL; descriptions are drawn from the TurboDOS 1.4
+;  Implementor's/Programmer's Guides and from code reading (inferred where noted).
+;======================================================================
+
+	.Z80
+	TITLE	NETFWD
+	NAME	('NETFWD')
+	PUBLIC	?ORIG?,?UNIT?,NETFWD,FWDREQ
+	EXTRN	ALOCMB,DEALMB,DEXLAT,DSKAST,GETDER,GETNMB
+	EXTRN	GETREP,REQERR,RRRMSG,SETIDS,SNDREP,SNDREQ
+	EXTRN	SVCERR,SVCOSC,XCHGSD
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	CSEG
+
+;------------------------------------------------------------
+;  NETFWD - Handle forwarded network message.
+;------------------------------------------------------------
+NETFWD::	LD	A,(IX+48)
+	DEC	A
+	JR	Z,LC0053
+	DEC	A
+	JR	Z,LC0064
+	CALL	ALOCMB	; allocate message buffer
+	PUSH	IY
+	PUSH	HL
+	POP	IY
+	LD	BC,4
+	ADD	HL,BC
+	EX	DE,HL
+	CALL	GETDER	; get process error/delay record
+	ADD	HL,BC
+	LD	C,(HL)
+	LDIR
+	CALL	SETIDS	; set source/dest ids
+	PUSH	IY
+	POP	DE
+	POP	IY
+	OR	A
+	JR	NZ,LC004B
+	LD	(IX+36),L
+	LD	(IX+37),H
+	LD	(IX+38),C
+	LD	(IX+39),B
+	PUSH	DE
+	CALL	SNDREQ	; send network request
+	POP	DE
+	OR	A
+	JP	NZ,REQERR	; request error exit
+	CALL	GETDER	; get process error/delay record
+	LD	BC,000EH
+	ADD	HL,BC
+	BIT	2,(HL)
+	CALL	NZ,DEALMB	; free message buffer
+	SCF
+	RET
+LC004B:	CALL	DEALMB	; free message buffer
+	LD	A,0FFH
+	JP	REQERR	; request error exit
+LC0053:	LD	L,(IX+36)
+	LD	H,(IX+37)
+	LD	E,(IX+38)
+	LD	D,(IX+39)
+	CALL	GETREP	; get reply
+	JR	LC006D
+LC0064:	LD	L,(IX+40)
+	LD	H,(IX+41)
+	CALL	GETNMB	; get network message buffer
+LC006D:	OR	A
+	JP	NZ,REQERR	; request error exit
+	LD	(IX+40),E
+	LD	(IX+41),D
+	PUSH	HL
+	LD	BC,4
+	ADD	HL,BC
+	EX	DE,HL
+	CALL	GETDER	; get process error/delay record
+	ADD	HL,BC
+	LD	A,(DE)
+	LD	(HL),A
+	LD	C,A
+	PUSH	BC
+	LD	BC,000AH
+	ADD	HL,BC
+	EX	DE,HL
+	ADD	HL,BC
+	EX	(SP),HL
+	OR	A
+	SBC	HL,BC
+	EX	(SP),HL
+	POP	BC
+	LDIR
+	POP	DE
+	CALL	DEALMB	; free message buffer
+	SCF
+	RET
+
+;------------------------------------------------------------
+;  FWDREQ - Forward request to next processor.
+;------------------------------------------------------------
+FWDREQ::	RES	4,(IX+92)
+LC009D:	LD	L,(IY+5)
+	LD	H,(IY+6)
+	LD	(IX+95),L
+	LD	(IX+96),H
+	BIT	2,(IX+91)
+	JR	Z,LC00D1
+	LD	A,(IY+23)
+	CP	3FH
+	JR	Z,LC00D1
+	DEC	A
+	LD	C,A
+	LD	B,0
+	LD	HL,DSKAST
+	ADD	HL,BC
+	ADD	HL,BC
+	ADD	HL,BC
+	LD	A,(HL)
+	INC	HL
+	AND	0FH
+	INC	A
+	LD	(IY+23),A
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	(IX+95),C
+	LD	(IX+96),B
+LC00D1:	PUSH	DE
+	PUSH	IY
+	POP	DE
+	LD	B,0
+	LD	C,40H
+	CALL	SVCOSC
+	POP	HL
+	OR	A
+	JR	NZ,LC013E
+	BIT	2,(IY+14)
+	JR	Z,LC00FA
+	PUSH	HL
+	PUSH	IY
+	POP	DE
+	CALL	DEALMB	; free message buffer
+	POP	HL
+	CALL	RRRMSG
+	OR	A
+	JP	NZ,SVCERR
+	PUSH	HL
+	POP	IY
+	JR	LC009D
+LC00FA:	LD	B,1
+LC00FC:	PUSH	IY
+	POP	DE
+	LD	C,40H
+	CALL	SVCOSC
+	OR	A
+	JR	NZ,LC013E
+	BIT	2,(IX+91)
+	JR	Z,LC0125
+	LD	A,(IY+23)
+	CP	3FH
+	JR	Z,LC0125
+	DEC	A
+	LD	C,A
+	LD	E,(IX+95)
+	LD	D,(IX+96)
+	CALL	DEXLAT
+	INC	A
+	JR	Z,LC0125
+	LD	(IY+23),A
+LC0125:	BIT	2,(IY+14)
+	RET	Z
+	CALL	XCHGSD
+	PUSH	IY
+	POP	DE
+	CALL	SNDREP	; send network reply
+	OR	A
+	JP	NZ,SVCERR
+	CALL	XCHGSD
+	LD	B,2
+	JR	LC00FC
+LC013E:	LD	(IY+15),A
+	LD	(IY+20),A
+	RET
+
+	END

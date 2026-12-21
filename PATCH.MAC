@@ -1,0 +1,31 @@
+;======================================================================
+;  PATCH - Patch area
+;======================================================================
+;  128-byte zero-filled area reserved for site patches.
+;
+;  Reconstructed from PATCH.REL; descriptions are drawn from the TurboDOS 1.4
+;  Implementor's/Programmer's Guides and from code reading (inferred where noted).
+;======================================================================
+
+	.Z80
+	TITLE	PATCH
+	NAME	('PATCH')
+	PUBLIC	?ORIG?,?UNIT?,PATCH
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	CSEG
+
+;------------------------------------------------------------
+;  PATCH - Patch area.
+;------------------------------------------------------------
+PATCH::	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+
+	END

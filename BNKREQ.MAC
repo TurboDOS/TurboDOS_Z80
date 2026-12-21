@@ -1,0 +1,220 @@
+;======================================================================
+;  BNKREQ - Network program/record transfer, banked variant
+;======================================================================
+;  Banked-memory alternative to NETLOD: builds network request messages
+;  for program load and random-file read/write (NETRDF/NETWRF) using
+;  the bank-aware DMA routines GETBDA/SETBDA/GETBMC.
+;
+;  Reconstructed from BNKREQ.REL; descriptions are drawn from the TurboDOS 1.4
+;  Implementor's/Programmer's Guides and from code reading (inferred where noted).
+;======================================================================
+
+	.Z80
+	TITLE	BNKREQ
+	NAME	('BNKREQ')
+	PUBLIC	?ORIG?,?UNIT?,NETLOD,NETRDF,NETWRF
+	EXTRN	ALOCMB,CHKDMA,DMBCOM,GETBDA,GETBMC,GETCRA
+	EXTRN	GETFXA,GETNMB,GETREP,INCRRN,MOVDMA,PRCREP
+	EXTRN	PRCREQ,RESRRN,SAVRRN,SETBDA,SNDREQ
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	CSEG
+
+;------------------------------------------------------------
+;  NETLOD - Send network program-load request.
+;------------------------------------------------------------
+NETLOD::	CALL	ALOCMB	; allocate message buffer
+	PUSH	IY
+	PUSH	HL
+	POP	IY
+	CALL	PRCREQ	; process request message
+	OR	A
+	JR	NZ,LC0063
+	PUSH	IY
+	POP	DE
+	POP	IY
+	PUSH	HL
+	PUSH	BC
+	CALL	SNDREQ	; send network request
+	POP	DE
+	POP	HL
+	OR	A
+	JR	NZ,LC0068
+	CALL	GETREP	; get reply
+LC0020:	OR	A
+	JR	NZ,LC0068
+	PUSH	IY
+	PUSH	HL
+	POP	IY
+	PUSH	DE
+	LD	A,(IX+46)
+	OR	A
+	JR	NZ,LC0051
+	BIT	6,(IY+14)
+	JR	Z,LC0041
+	CALL	CHKDMA	; check DMA area
+	JR	NC,LC0041
+	LD	(IY+15),A
+	RES	6,(IY+14)
+LC0041:	CALL	PRCREP	; process reply message
+	BIT	6,(IY+14)
+	JR	Z,LC0051
+	XOR	A
+	CALL	MOVDMA	; move data to/from DMA area
+	CALL	SETBDA	; set bank DMA address
+LC0051:	BIT	2,(IY+14)
+	PUSH	AF
+	CALL	DMBCOM
+	POP	AF
+	POP	HL
+	POP	IY
+	RET	Z
+	CALL	GETNMB	; get network message buffer
+	JR	LC0020
+LC0063:	CALL	DMBCOM
+	POP	IY
+LC0068:	LD	(IX+46),0FFH
+	RET
+
+;------------------------------------------------------------
+;  NETRDF - Network read file record(s).
+;------------------------------------------------------------
+NETRDF::	CALL	GETBDA	; get bank DMA address
+	PUSH	DE
+	CALL	ALOCMB	; allocate message buffer
+	PUSH	IY
+	PUSH	HL
+	POP	IY
+	CALL	GETBMC	; get bank multi-sector count
+	LD	(IX+48),A
+	CALL	PRCREQ	; process request message
+	OR	A
+	JR	NZ,LC00C3
+	PUSH	IY
+	POP	DE
+	POP	IY
+	PUSH	HL
+	PUSH	BC
+	CALL	SNDREQ	; send network request
+	POP	DE
+	POP	HL
+	OR	A
+	JR	NZ,LC00C8
+	CALL	GETREP	; get reply
+LC0097:	OR	A
+	JR	NZ,LC00C8
+	PUSH	IY
+	PUSH	HL
+	POP	IY
+	PUSH	DE
+	CALL	PRCREP	; process reply message
+	BIT	6,(IY+14)
+	JR	Z,LC00B0
+	XOR	A
+	CALL	MOVDMA	; move data to/from DMA area
+	CALL	SETBDA	; set bank DMA address
+LC00B0:	BIT	2,(IY+14)
+	PUSH	AF
+	CALL	DMBCOM
+	POP	AF
+	POP	HL
+	POP	IY
+	JR	Z,LC00CC
+	CALL	GETNMB	; get network message buffer
+	JR	LC0097
+LC00C3:	CALL	DMBCOM
+	POP	IY
+LC00C8:	LD	(IX+51),0FFH
+LC00CC:	POP	DE
+	JP	SETBDA	; set bank DMA address
+
+;------------------------------------------------------------
+;  NETWRF - Network write file record(s).
+;------------------------------------------------------------
+NETWRF::	CALL	GETBDA	; get bank DMA address
+	PUSH	DE
+	LD	A,(IX+47)
+	CP	22H
+	CALL	Z,SAVRRN	; save random record number
+	CALL	ALOCMB	; allocate message buffer
+	PUSH	IY
+	PUSH	HL
+	POP	IY
+	CALL	GETBMC	; get bank multi-sector count
+	LD	B,A
+	INC	B
+LC00E9:	PUSH	BC
+	LD	A,0FFH
+	CALL	MOVDMA	; move data to/from DMA area
+	PUSH	DE
+	CALL	PRCREQ	; process request message
+	POP	DE
+	OR	A
+	JR	NZ,LC0155
+	PUSH	HL
+	CALL	SETBDA	; set bank DMA address
+	POP	HL
+	SET	2,(IY+14)
+	POP	DE
+	PUSH	DE
+	DEC	D
+	JR	NZ,LC0109
+	RES	2,(IY+14)
+LC0109:	PUSH	IY
+	POP	DE
+	PUSH	HL
+	PUSH	BC
+	CALL	SNDREQ	; send network request
+	POP	DE
+	POP	HL
+	POP	BC
+	OR	A
+	JR	NZ,LC0150
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	A,(IX+47)
+	CP	22H
+	JR	Z,LC013A
+	CALL	GETCRA	; get current record address
+	LD	A,(HL)
+	INC	A
+	AND	7FH
+	LD	(HL),A
+	JR	NZ,LC013D
+	CALL	GETFXA	; get FCB extension address
+	LD	A,(HL)
+	INC	A
+	AND	1FH
+	LD	(HL),A
+	JR	NZ,LC013D
+	INC	HL
+	INC	HL
+	INC	(HL)
+	JR	LC013D
+LC013A:	CALL	INCRRN	; increment random record number
+LC013D:	POP	HL
+	POP	DE
+	POP	BC
+	DJNZ	LC00E9
+	CALL	GETREP	; get reply
+	OR	A
+	JR	NZ,LC0150
+	PUSH	HL
+	POP	IY
+	CALL	PRCREP	; process reply message
+	JR	LC0159
+LC0150:	LD	(IX+51),A
+	JR	LC015C
+LC0155:	LD	(IX+51),A
+	POP	BC
+LC0159:	CALL	DMBCOM
+LC015C:	POP	IY
+	LD	A,(IX+47)
+	CP	22H
+	CALL	Z,RESRRN	; restore random record number
+	POP	DE
+	JP	SETBDA	; set bank DMA address
+
+	END

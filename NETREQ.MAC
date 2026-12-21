@@ -1,0 +1,824 @@
+;======================================================================
+;  NETREQ - Network request manager
+;======================================================================
+;  Issues network request messages for all functions not processed
+;  locally: builds the request from MSGFMT tables (PRCREQ), sends it
+;  (SNDREQ), receives and decodes the reply (PRCREP/GETREP), and maps
+;  errors (REQERR). Also holds the helpers SETIDS, GETNMB and DMBCOM.
+;
+;  Reconstructed from NETREQ.REL; descriptions are drawn from the TurboDOS 1.4
+;  Implementor's/Programmer's Guides and from code reading (inferred where noted).
+;======================================================================
+
+	.Z80
+	TITLE	NETREQ
+	NAME	('NETREQ')
+	PUBLIC	?ORIG?,?UNIT?,NETREQ,REQERR,PRCREQ,PRCREP
+	PUBLIC	SETIDS,GETNMB,GETREP,DMBCOM
+	EXTRN	?BEND?,ALLOC,ALOCMB,BUFMGR,CKTAST,CP1FMT
+	EXTRN	DEALMB,DEALOC,DEFDID,DEXLAT,DSKAST,DSKERR
+	EXTRN	ERRXIT,EXITL,FWDTBL,GET78F,GETDER,GETDMA
+	EXTRN	GETFA,GETFD,GETHLR,GETRCA,GETS2A,NETFWD
+	EXTRN	NETLOD,NETRDF,NETWRF,NMBCKT,PTRAST,QUEAST
+	EXTRN	RCFCN,RCVREP,RETHLR,ROSFCN,RRRMSG,RTCSEC
+	EXTRN	SET78F,SNDREP,SNDREQ,TDXFMT,TSTUND,XCHGSD
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	CSEG
+
+;------------------------------------------------------------
+;  NETREQ - Network request entry.
+;------------------------------------------------------------
+NETREQ::	LD	A,(IX+47)
+	BIT	4,(IX+92)
+	JR	NZ,LC0015
+	CP	40H
+	JP	Z,NETFWD
+	LD	HL,LC0310
+	CP	32H
+	JR	LC001A
+LC0015:	LD	HL,LC02B8
+	CP	2CH
+LC001A:	RET	NC
+	LD	C,A
+	LD	B,0
+	ADD	HL,BC
+	ADD	HL,BC
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	A,D
+	OR	E
+	RET	Z
+	LD	HL,(DEFDID)
+	CALL	LC061F
+	SET	2,(IX+91)
+	LD	A,D
+	OR	A
+	JR	Z,LC003F
+	LD	HL,LC003A
+	PUSH	HL
+	EX	DE,HL
+	JP	(HL)
+LC003A:	OR	A
+	RET	Z
+	SCF
+	DEC	A
+	RET	Z
+LC003F:	CALL	LC004F
+	OR	A
+	JR	NZ,REQERR
+	SCF
+	RET
+
+;------------------------------------------------------------
+;  REQERR - Request error handling.
+;------------------------------------------------------------
+REQERR::	LD	(IX+46),A
+	LD	(IX+51),A
+	SCF
+	RET
+LC004F:	CALL	ALOCMB	; allocate message buffer
+	PUSH	IY
+	PUSH	HL
+	POP	IY
+	CALL	PRCREQ	; process request message
+	OR	A
+	JR	NZ,LC0079
+	PUSH	IY
+	POP	DE
+	POP	IY
+	PUSH	HL
+	PUSH	BC
+	CALL	SNDREQ	; send network request
+	POP	DE
+	POP	HL
+	OR	A
+	RET	NZ
+	CALL	GETREP	; get reply
+	OR	A
+	RET	NZ
+	PUSH	IY
+	PUSH	HL
+	POP	IY
+	CALL	PRCREP	; process reply message
+	XOR	A
+LC0079:	PUSH	AF
+	CALL	DMBCOM
+	POP	AF
+	POP	IY
+	RET
+
+;------------------------------------------------------------
+;  PRCREQ - Build request message.
+;------------------------------------------------------------
+PRCREQ::	LD	A,(IX+47)
+	BIT	4,(IX+92)
+	JR	Z,LC008F
+	LD	HL,CP1FMT
+	JR	LC0092
+LC008F:	LD	HL,TDXFMT
+LC0092:	LD	C,A
+	LD	B,0
+	ADD	HL,BC
+	LD	A,(HL)
+	LD	(IY+14),A
+	PUSH	IY
+	POP	DE
+	LD	HL,000FH
+	ADD	HL,DE
+	EX	DE,HL
+	PUSH	IX
+	POP	HL
+	LD	BC,002EH
+	ADD	HL,BC
+	LD	BC,7
+	LDIR
+	LD	A,(IX+64)
+	BIT	5,(IX+92)
+	JR	Z,LC00C1
+	SET	7,A
+	BIT	7,(IX+92)
+	JR	Z,LC00C1
+	SET	6,A
+LC00C1:	BIT	4,(IX+92)
+	JR	NZ,LC00C9
+	SET	5,A
+LC00C9:	LD	(DE),A
+	INC	DE
+	LD	(IY+4),13H
+	BIT	3,(IY+14)
+	JR	Z,LC00F8
+	CALL	GETFA	; get FCB address
+	LD	A,(HL)
+	INC	HL
+	AND	7FH
+	CP	3FH
+	JR	Z,LC00E4
+	LD	A,(IX+35)
+	INC	A
+LC00E4:	LD	(DE),A
+	INC	DE
+	LD	BC,0023H
+	LDIR
+	LD	A,(IX+93)
+	LD	(DE),A
+	INC	DE
+	LD	A,(IY+4)
+	ADD	A,25H
+	LD	(IY+4),A
+LC00F8:	BIT	4,(IY+14)
+	JR	Z,LC010E
+	CALL	GETDMA	; get DMA address
+	LD	BC,0080H
+	LDIR
+	LD	A,(IY+4)
+	ADD	A,80H
+	LD	(IY+4),A
+LC010E:	BIT	4,(IX+92)
+	JR	NZ,LC011E
+	LD	A,(IX+47)
+	OR	A
+	JR	NZ,LC011E
+	SET	1,(IY+14)
+LC011E:	JR	SETIDS
+
+;------------------------------------------------------------
+;  PRCREP - Decode reply message.
+;------------------------------------------------------------
+PRCREP::	PUSH	IY
+	POP	HL
+	LD	BC,000FH
+	ADD	HL,BC
+	EX	DE,HL
+	CALL	GETFA	; get FCB address
+	PUSH	HL
+	PUSH	IX
+	POP	HL
+	LD	BC,002EH
+	ADD	HL,BC
+	EX	DE,HL
+	LD	BC,7
+	LDIR
+	INC	HL
+	POP	DE
+	BIT	5,(IY+14)
+	JR	Z,LC014F
+	LD	(IX+49),E
+	LD	(IX+50),D
+	INC	HL
+	INC	DE
+	LD	BC,0023H
+	LDIR
+	INC	HL
+LC014F:	BIT	6,(IY+14)
+	JR	Z,LC0160
+	LD	E,(IX+62)
+	LD	D,(IX+63)
+	LD	BC,0080H
+	LDIR
+LC0160:	RET
+
+;------------------------------------------------------------
+;  SETIDS - Set message ids.
+;------------------------------------------------------------
+SETIDS::	CALL	LC0618
+	LD	(IY+5),L
+	LD	(IY+6),H
+	CALL	LC05D8
+	OR	A
+	RET	NZ
+	LD	E,(IY+8)
+	LD	D,(IY+9)
+	LD	C,(IX+45)
+	LD	(IY+7),C
+	XOR	A
+	BIT	1,(IX+92)
+	JR	Z,LC018E
+	LD	E,(IX+99)
+	LD	D,(IX+100)
+	LD	C,(IX+101)
+	LD	A,(IX+102)
+LC018E:	LD	(IY+10),E
+	LD	(IY+11),D
+	LD	(IY+12),C
+	LD	(IY+13),A
+	BIT	5,(IY+22)
+	JR	Z,LC01B6
+	LD	A,(IY+16)
+	OR	A
+	JP	Z,LC0228
+	CP	17H
+	JP	Z,LC0228
+	CP	18H
+	JP	Z,LC0228
+	CP	21H
+	JP	Z,LC0228
+LC01B6:	CALL	LC0610
+LC01B9:	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	A,D
+	OR	E
+	JR	Z,LC01F0
+	PUSH	DE
+	EX	DE,HL
+	INC	HL
+	INC	HL
+	LD	A,(IY+5)
+	CP	(HL)
+	JR	NZ,LC01EB
+	INC	HL
+	LD	A,(IY+6)
+	CP	(HL)
+	JR	NZ,LC01EB
+	INC	HL
+	LD	A,(IY+10)
+	CP	(HL)
+	JR	NZ,LC01EB
+	INC	HL
+	LD	A,(IY+11)
+	CP	(HL)
+	JR	NZ,LC01EB
+	INC	HL
+	LD	A,(IY+12)
+	CP	(HL)
+	JR	NZ,LC01EB
+	INC	HL
+	LD	A,(IY+13)
+	CP	(HL)
+LC01EB:	POP	HL
+	JR	NZ,LC01B9
+	JR	LC0228
+LC01F0:	LD	HL,8
+	CALL	ALLOC	; allocate memory block
+	OR	A
+	RET	NZ
+	EX	DE,HL
+	CALL	LC0610
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	(HL),D
+	DEC	HL
+	LD	(HL),E
+	EX	DE,HL
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	INC	HL
+	LD	A,(IY+5)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IY+6)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IY+10)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IY+11)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IY+12)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IY+13)
+	LD	(HL),A
+	SET	0,(IY+14)
+LC0228:	LD	L,(IY+8)
+	LD	H,(IY+9)
+	LD	C,(IY+5)
+	LD	B,(IY+6)
+	XOR	A
+	RET
+
+;------------------------------------------------------------
+;  GETNMB - Get message buffer.
+;------------------------------------------------------------
+GETNMB::	CALL	RRRMSG
+	JR	LC0241
+
+;------------------------------------------------------------
+;  GETREP - Await reply.
+;------------------------------------------------------------
+GETREP::	LD	C,(IX+45)
+	CALL	RCVREP
+LC0241:	OR	A
+	RET	NZ
+	PUSH	IY
+	PUSH	HL
+	POP	IY
+	LD	A,(IY+4)
+	CP	0BH
+	JR	Z,LC02AA
+	CP	14H
+	JR	NZ,LC02A6
+	LD	BC,000FH
+	ADD	HL,BC
+	PUSH	IX
+	POP	DE
+	LD	BC,8
+	LDIR
+	LD	A,(HL)
+	LD	(IY+7),A
+	LD	E,(IY+8)
+	LD	D,(IY+9)
+	BIT	2,(IX+91)
+	JR	NZ,LC0272
+	LD	DE,0FFFFH
+LC0272:	LD	A,(IX+1)
+	EX	(SP),IY
+	CALL	DSKERR
+	EX	(SP),IY
+	LD	(IY+15),A
+	CALL	XCHGSD
+	LD	(IY+4),0CH
+	LD	(IY+14),0
+	LD	L,(IY+8)
+	LD	H,(IY+9)
+	LD	C,(IY+5)
+	LD	B,(IY+6)
+	PUSH	IY
+	POP	DE
+	POP	IY
+	PUSH	HL
+	PUSH	BC
+	CALL	SNDREP	; send network reply
+	POP	DE
+	POP	HL
+	OR	A
+	JR	Z,GETREP
+	RET
+LC02A6:	POP	IY
+	XOR	A
+	RET
+LC02AA:	CALL	DMBCOM
+	POP	IY
+	JP	ERRXIT
+
+;------------------------------------------------------------
+;  DMBCOM - Common message build.
+;------------------------------------------------------------
+DMBCOM::	PUSH	IY
+	POP	DE
+	JP	DEALMB	; free message buffer
+LC02B8:	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DW	LC0594
+	DW	LC0594
+	DW	LC03B5
+	DW	LC03BD
+	DW	LC0594
+	DW	LC03E0
+	DW	LC03EA
+	DW	LC0594
+	DW	LC0594
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DW	LC0594
+	DB	00H,00H,00H,00H
+	DW	LC03E0
+	DW	LC03EA
+	DW	LC0594
+	DW	LC0594
+	DB	00H,00H,00H,00H,00H,00H
+	DW	LC03EA
+	DB	00H,00H
+	DW	LC03F4
+	DW	LC03F4
+LC0310:	DW	LC0374
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DW	LC055B
+	DW	LC055B
+	DW	LC0588
+	DB	00H,00H,00H,00H,00H,00H
+	DW	LC0500
+	DB	00H,00H,00H,00H,00H,00H
+	DW	LC0588
+	DW	LC0588
+	DW	LC050A
+	DB	00H,00H
+	DW	LC0560
+	DW	LC04EC
+	DW	LC0575
+	DW	LC0575
+	DB	00H,00H,00H,00H
+	DW	LC03FD
+	DW	LC045C
+	DB	00H,00H
+	DW	LC04D5
+	DW	LC0512
+	DW	LC0569
+	DW	LC0569
+	DW	LC0569
+	DW	LC0569
+	DW	LC0569
+	DW	LC0569
+	DW	LC0569
+	DW	LC051E
+	DW	LC0588
+	DB	00H,00H
+	DW	LC0594
+	DW	LC0594
+	DW	LC0594
+	DW	LC0594
+	DW	LC0594
+	DW	LC0594
+LC0374:	CALL	ROSFCN
+LC0377:	CALL	LC0610
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	A,D
+	OR	E
+	LD	A,1
+	RET	Z
+	PUSH	DE
+	EX	DE,HL
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	INC	HL
+	EX	DE,HL
+	LD	(HL),B
+	DEC	HL
+	LD	(HL),C
+	EX	DE,HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	LD	A,(HL)
+	INC	HL
+	LD	(IX+99),A
+	LD	A,(HL)
+	INC	HL
+	LD	(IX+100),A
+	LD	A,(HL)
+	INC	HL
+	LD	(IX+101),A
+	LD	A,(HL)
+	LD	(IX+102),A
+	EX	DE,HL
+	CALL	LC061F
+	POP	HL
+	CALL	DEALOC	; free memory block
+	LD	(IX+47),0
+	CALL	LC004F
+	JR	LC0377
+LC03B5:	CALL	GETFA	; get FCB address
+	CALL	SET78F
+	JR	LC03C6
+LC03BD:	CALL	GET78F
+	LD	(IX+49),L
+	LD	(IX+50),H
+LC03C6:	CALL	LC0594
+	RET	Z
+	CALL	GETRCA
+	LD	A,(HL)
+	PUSH	AF
+	PUSH	HL
+	LD	(HL),C
+	CALL	LC004F
+	LD	C,A
+	POP	HL
+	POP	AF
+	LD	(HL),A
+	LD	A,C
+	OR	A
+	CALL	NZ,EXITL	; return HL to caller
+	LD	A,1
+	RET
+LC03E0:	CALL	LC0594
+	RET	Z
+	CALL	NETRDF
+	LD	A,1
+	RET
+LC03EA:	CALL	LC0594
+	RET	Z
+	CALL	NETWRF
+	LD	A,1
+	RET
+LC03F4:	LD	A,(IX+94)
+	LD	(IX+48),A
+	JP	LC0594
+LC03FD:	LD	A,(IX+48)
+	LD	HL,PTRAST
+	CALL	LC05B7
+	JR	C,LC0455
+	RET	Z
+	LD	E,C
+	LD	A,(IX+50)
+	INC	A
+	JR	Z,LC0434
+	DEC	A
+	JR	Z,LC0434
+	CALL	LC0618
+	PUSH	HL
+	DEC	A
+	LD	HL,QUEAST
+	CALL	LC05B7
+	POP	HL
+	JR	C,LC0455
+	JR	Z,LC0455
+	PUSH	BC
+	LD	C,(IX+95)
+	LD	B,(IX+96)
+	OR	A
+	SBC	HL,BC
+	POP	BC
+	JR	NZ,LC0455
+	INC	C
+	LD	(IX+50),C
+LC0434:	LD	(IX+48),E
+	CALL	LC004F
+	OR	A
+	JR	NZ,LC0455
+	LD	A,(IX+52)
+	OR	A
+	JR	Z,LC0459
+	DEC	A
+	LD	C,A
+	CALL	LC0618
+	EX	DE,HL
+	LD	HL,QUEAST
+	CALL	DEXLAT
+	INC	A
+	LD	(IX+52),A
+	JR	LC0459
+LC0455:	LD	(IX+46),0FFH
+LC0459:	LD	A,1
+	RET
+LC045C:	LD	A,(IX+52)
+	LD	HL,QUEAST
+	CALL	LC05B7
+	JR	C,LC04C7
+	RET	Z
+	LD	(IX+52),C
+	CALL	LC0618
+	EX	DE,HL
+	CALL	LC0580
+	LD	C,(IX+95)
+	LD	B,(IX+96)
+	EX	DE,HL
+	CALL	LC061F
+	JR	C,LC04C7
+	JR	Z,LC0486
+	CALL	LC04CE
+	LD	A,0FFH
+	RET
+LC0486:	CALL	GETFD
+	LD	(IX+35),A
+	LD	A,(NMBCKT)
+	LD	B,A
+	LD	HL,CKTAST
+LC0493:	PUSH	BC
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	PUSH	HL
+	CALL	LC04CE
+	CALL	GETHLR
+	PUSH	HL
+	CALL	GETDER	; get process error/delay record
+	PUSH	HL
+	LD	(IX+47),1EH
+	CALL	LC004F
+	POP	HL
+	LD	(IX+49),L
+	LD	(IX+50),H
+	POP	HL
+	CALL	RETHLR
+	POP	HL
+	POP	BC
+	OR	A
+	JR	NZ,LC04C7
+	LD	A,(IX+46)
+	OR	A
+	LD	A,1
+	RET	Z
+	INC	HL
+	INC	HL
+	INC	HL
+	DJNZ	LC0493
+	RET
+LC04C7:	LD	(IX+46),0FFH
+	LD	A,1
+	RET
+LC04CE:	CALL	GETS2A
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	RET
+LC04D5:	LD	A,(IX+50)
+	LD	HL,PTRAST
+	CALL	LC05B7
+	JR	C,LC04E5
+	RET	Z
+	LD	(IX+50),C
+	RET
+LC04E5:	LD	(IX+46),0FFH
+	LD	A,1
+	RET
+LC04EC:	CALL	LC0560
+	RET	NZ
+	CALL	LC004F
+	LD	H,A
+	OR	A
+	JR	NZ,LC04FA
+	LD	HL,?BEND?
+LC04FA:	LD	(IX+46),H
+	LD	A,1
+	RET
+LC0500:	CALL	LC0594
+	RET	Z
+	CALL	NETLOD
+	LD	A,1
+	RET
+LC050A:	LD	HL,0
+	CALL	RETHLR
+	JR	LC0575
+LC0512:	XOR	A
+	BIT	1,(IX+92)
+	RET	NZ
+	LD	DE,RCFCN
+	JP	LC0563
+LC051E:	LD	A,(IX+48)
+	CP	0FEH
+	JR	Z,LC0540
+	RRCA
+	RRCA
+	RRCA
+	RRCA
+	AND	0FH
+	RET	Z
+	LD	HL,DSKAST
+	DEC	A
+	JR	Z,LC054D
+	LD	HL,PTRAST
+	DEC	A
+	JR	Z,LC054D
+	LD	HL,QUEAST
+	DEC	A
+	JR	Z,LC054D
+	JR	LC0546
+LC0540:	CALL	GETDER	; get process error/delay record
+	CALL	LC061F
+LC0546:	LD	(IX+48),0
+	LD	A,0FFH
+	RET
+LC054D:	LD	A,(IX+48)
+	CALL	LC05B7
+	RET	NC
+	LD	(IX+46),0FFH
+	LD	A,1
+	RET
+LC055B:	LD	DE,RTCSEC
+	JR	LC0563
+LC0560:	LD	DE,BUFMGR
+LC0563:	CALL	TSTUND
+	RET	NZ
+	CPL
+	RET
+LC0569:	XOR	A
+	BIT	7,(IX+50)
+	RET	Z
+	RES	7,(IX+50)
+	CPL
+	RET
+LC0575:	LD	A,(IX+49)
+	LD	HL,DSKAST
+	CALL	LC05B7
+	JR	LC058E
+LC0580:	CALL	GETFD
+	LD	HL,DSKAST
+	JR	LC05B7
+LC0588:	LD	A,(IX+49)
+	CALL	LC0597
+LC058E:	OR	A
+	RET	Z
+	LD	(IX+49),C
+	RET
+LC0594:	CALL	GETFD
+LC0597:	LD	HL,DSKAST
+	LD	(IX+35),A
+	CALL	LC05B7
+	RET	NC
+	LD	(IX+0),2
+LC05A5:	LD	A,(IX+35)
+	LD	DE,0FFFFH
+	CALL	DSKERR
+	OR	A
+	JR	Z,LC05A5
+	INC	A
+	JR	NZ,LC05A5
+	JP	ERRXIT
+LC05B7:	AND	0FH
+	LD	C,A
+	LD	B,0
+	ADD	HL,BC
+	ADD	HL,BC
+	ADD	HL,BC
+	LD	A,(HL)
+	INC	A
+	SCF
+	RET	Z
+	XOR	A
+	BIT	7,(HL)
+	RET	Z
+	LD	C,(HL)
+	RES	7,C
+	LD	(IX+35),C
+	INC	HL
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+	CALL	LC061F
+	LD	A,0FFH
+	RET
+LC05D8:	LD	A,(IY+6)
+	LD	(IY+9),A
+	LD	HL,FWDTBL
+LC05E1:	LD	A,(HL)
+	INC	HL
+	INC	A
+	JR	Z,LC05F3
+	DEC	A
+	CP	(IY+9)
+	JR	Z,LC05EF
+	INC	HL
+	JR	LC05E1
+LC05EF:	LD	A,(HL)
+	LD	(IY+9),A
+LC05F3:	LD	A,(NMBCKT)
+	LD	B,A
+	LD	HL,CKTAST+1
+LC05FA:	LD	A,(HL)
+	CP	(IY+9)
+	JR	Z,LC0609
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	DJNZ	LC05FA
+	LD	A,0FFH
+	RET
+LC0609:	DEC	HL
+	LD	A,(HL)
+	LD	(IY+8),A
+	XOR	A
+	RET
+LC0610:	PUSH	IX
+	POP	HL
+	LD	BC,0061H
+	ADD	HL,BC
+	RET
+LC0618:	LD	L,(IX+95)
+	LD	H,(IX+96)
+	RET
+LC061F:	LD	(IX+95),L
+	LD	(IX+96),H
+	RET
+
+	END

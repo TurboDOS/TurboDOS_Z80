@@ -1,0 +1,37 @@
+;======================================================================
+;  MSGFMT - Network message format table
+;======================================================================
+;  Table used by NETREQ to describe, for each function code, the layout
+;  of the network request and reply messages. CP1FMT is the CP/M-1
+;  format table and TDXFMT is the TurboDOS extended format table. Pure
+;  data.
+;
+;  Reconstructed from MSGFMT.REL; descriptions are drawn from the TurboDOS 1.4
+;  Implementor's/Programmer's Guides and from code reading (inferred where noted).
+;======================================================================
+
+	.Z80
+	TITLE	MSGFMT
+	NAME	('MSGFMT')
+	PUBLIC	?ORIG?,?UNIT?,CP1FMT,TDXFMT
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	CSEG
+
+;------------------------------------------------------------
+;  CP1FMT - CP/M-1 message format table.
+;------------------------------------------------------------
+CP1FMT::	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,28H
+	DB	28H,68H,68H,08H,68H,38H,28H,08H,00H,00H,00H,00H,00H,00H,08H,00H
+	DB	00H,68H,38H,28H,28H,00H,00H,00H,38H,00H,28H,28H,00H,00H,00H,00H
+
+;------------------------------------------------------------
+;  TDXFMT - TurboDOS extended message format table.
+;------------------------------------------------------------
+TDXFMT::	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,68H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,08H,00H
+	DB	10H,40H,00H,00H,00H,00H,00H,00H,00H,50H,00H,00H,28H,28H,18H,18H
+	DB	18H,68H
+
+	END

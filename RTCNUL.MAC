@@ -1,0 +1,74 @@
+;======================================================================
+;  RTCNUL - Null real-time clock driver
+;======================================================================
+;  Used when there is no periodic interrupt source. RTCNIT registers a
+;  poll routine (LNKPOL) that ticks DLYTIC; SETDR1/SETDR2 handle the
+;  set-date/time driver call.
+;
+;  Reconstructed from RTCNUL.REL; descriptions are drawn from the TurboDOS 1.4
+;  Implementor's/Programmer's Guides and from code reading (inferred where noted).
+;======================================================================
+
+	.Z80
+	TITLE	RTCNUL
+	NAME	('RTCNUL')
+	PUBLIC	?ORIG?,?UNIT?,RTCNIT,SETDR1,SETDR2
+	EXTRN	DLYTIC,LNKPOL,SETDRF
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+LD0000:	DB	00H
+LD0001:	DB	00H
+	COMMON	/?INIT?/
+
+;------------------------------------------------------------
+;  RTCNIT - RTC init: link tick poll.
+;------------------------------------------------------------
+RTCNIT::	LD	DE,LC0000
+	JP	LNKPOL	; link poll routine
+	CSEG
+LC0000:	NOP
+	NOP
+	NOP
+	NOP
+	LD	HL,LD0000
+	INC	(HL)
+	RET	NZ
+	JP	DLYTIC	; delay tick
+
+;------------------------------------------------------------
+;  SETDR1 - Set-date/time driver entry 1.
+;------------------------------------------------------------
+SETDR1::	LD	A,0FFH
+	BIT	4,(IX+92)
+	JR	NZ,LC0015
+	CPL
+LC0015:	LD	C,(IX+47)
+	LD	E,(IX+49)
+
+;------------------------------------------------------------
+;  SETDR2 - Set-date/time driver entry 2.
+;------------------------------------------------------------
+SETDR2::	LD	HL,LD0001
+	OR	A
+	JR	Z,LC003B
+	LD	A,C
+	CP	2
+	JR	Z,LC0037
+	CP	4
+	JR	Z,LC0037
+	CP	5
+	JR	Z,LC0037
+	CP	6
+	JR	NZ,LC003B
+	LD	A,E
+	CP	0FDH
+	JR	NC,LC003B
+LC0037:	INC	(HL)
+	BIT	5,(HL)
+	RET	Z
+LC003B:	LD	(HL),0
+	JP	SETDRF	; set date/time function
+
+	END

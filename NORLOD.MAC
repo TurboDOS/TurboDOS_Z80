@@ -1,0 +1,79 @@
+;======================================================================
+;  NORLOD - Unoptimized program loader
+;======================================================================
+;  Simple alternative to FASLOD: opens the program file and reads it
+;  into memory with ordinary file reads through XCNTRY.
+;
+;  Reconstructed from NORLOD.REL; descriptions are drawn from the TurboDOS 1.4
+;  Implementor's/Programmer's Guides and from code reading (inferred where noted).
+;======================================================================
+
+	.Z80
+	TITLE	NORLOD
+	NAME	('NORLOD')
+	PUBLIC	?ORIG?,?UNIT?,LCLLOD
+	EXTRN	EXITA,GETDMA,GETFA,MEMBAS,MEMRES,SETDMA
+	EXTRN	XCNTRY
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+LD0000:	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+LD0020:	DB	00H,00H,00H,00H
+	CSEG
+
+;------------------------------------------------------------
+;  LCLLOD - Local program load (T-function 15 body).
+;------------------------------------------------------------
+LCLLOD::	CALL	GETFA	; get FCB address
+	LD	DE,LD0000
+	LD	BC,000CH
+	PUSH	DE
+	LDIR
+	XOR	A
+	LD	(DE),A
+	POP	DE
+	LD	HL,6
+	ADD	HL,DE
+	SET	7,(HL)
+	LD	C,0FH
+	CALL	XCNTRY	; recursive C-function entry
+	OR	A
+	JP	NZ,EXITA	; return A to caller
+	LD	(LD0020),A
+	CALL	GETDMA	; get DMA address
+LC0024:	LD	DE,0080H
+	ADD	HL,DE
+	EX	DE,HL
+	LD	HL,(MEMBAS)
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	LD	BC,(MEMRES)
+	OR	A
+	SBC	HL,BC
+	LD	A,1
+	JR	C,LC0055
+	SBC	HL,DE
+	JR	C,LC0055
+	PUSH	DE
+	LD	DE,LD0000
+	LD	C,14H
+	CALL	XCNTRY	; recursive C-function entry
+	POP	HL
+	OR	A
+	JR	NZ,LC0050
+	CALL	SETDMA	; set DMA address
+	JR	LC0024
+LC0050:	DEC	A
+	JR	Z,LC0055
+	LD	A,0FFH
+LC0055:	PUSH	AF
+	LD	DE,LD0000
+	LD	C,10H
+	CALL	XCNTRY	; recursive C-function entry
+	POP	AF
+	JP	EXITA	; return A to caller
+
+	END

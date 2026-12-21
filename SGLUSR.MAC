@@ -1,0 +1,95 @@
+;======================================================================
+;  SGLUSR - Single-user flush routine
+;======================================================================
+;  Flushes and frees disk buffers at each console input for single-user
+;  configurations (used instead of FLUSHR). WSRES/CIRES are the console
+;  wait-state and console-input resume hooks.
+;
+;  Reconstructed from SGLUSR.REL; descriptions are drawn from the TurboDOS 1.4
+;  Implementor's/Programmer's Guides and from code reading (inferred where noted).
+;======================================================================
+
+	.Z80
+	TITLE	SGLUSR
+	NAME	('SGLUSR')
+	PUBLIC	?ORIG?,?UNIT?,WSRES,CIRES
+	EXTRN	CALCBV,CKCBST,CKDOST,DSKAST,DSPFCB,DSPINP
+	EXTRN	OTNTRY
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+LD0000:	DB	00H
+	CSEG
+
+;------------------------------------------------------------
+;  WSRES - Console wait-state resume hook.
+;------------------------------------------------------------
+WSRES::	LD	(LD0000),A
+	CALL	CKDOST
+	JR	NZ,LC000D
+	CALL	CKCBST
+	JR	Z,LC0015
+LC000D:	LD	HL,0
+	JR	LC003E
+
+;------------------------------------------------------------
+;  CIRES - Console input resume hook.
+;------------------------------------------------------------
+CIRES::	LD	(LD0000),A
+LC0015:	LD	DE,0FFFFH
+	LD	HL,(DSPINP)
+	LD	BC,000FH
+LC001E:	ADD	HL,HL
+	JR	NC,LC0039
+	PUSH	HL
+	LD	HL,DSPFCB
+	ADD	HL,BC
+	ADD	HL,BC
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+	LD	A,(HL)
+	DEC	A
+	CALL	CALCBV
+	LD	A,L
+	CPL
+	AND	E
+	LD	E,A
+	LD	A,H
+	CPL
+	AND	D
+	LD	D,A
+	POP	HL
+LC0039:	DEC	C
+	JP	P,LC001E
+	EX	DE,HL
+LC003E:	LD	DE,000FH
+	LD	A,(LD0000)
+LC0044:	PUSH	HL
+	LD	HL,DSKAST
+	ADD	HL,DE
+	ADD	HL,DE
+	ADD	HL,DE
+	BIT	7,(HL)
+	POP	HL
+	ADD	HL,HL
+	JR	NZ,LC0063
+	PUSH	DE
+	PUSH	AF
+	JR	NC,LC0057
+	OR	0C0H
+LC0057:	SET	5,A
+	LD	D,A
+	PUSH	HL
+	LD	C,1AH
+	CALL	OTNTRY	; loader T-function entry
+	POP	HL
+	POP	AF
+	POP	DE
+LC0063:	DEC	E
+	JP	P,LC0044
+	RET
+
+	END

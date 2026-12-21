@@ -1,0 +1,178 @@
+;======================================================================
+;  FASLOD - Optimizing program loader
+;======================================================================
+;  T-function 15 (program load). Reads the program file using the file
+;  allocation map and groups adjacent blocks into large reads through
+;  DSKMGR for fastest loading; ?LCLLOD? is the local load entry.
+;
+;  Reconstructed from FASLOD.REL; descriptions are drawn from the TurboDOS 1.4
+;  Implementor's/Programmer's Guides and from code reading (inferred where noted).
+;======================================================================
+
+	.Z80
+	TITLE	FASLOD
+	NAME	('FASLOD')
+	PUBLIC	?ORIG?,?UNIT?,LCLLOD
+	EXTRN	DSKMGR,ERRXIT,EXITA,FLOADC,GETABN,GETABS
+	EXTRN	GETCRA,GETEXM,GETFA,GETFXA,MEMBAS,MEMRES
+	EXTRN	SAVEDM,SHL7HL,XCNTRY,XTNTRY
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+LD0000:	DB	00H,00H,00H,00H,00H,00H
+LD0006:	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+LD0024:	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+LD0034:	DB	00H,00H
+LD0036:	DB	00H,00H
+LD0038:	DB	00H,00H
+	CSEG
+
+;------------------------------------------------------------
+;  LCLLOD - Local program load (T-function 15 body).
+;------------------------------------------------------------
+LCLLOD::	CALL	GETFA	; get FCB address
+	LD	DE,LD0000
+	LD	(IX+49),E
+	LD	(IX+50),D
+	LD	BC,000CH
+	LDIR
+	XOR	A
+	LD	(DE),A
+	LD	A,(LD0000)
+	DEC	A
+	JP	P,LC001D
+	LD	A,(IX+61)
+LC001D:	LD	E,A
+	LD	D,0
+	LD	C,1AH
+	CALL	XTNTRY	; recursive T-function entry
+	CALL	LC0134
+	OR	A
+	JP	NZ,EXITA	; return A to caller
+	CALL	GETCRA	; get current record address
+	LD	(HL),A
+LC0030:	CALL	GETFA	; get FCB address
+	LD	DE,LD0024
+	LD	BC,0010H
+	LDIR
+	LD	HL,0
+	LD	(LD0034),HL
+	CALL	LC011B
+LC0044:	CALL	GETABN
+	JR	Z,LC0071
+	PUSH	HL
+	LD	HL,(LD0034)
+	OR	A
+	SBC	HL,DE
+	INC	DE
+	LD	(LD0034),DE
+	JR	Z,LC0061
+	LD	HL,(LD0036)
+	LD	(LD0038),HL
+	LD	(HL),1
+	JR	LC006A
+LC0061:	LD	HL,(LD0038)
+	INC	(HL)
+	LD	HL,(LD0036)
+	LD	(HL),0
+LC006A:	INC	HL
+	LD	(LD0036),HL
+	POP	HL
+	DJNZ	LC0044
+LC0071:	CALL	LC011B
+LC0074:	CALL	GETABN
+	JR	Z,LC00EC
+	PUSH	HL
+	LD	HL,(LD0038)
+	LD	A,(HL)
+	INC	HL
+	LD	(LD0038),HL
+	OR	A
+	JR	Z,LC00E7
+	PUSH	BC
+	PUSH	AF
+	CALL	FLOADC
+	POP	AF
+	LD	L,A
+	LD	H,0
+	CALL	GETABS
+LC0091:	DEC	A
+	JP	M,LC0098
+	ADD	HL,HL
+	JR	LC0091
+LC0098:	LD	(IX+32),L
+	LD	(IX+33),H
+	CALL	SHL7HL
+	LD	E,(IX+62)
+	LD	D,(IX+63)
+	LD	(IX+30),E
+	LD	(IX+31),D
+	ADD	HL,DE
+	JR	C,LC0107
+	EX	DE,HL
+	LD	HL,(MEMBAS)
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	LD	BC,(MEMRES)
+	SBC	HL,BC
+	JR	C,LC0107
+	SBC	HL,DE
+	JR	C,LC0107
+	LD	(IX+62),E
+	LD	(IX+63),D
+	LD	A,(IX+36)
+	LD	(IX+27),A
+	LD	A,(IX+37)
+	LD	(IX+28),A
+	LD	A,(IX+38)
+	LD	(IX+29),A
+	LD	(IX+25),0
+	CALL	DSKMGR	; disk manager
+	OR	A
+	JP	NZ,ERRXIT
+	POP	BC
+LC00E7:	POP	HL
+	DJNZ	LC0074
+	JR	LC00F2
+LC00EC:	BIT	6,(IX+14)
+	JR	Z,LC010B
+LC00F2:	CALL	LC0127
+	CALL	GETFXA	; get FCB extension address
+	CALL	GETEXM
+	INC	A
+	ADD	A,(HL)
+	LD	(HL),A
+	CALL	LC0134
+	INC	A
+	JP	NZ,LC0030
+	JR	LC010B
+LC0107:	POP	BC
+	POP	HL
+	LD	A,1
+LC010B:	PUSH	AF
+	CALL	LC0127
+	LD	DE,LD0000
+	LD	C,10H
+	CALL	XCNTRY	; recursive C-function entry
+	POP	AF
+	JP	EXITA	; return A to caller
+LC011B:	CALL	GETFA	; get FCB address
+	LD	(LD0036),HL
+	LD	(LD0038),HL
+	JP	SAVEDM
+LC0127:	CALL	GETFA	; get FCB address
+	EX	DE,HL
+	LD	HL,LD0024
+	LD	BC,0010H
+	LDIR
+	RET
+LC0134:	LD	HL,LD0006
+	SET	7,(HL)
+	LD	DE,LD0000
+	LD	C,0FH
+	JP	XCNTRY	; recursive C-function entry
+
+	END

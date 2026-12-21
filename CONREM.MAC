@@ -1,0 +1,210 @@
+;======================================================================
+;  CONREM - Remote console driver
+;======================================================================
+;  Console driver for a console reached over the network. Allocates an
+;  input buffer (CIBSZ bytes), polls the link (LNKPOL) and implements
+;  the console driver entry CONDR@ and the C-function support RCFCN
+;  (attention-character handling).
+;
+;  Reconstructed from CONREM.REL; descriptions are drawn from the TurboDOS 1.4
+;  Implementor's/Programmer's Guides and from code reading (inferred where noted).
+;======================================================================
+
+	.Z80
+	TITLE	CONREM
+	NAME	('CONREM')
+	PUBLIC	?ORIG?,?UNIT?,CIBSZ,RCDNIT,RCFCN,CONDR@
+	EXTRN	ALLOC,ATNCHR,DMS,EXITA,GETDMA,LNKPOL
+	EXTRN	SIGNAL,UNLINK,WAIT
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+
+;------------------------------------------------------------
+;  CIBSZ - Console input buffer size (patchable).
+;------------------------------------------------------------
+CIBSZ::	DB	40H,00H
+LD0002:	DB	00H,00H
+LD0004:	DB	00H,00H
+LD0006:	DB	00H,00H
+LD0008:	DB	00H,00H
+LD000A:	DB	00H
+LD000B:	DB	00H
+LD000C:	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+LD008B:	DW	LD000C
+LD008D:	DB	00H,00H
+LD008F:	DW	LD008F
+	DW	LD008F
+LD0093:	DB	00H,00H
+LD0095:	DW	LD0095
+	DW	LD0095
+	COMMON	/?INIT?/
+
+;------------------------------------------------------------
+;  RCDNIT - Remote console driver init: allocate input buffer.
+;------------------------------------------------------------
+RCDNIT::	LD	HL,(CIBSZ)
+	CALL	ALLOC	; allocate memory block
+	LD	(LD0002),HL
+	LD	(LD0006),HL
+	LD	(LD0008),HL
+	RET
+	CSEG
+
+;------------------------------------------------------------
+;  RCFCN - Remote console C-function handler.
+;------------------------------------------------------------
+RCFCN::	LD	A,(IX+59)
+	OR	A
+	JP	NZ,EXITA	; return A to caller
+	LD	A,(IX+49)
+	OR	A
+	JR	Z,LC0054
+	LD	C,A
+	LD	A,(ATNCHR)
+	CP	C
+	JR	NZ,LC0020
+	LD	HL,(LD0006)
+	LD	(LD0008),HL
+	LD	HL,0
+	LD	(LD0004),HL
+LC0020:	LD	HL,(CIBSZ)
+	LD	DE,(LD0004)
+	INC	DE
+	OR	A
+	SBC	HL,DE
+	JR	C,LC0054
+	LD	(LD0004),DE
+	LD	HL,(LD0006)
+	LD	(HL),C
+	INC	HL
+	EX	DE,HL
+	LD	HL,(CIBSZ)
+	DEC	HL
+	LD	BC,(LD0002)
+	ADD	HL,BC
+	SBC	HL,DE
+	JR	NC,LC0048
+	LD	DE,(LD0002)
+LC0048:	LD	(LD0006),DE
+	LD	HL,LD008D
+	LD	A,(HL)
+	OR	A
+	CALL	NZ,SIGNAL	; signal semaphore
+LC0054:	LD	HL,LD000A
+	LD	A,(IX+50)
+	CP	(HL)
+	LD	(HL),A
+	CALL	NZ,LC006C
+	CALL	GETDMA	; get DMA address
+	EX	DE,HL
+	LD	HL,LD000B
+	LD	C,(HL)
+	INC	C
+	LD	B,0
+	LDIR
+LC006C:	XOR	A
+	LD	(LD000B),A
+	LD	HL,LD000C
+	LD	(LD008B),HL
+	LD	A,0FFH
+	JP	EXITA	; return A to caller
+
+;------------------------------------------------------------
+;  CONDR@ - Console driver entry (E = function code).
+;------------------------------------------------------------
+CONDR@::	LD	A,E
+	OR	A
+	JR	Z,LC0093
+	CP	0AH
+	JR	Z,LC00D1
+	DEC	A
+	JR	Z,LC00A0
+	DEC	A
+	JR	Z,LC00F0
+	SUB	6
+	JP	Z,LC011B
+	DEC	A
+	JP	Z,LC011B
+	RET
+LC0093:	LD	HL,(LD0004)
+	LD	A,H
+	OR	L
+	RET	Z
+	LD	HL,(LD0008)
+	LD	C,(HL)
+	LD	A,0FFH
+	RET
+LC00A0:	CALL	LC0093
+	OR	A
+	JR	NZ,LC00AE
+	LD	HL,LD008D
+	CALL	WAIT	; wait on semaphore
+	JR	LC00A0
+LC00AE:	LD	HL,(LD0004)
+	DEC	HL
+	LD	(LD0004),HL
+	LD	HL,(LD0008)
+	LD	A,(HL)
+	INC	HL
+	EX	DE,HL
+	LD	HL,(LD0002)
+	LD	BC,(CIBSZ)
+	DEC	BC
+	ADD	HL,BC
+	SBC	HL,DE
+	JR	NC,LC00CC
+	LD	DE,(LD0002)
+LC00CC:	LD	(LD0008),DE
+	RET
+LC00D1:	LD	A,(LD000A)
+	OR	A
+	JR	Z,LC00ED
+	LD	A,(LD000B)
+	CP	7FH
+	LD	A,0
+	RET	NC
+	DI
+	LD	HL,(LD008B)
+	LD	(HL),C
+	INC	HL
+	LD	(LD008B),HL
+	LD	HL,LD000B
+	INC	(HL)
+	EI
+LC00ED:	LD	A,0FFH
+	RET
+LC00F0:	CALL	LC00D1
+	OR	A
+	RET	NZ
+	PUSH	BC
+	LD	DE,LC0105
+	CALL	LNKPOL	; link poll routine
+	LD	HL,LD0093
+	CALL	WAIT	; wait on semaphore
+	POP	BC
+	JR	LC00F0
+LC0105:	NOP
+	NOP
+	NOP
+	NOP
+	LD	A,(LD000B)
+	CP	7FH
+	RET	NC
+	LD	HL,LC0105
+	CALL	UNLINK	; unlink poll routine
+	LD	HL,LD0093
+	JP	SIGNAL	; signal semaphore
+LC011B:	CALL	DMS	; print inline message
+	DB	0DH,8AH
+	RET
+
+	END

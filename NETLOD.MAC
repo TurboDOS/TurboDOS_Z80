@@ -1,0 +1,228 @@
+;======================================================================
+;  NETLOD - Network program loader
+;======================================================================
+;  Loads programs over the network: NETLOD builds and sends a program-
+;  load request, NETRDF/NETWRF transfer file records to/from a remote
+;  file server in blocks.
+;
+;  Reconstructed from NETLOD.REL; descriptions are drawn from the TurboDOS 1.4
+;  Implementor's/Programmer's Guides and from code reading (inferred where noted).
+;======================================================================
+
+	.Z80
+	TITLE	NETLOD
+	NAME	('NETLOD')
+	PUBLIC	?ORIG?,?UNIT?,NETLOD,NETRDF,NETWRF
+	EXTRN	ALOCMB,DMBCOM,GETCRA,GETDMA,GETFXA,GETNMB
+	EXTRN	GETREP,INCRRN,MEMBAS,MEMRES,PRCREP,PRCREQ
+	EXTRN	RESRRN,SAVRRN,SETDMA,SNDREQ
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	CSEG
+
+;------------------------------------------------------------
+;  NETLOD - Send network program-load request.
+;------------------------------------------------------------
+NETLOD::	CALL	ALOCMB	; allocate message buffer
+	PUSH	IY
+	PUSH	HL
+	POP	IY
+	CALL	PRCREQ	; process request message
+	OR	A
+	JR	NZ,LC0076
+	PUSH	IY
+	POP	DE
+	POP	IY
+	PUSH	HL
+	PUSH	BC
+	CALL	SNDREQ	; send network request
+	POP	DE
+	POP	HL
+	OR	A
+	JR	NZ,LC007B
+	CALL	GETREP	; get reply
+LC0020:	OR	A
+	JR	NZ,LC007B
+	PUSH	IY
+	PUSH	HL
+	POP	IY
+	PUSH	DE
+	LD	A,(IX+46)
+	OR	A
+	JR	NZ,LC0064
+	BIT	6,(IY+14)
+	JR	Z,LC0058
+	CALL	GETDMA	; get DMA address
+	LD	DE,0080H
+	ADD	HL,DE
+	EX	DE,HL
+	LD	HL,(MEMBAS)
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	LD	BC,(MEMRES)
+	OR	A
+	SBC	HL,BC
+	JR	C,LC0050
+	SBC	HL,DE
+	JR	NC,LC0058
+LC0050:	RES	6,(IY+14)
+	LD	(IY+15),1
+LC0058:	PUSH	DE
+	CALL	PRCREP	; process reply message
+	POP	HL
+	BIT	6,(IY+14)
+	CALL	NZ,SETDMA	; set DMA address
+LC0064:	BIT	2,(IY+14)
+	PUSH	AF
+	CALL	DMBCOM
+	POP	AF
+	POP	HL
+	POP	IY
+	RET	Z
+	CALL	GETNMB	; get network message buffer
+	JR	LC0020
+LC0076:	CALL	DMBCOM
+	POP	IY
+LC007B:	LD	(IX+46),0FFH
+	RET
+
+;------------------------------------------------------------
+;  NETRDF - Network read file record(s).
+;------------------------------------------------------------
+NETRDF::	CALL	GETDMA	; get DMA address
+	PUSH	HL
+	CALL	ALOCMB	; allocate message buffer
+	PUSH	IY
+	PUSH	HL
+	POP	IY
+	LD	A,(IX+94)
+	LD	(IX+48),A
+	CALL	PRCREQ	; process request message
+	OR	A
+	JR	NZ,LC00D9
+	PUSH	IY
+	POP	DE
+	POP	IY
+	PUSH	HL
+	PUSH	BC
+	CALL	SNDREQ	; send network request
+	POP	DE
+	POP	HL
+	OR	A
+	JR	NZ,LC00DE
+	CALL	GETREP	; get reply
+LC00AA:	OR	A
+	JR	NZ,LC00DE
+	PUSH	IY
+	PUSH	HL
+	POP	IY
+	PUSH	DE
+	CALL	PRCREP	; process reply message
+	BIT	6,(IY+14)
+	JR	Z,LC00C6
+	CALL	GETDMA	; get DMA address
+	LD	DE,0080H
+	ADD	HL,DE
+	CALL	SETDMA	; set DMA address
+LC00C6:	BIT	2,(IY+14)
+	PUSH	AF
+	CALL	DMBCOM
+	POP	AF
+	POP	HL
+	POP	IY
+	JR	Z,LC00E2
+	CALL	GETNMB	; get network message buffer
+	JR	LC00AA
+LC00D9:	CALL	DMBCOM
+	POP	IY
+LC00DE:	LD	(IX+51),0FFH
+LC00E2:	POP	HL
+	JP	SETDMA	; set DMA address
+
+;------------------------------------------------------------
+;  NETWRF - Network write file record(s).
+;------------------------------------------------------------
+NETWRF::	CALL	GETDMA	; get DMA address
+	PUSH	HL
+	LD	A,(IX+47)
+	CP	22H
+	CALL	Z,SAVRRN	; save random record number
+	CALL	ALOCMB	; allocate message buffer
+	PUSH	IY
+	PUSH	HL
+	POP	IY
+	LD	B,(IX+94)
+	INC	B
+LC00FE:	PUSH	BC
+	CALL	PRCREQ	; process request message
+	OR	A
+	JR	NZ,LC0168
+	SET	2,(IY+14)
+	POP	DE
+	PUSH	DE
+	DEC	D
+	JR	NZ,LC0112
+	RES	2,(IY+14)
+LC0112:	PUSH	IY
+	POP	DE
+	PUSH	HL
+	PUSH	BC
+	CALL	SNDREQ	; send network request
+	POP	DE
+	POP	HL
+	POP	BC
+	OR	A
+	JR	NZ,LC0163
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	CALL	GETDMA	; get DMA address
+	LD	DE,0080H
+	ADD	HL,DE
+	CALL	SETDMA	; set DMA address
+	LD	A,(IX+47)
+	CP	22H
+	JR	Z,LC014D
+	CALL	GETCRA	; get current record address
+	LD	A,(HL)
+	INC	A
+	AND	7FH
+	LD	(HL),A
+	JR	NZ,LC0150
+	CALL	GETFXA	; get FCB extension address
+	LD	A,(HL)
+	INC	A
+	AND	1FH
+	LD	(HL),A
+	JR	NZ,LC0150
+	INC	HL
+	INC	HL
+	INC	(HL)
+	JR	LC0150
+LC014D:	CALL	INCRRN	; increment random record number
+LC0150:	POP	HL
+	POP	DE
+	POP	BC
+	DJNZ	LC00FE
+	CALL	GETREP	; get reply
+	OR	A
+	JR	NZ,LC0163
+	PUSH	HL
+	POP	IY
+	CALL	PRCREP	; process reply message
+	JR	LC016C
+LC0163:	LD	(IX+51),A
+	JR	LC016F
+LC0168:	LD	(IX+51),A
+	POP	BC
+LC016C:	CALL	DMBCOM
+LC016F:	POP	IY
+	LD	A,(IX+47)
+	CP	22H
+	CALL	Z,RESRRN	; restore random record number
+	POP	HL
+	JP	SETDMA	; set DMA address
+
+	END

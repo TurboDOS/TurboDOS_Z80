@@ -1,0 +1,199 @@
+;======================================================================
+;  CPMSUP - CP/M support functions (optional)
+;======================================================================
+;  Processes C-functions 7, 8, 24, 28, 29, 31, 37 and 107 (RIBFCN,
+;  SIBFCN, RLIFCN, WPDFCN, RROFCN, DPBFCN, RDFCN, RSNFCN). Each is a
+;  thin front end that invokes a T-function (19, 20 or 21) through
+;  XTNTRY or returns directly.
+;
+;  Reconstructed from CPMSUP.REL; descriptions are drawn from the TurboDOS 1.4
+;  Implementor's/Programmer's Guides and from code reading (inferred where noted).
+;======================================================================
+
+	.Z80
+	TITLE	CPMSUP
+	NAME	('CPMSUP')
+	PUBLIC	?ORIG?,?UNIT?,RIBFCN,SIBFCN,RLIFCN,WPDFCN
+	PUBLIC	RROFCN,DPBFCN,RDFCN,RSNFCN
+	EXTRN	EXITL,GETDER,RETHLR,XTNTRY
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+LD0000:	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
+	CSEG
+
+;------------------------------------------------------------
+;  RIBFCN - C-function 7: read input buffer (inferred).
+;------------------------------------------------------------
+RIBFCN::	LD	A,(3)
+	JP	EXITL	; return HL to caller
+
+;------------------------------------------------------------
+;  SIBFCN - C-function 8: set input buffer.
+;------------------------------------------------------------
+SIBFCN::	LD	A,(IX+49)
+	LD	(3),A
+	RET
+
+;------------------------------------------------------------
+;  RLIFCN - C-function 24: return login vector.
+;------------------------------------------------------------
+RLIFCN::	LD	DE,0FF0FH
+	LD	HL,0
+LC0013:	PUSH	DE
+	PUSH	HL
+	LD	C,15H
+	CALL	XTNTRY	; recursive T-function entry
+	OR	A
+	LD	A,L
+	POP	HL
+	JR	NZ,LC0023
+	OR	A
+	JR	Z,LC0023
+	SCF
+LC0023:	ADC	HL,HL
+	POP	DE
+	DEC	E
+	JP	P,LC0013
+	JP	RETHLR
+
+;------------------------------------------------------------
+;  WPDFCN - C-function 28: write-protect disk.
+;------------------------------------------------------------
+WPDFCN::	LD	E,(IX+61)
+	LD	D,1
+	LD	C,15H
+	CALL	XTNTRY	; recursive T-function entry
+	JP	EXITL	; return HL to caller
+
+;------------------------------------------------------------
+;  RROFCN - C-function 29: get read-only vector.
+;------------------------------------------------------------
+RROFCN::	LD	DE,0FF0FH
+	LD	HL,0
+LC0040:	PUSH	DE
+	PUSH	HL
+	LD	C,15H
+	CALL	XTNTRY	; recursive T-function entry
+	LD	A,H
+	POP	HL
+	OR	A
+	JR	Z,LC004D
+	SCF
+LC004D:	ADC	HL,HL
+	POP	DE
+	DEC	E
+	JP	P,LC0040
+	JP	RETHLR
+
+;------------------------------------------------------------
+;  DPBFCN - C-function 31: get disk parameter block.
+;------------------------------------------------------------
+DPBFCN::	LD	E,(IX+61)
+	LD	C,14H
+	CALL	XTNTRY	; recursive T-function entry
+LC005F:	DEC	A
+	JP	M,LC0066
+	ADD	HL,HL
+	JR	LC005F
+LC0066:	EX	DE,HL
+	LD	HL,LD0000
+	CALL	RETHLR
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	PUSH	BC
+	PUSH	HL
+	LD	E,(IX+61)
+	LD	C,13H
+	CALL	XTNTRY	; recursive T-function entry
+	DEC	HL
+	EX	DE,HL
+	POP	HL
+	AND	7
+	PUSH	AF
+	LD	(HL),A
+	INC	HL
+	LD	B,A
+	XOR	A
+LC0085:	SCF
+	ADC	A,A
+	DJNZ	LC0085
+	LD	(HL),A
+	INC	HL
+	RRA
+	RRA
+	RRA
+	AND	0FH
+	INC	D
+	DEC	D
+	JR	Z,LC0095
+	RRA
+LC0095:	LD	(HL),A
+	INC	HL
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	EX	DE,HL
+	LD	L,C
+	LD	H,0
+	POP	AF
+	ADD	A,2
+LC00A2:	ADD	HL,HL
+	DEC	A
+	JR	NZ,LC00A2
+	DEC	HL
+	EX	DE,HL
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	DE,0
+LC00AF:	SCF
+	RR	D
+	RR	E
+	DEC	C
+	JR	NZ,LC00AF
+	LD	(HL),D
+	INC	HL
+	LD	(HL),E
+	INC	HL
+	INC	HL
+	INC	HL
+	POP	BC
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	RET
+
+;------------------------------------------------------------
+;  RDFCN - C-function 37: reset drive.
+;------------------------------------------------------------
+RDFCN::	CALL	GETDER	; get process error/delay record
+	LD	DE,000FH
+LC00C8:	ADD	HL,HL
+	JR	NC,LC00D4
+	PUSH	DE
+	PUSH	HL
+	LD	C,15H
+	CALL	XTNTRY	; recursive T-function entry
+	POP	HL
+	POP	DE
+LC00D4:	DEC	E
+	JP	P,LC00C8
+	RET
+
+;------------------------------------------------------------
+;  RSNFCN - C-function 107: return serial number.
+;------------------------------------------------------------
+RSNFCN::	CALL	GETDER	; get process error/delay record
+	LD	B,6
+LC00DE:	LD	(HL),0
+	INC	HL
+	DJNZ	LC00DE
+	RET
+
+	END

@@ -1,0 +1,88 @@
+;======================================================================
+;  MPMSUP - MP/M support functions (optional)
+;======================================================================
+;  Processes C-functions 141-143, 153, 160, 161 and dispatches the MP/M
+;  queue functions to QUEMGR (MQFCN, OQFCN, DQFCN, URQFCN, CRQFCN,
+;  UWQFCN, CWQFCN). RCNOFF/RCNMSK hold the console-offset and mask
+;  patch values.
+;
+;  Reconstructed from MPMSUP.REL; descriptions are drawn from the TurboDOS 1.4
+;  Implementor's/Programmer's Guides and from code reading (inferred where noted).
+;======================================================================
+
+	.Z80
+	TITLE	MPMSUP
+	NAME	('MPMSUP')
+	PUBLIC	?ORIG?,?UNIT?,RCNOFF,RCNMSK,MPMFCN
+	EXTRN	CKTAST,CRQFCN,CWQFCN,DELAY,DQFCN,GETDER
+	EXTRN	MQFCN,OQFCN,URQFCN,UWQFCN,XTNTRY
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+
+;------------------------------------------------------------
+;  RCNOFF - Remote console offset (patch).
+;------------------------------------------------------------
+RCNOFF::	DB	00H
+
+;------------------------------------------------------------
+;  RCNMSK - Remote console mask (patch).
+;------------------------------------------------------------
+RCNMSK::	DB	0FFH
+LD0002:	DB	0FFH
+	CSEG
+
+;------------------------------------------------------------
+;  MPMFCN - MP/M support C-function dispatcher.
+;------------------------------------------------------------
+MPMFCN::	CP	99H
+	JP	Z,LC003A
+	CP	9FH
+	JP	Z,LC0047
+	CP	0A0H
+	JP	Z,LC004C
+	CP	0A1H
+	JP	Z,LC0054
+	SUB	86H
+	LD	HL,LC001C
+	CP	9
+	RET
+LC001C:	DW	MQFCN
+	DW	OQFCN
+	DW	DQFCN
+	DW	URQFCN
+	DW	CRQFCN
+	DW	UWQFCN
+	DW	CWQFCN
+	DW	LC002E
+	DW	LC0034
+LC002E:	CALL	GETDER	; get process error/delay record
+	JP	DELAY	; delay process
+LC0034:	LD	HL,0
+	JP	DELAY	; delay process
+LC003A:	LD	HL,(RCNOFF)
+	LD	A,(CKTAST)
+	ADD	A,L
+	AND	H
+	LD	(IX+51),A
+	XOR	A
+	RET
+LC0047:	LD	C,1CH
+	JP	XTNTRY	; recursive T-function entry
+LC004C:	LD	A,(IX+49)
+	LD	(LD0002),A
+	XOR	A
+	RET
+LC0054:	LD	A,(LD0002)
+	INC	A
+	RET	Z
+	LD	D,A
+	LD	E,0FFH
+	LD	B,0FFH
+	LD	C,1BH
+	CALL	XTNTRY	; recursive T-function entry
+	XOR	A
+	RET
+
+	END
