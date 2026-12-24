@@ -1,0 +1,1028 @@
+; DIR.MAC - list the files of a directory, sorted by name.
+;
+;   DIR [d:][name.typ] [;L]        ;L prints the list
+;
+; Disassembled from the DIR.COM of release 1.43. The commit that added this
+; file gives the same program, byte for byte. Changed since then:
+;
+; 12/24/26  Year 2000. Years from 2000 are shown as two digits; they were
+;           shown as "<6" for 2026.
+	.Z80
+	TITLE	DIR
+	NAME	('DIR')
+	CSEG
+DIR:	JP	START
+LMARG:	DB	03H			; left margin on the printer
+CLSCHR:	DB	0CH,'COPYRIGHT 1986, SOFTWARE 2000, INC. (VERSION 01/07/86) ' ; clears the screen after <CR>
+; ----------------------------------------------------------------------
+; DIR [d:][name.typ] [;L]: list the files, ;L on the printer
+; ----------------------------------------------------------------------
+START:	LD	SP,STACK
+	LD	E,0FFH
+	LD	C,20H
+	CALL	05H
+	LD	(CURUSR),A
+	LD	(DIRUSR),A
+	CALL	OPTION
+	CALL	DEFFCB
+	CALL	GETDSK
+	CALL	SEARCH
+	CALL	LISTIT
+	JP	00H
+; ----------------------------------------------------------------------
+; OPTION - look for ;L in the command line
+; ----------------------------------------------------------------------
+OPTION:	LD	DE,80H
+	LD	A,(DE)
+	INC	DE
+	OR	A
+	RET	Z
+	LD	B,A
+L0166:	LD	A,(DE)
+	INC	DE
+	CP	3BH
+	JR	Z,L016F
+	DJNZ	L0166
+	RET
+L016F:	DEC	B
+	RET	Z
+L0171:	LD	A,(DE)
+	INC	DE
+	CALL	UPPER
+	LD	C,A
+	LD	A,(LOPT)
+	CALL	UPPER
+	CP	C
+	JR	NZ,L0185
+	LD	HL,FLAGS
+	SET	1,(HL)
+L0185:	DJNZ	L0171
+	RET
+DEFFCB:	LD	A,(6BH)
+	OR	A
+	JR	Z,L0194
+	LD	A,(69H)
+	LD	(DIRUSR),A
+L0194:	LD	A,(5DH)
+	CP	20H
+	JR	NZ,L01AC
+	LD	A,(65H)
+	CP	20H
+	JR	NZ,L01AC
+	LD	HL,5DH
+	LD	B,0BH
+L01A7:	LD	(HL),3FH
+	INC	HL
+	DJNZ	L01A7
+L01AC:	LD	A,3FH
+	LD	(68H),A
+	RET
+; ----------------------------------------------------------------------
+; GETDSK - allocation, label, date and time of the drive
+; ----------------------------------------------------------------------
+GETDSK:	LD	DE,80H
+	LD	C,1AH
+	CALL	05H
+	CALL	GETDRV
+	LD	C,13H
+	CALL	50H
+	CP	0FFH
+	JR	Z,ERRDSK
+	LD	(L0973),A
+	AND	07H
+	DEC	A
+	DEC	A
+	LD	B,A
+	XOR	A
+	SCF
+L01D0:	ADC	A,A
+	DJNZ	L01D0
+	LD	(L0975),A
+	LD	(L096E),HL
+	LD	(L0970),DE
+	LD	A,C
+	LD	(DSKSEC),A
+	DEC	HL
+	LD	A,H
+	LD	(L0974),A
+	LD	C,19H
+	CALL	05H
+	PUSH	AF
+	CALL	GETDRV
+	LD	C,0EH
+	CALL	05H
+	LD	DE,ALLFCB
+	LD	C,11H
+	CALL	05H
+	INC	A
+	JR	Z,L0217
+	LD	A,(80H)
+	CP	0E5H
+	JR	NZ,L0217
+	LD	A,(8FH)
+	INC	A
+	JR	NZ,L0217
+	LD	HL,80H
+	LD	DE,LABEL
+	LD	BC,10H
+	LDIR
+L0217:	POP	AF
+	LD	E,A
+	LD	C,0EH
+	CALL	05H
+	LD	C,0AH
+	CALL	50H
+	OR	A
+	JR	NZ,ERRDSK
+	LD	A,B
+	LD	(SECNDS),A
+	LD	A,E
+	LD	(MINUTS),A
+	LD	A,D
+	LD	(HOURS),A
+	LD	(JDAY),HL
+	RET
+GETDRV:	LD	A,(5CH)
+	DEC	A
+	JP	P,L0242
+	LD	C,19H
+	CALL	05H
+L0242:	LD	E,A
+	RET
+ERRDSK:	LD	HL,FLAGS
+	RES	1,(HL)
+	CALL	MSGNET
+	JP	00H
+; ----------------------------------------------------------------------
+; SEARCH - read the directory into a table sorted by name
+; ----------------------------------------------------------------------
+SEARCH:	LD	HL,00H
+	LD	(COUNT),HL
+	LD	(TOTAL),HL
+	LD	(LARGST),HL
+	LD	HL,(06H)
+	LD	DE,STACK		; the table starts above the stack
+	LD	(L0978),DE
+	OR	A
+	SBC	HL,DE
+	CALL	DIV8
+	PUSH	HL
+	CALL	DIV8
+	PUSH	HL
+	CALL	DIV8
+	POP	BC
+	ADD	HL,BC
+	POP	BC
+	ADD	HL,BC
+	EX	DE,HL
+	ADD	HL,DE
+	LD	(L0976),HL
+	SRL	D
+	RR	E
+	LD	(L0982),DE
+	LD	DE,80H
+	LD	C,1AH
+	CALL	05H
+	CALL	SETUSR
+	LD	C,11H
+L0291:	LD	DE,5CH
+	CALL	05H
+	CALL	RSTUSR
+	CP	0FFH
+	RET	Z
+	ADD	A,A
+	ADD	A,A
+	ADD	A,A
+	ADD	A,A
+	ADD	A,A
+	LD	E,A
+	LD	D,00H
+	LD	HL,80H
+	ADD	HL,DE
+	LD	A,(HL)
+	CP	0E5H
+	JP	Z,L03C4
+	LD	(L0984),HL
+	LD	BC,10H
+	ADD	HL,BC
+	LD	IY,00H
+	LD	B,C
+L02BB:	LD	E,(HL)
+	INC	HL
+	LD	D,00H
+	LD	A,(L0974)
+	OR	A
+	JR	Z,L02C8
+	LD	D,(HL)
+	INC	HL
+	DEC	B
+L02C8:	LD	A,D
+	OR	E
+	JR	Z,L02CE
+	INC	IY
+L02CE:	DJNZ	L02BB
+	LD	(L0986),IY
+	LD	HL,00H
+	LD	(L097A),HL
+	LD	(L097C),HL
+	LD	HL,(COUNT)
+	LD	A,H
+	OR	L
+	JR	Z,L0346
+	LD	(L097E),HL
+L02E7:	LD	HL,(L097E)
+	LD	DE,(L097C)
+	OR	A
+	SBC	HL,DE
+	SRL	H
+	RR	L
+	ADD	HL,DE
+	LD	(L097A),HL
+	CALL	ENTADR
+	LD	DE,(L0984)
+	LD	B,0CH
+L0302:	LD	A,(DE)
+	INC	DE
+	AND	7FH
+	LD	C,A
+	LD	A,(HL)
+	INC	HL
+	AND	7FH
+	CP	C
+	JR	NZ,L032A
+	DJNZ	L0302
+	LD	HL,(L097A)
+	CALL	ENTADR
+	LD	BC,0CH
+	ADD	HL,BC
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	EX	DE,HL
+	LD	BC,(L0986)
+	ADD	HL,BC
+	EX	DE,HL
+	LD	(HL),D
+	DEC	HL
+	LD	(HL),E
+	JP	L03AA
+L032A:	LD	HL,(L097A)
+	JR	C,L0334
+	LD	(L097E),HL
+	JR	L033B
+L0334:	LD	(L097C),HL
+	INC	HL
+	LD	(L097A),HL
+L033B:	LD	HL,(L097E)
+	LD	DE,(L097C)
+	SBC	HL,DE
+	JR	NZ,L02E7
+L0346:	LD	HL,(L0982)
+	LD	A,H
+	OR	L
+	JR	Z,ERRMEM
+	DEC	HL
+	LD	(L0982),HL
+	LD	HL,(COUNT)
+	CALL	L07C1
+	LD	DE,0EH
+	ADD	HL,DE
+	EX	DE,HL
+	LD	HL,(06H)
+	OR	A
+	SBC	HL,DE
+	JR	C,ERRMEM
+	LD	HL,(COUNT)
+	LD	DE,(L097A)
+	OR	A
+	SBC	HL,DE
+	JR	Z,L037F
+	ADD	HL,HL
+	PUSH	HL
+	LD	HL,(COUNT)
+	CALL	IDXADR
+	LD	E,L
+	LD	D,H
+	INC	DE
+	DEC	HL
+	POP	BC
+	LDDR
+L037F:	LD	HL,(COUNT)
+	CALL	L07C1
+	EX	DE,HL
+	LD	HL,(L0984)
+	LD	BC,0CH
+	LDIR
+	EX	DE,HL
+	LD	DE,(L0986)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	PUSH	DE
+	LD	HL,(L097A)
+	CALL	IDXADR
+	LD	DE,(COUNT)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	DE
+	LD	(COUNT),DE
+	POP	DE
+L03AA:	LD	HL,(TOTAL)
+	LD	BC,(L0986)
+	ADD	HL,BC
+	LD	(TOTAL),HL
+	EX	DE,HL
+	PUSH	HL
+	LD	BC,(LARGST)
+	OR	A
+	SBC	HL,BC
+	POP	HL
+	JR	C,L03C4
+	LD	(LARGST),HL
+L03C4:	CALL	SETUSR
+	LD	C,12H
+	JP	L0291
+ERRMEM:	LD	HL,FLAGS
+	RES	1,(HL)
+	CALL	MSGMEM
+	JP	00H
+DIV8:	SRL	H
+	RR	L
+	SRL	H
+	RR	L
+	SRL	H
+	RR	L
+	RET
+; ----------------------------------------------------------------------
+; LISTIT - the header and the files in columns
+; ----------------------------------------------------------------------
+LISTIT:	CALL	PRMSG
+	DB	0DH,8AH
+	CALL	HEADER
+	LD	HL,(COUNT)
+	LD	A,H
+	OR	L
+	RET	Z
+	LD	(L0992),HL
+	LD	HL,00H
+	LD	(L0994),HL
+	LD	HL,FLAGS
+	RES	0,(HL)
+	LD	DE,(LARGST)
+	LD	A,(L0975)
+	LD	HL,00H
+L040A:	ADD	HL,DE
+	JR	C,L0417
+	DEC	A
+	JR	NZ,L040A
+	LD	DE,03E8H
+	SBC	HL,DE
+	JR	C,L041C
+L0417:	LD	HL,FLAGS
+	SET	0,(HL)
+L041C:	LD	A,(FLAGS)
+	BIT	0,A
+	LD	A,04H
+	JR	Z,L0426
+	DEC	A
+L0426:	LD	(L098E),A
+	LD	HL,FLAGS
+	BIT	1,(HL)
+	JR	NZ,L0442
+	LD	HL,00H
+	LD	DE,13H
+L0436:	ADD	HL,DE
+	DEC	A
+	JR	NZ,L0436
+	LD	BC,(L0992)
+	SBC	HL,BC
+	JR	C,L0456
+L0442:	LD	A,(L098E)
+	LD	C,A
+	LD	B,00H
+	LD	DE,0FFFFH
+	LD	HL,(L0992)
+	DEC	HL
+	OR	A
+L0450:	INC	DE
+	SBC	HL,BC
+	JR	NC,L0450
+	INC	DE
+L0456:	LD	(L098C),DE
+	LD	HL,(L0994)
+	ADD	HL,DE
+	LD	(L0996),HL
+	ADD	HL,DE
+	LD	(L0998),HL
+	ADD	HL,DE
+	LD	(L099A),HL
+L0469:	CALL	MARGIN
+	LD	A,(L098E)
+	LD	B,A
+	LD	HL,L0994
+	JR	L048B
+L0475:	CALL	PRMSG
+	DB	'    ',' '+80H
+	LD	A,(FLAGS)
+	BIT	0,A
+	JR	Z,L048B
+	CALL	PRMSG
+	DB	'   ',' '+80H
+L048B:	PUSH	BC
+	CALL	ENTRY
+	POP	BC
+	DJNZ	L0475
+	CALL	PRMSG
+	DB	0DH,8AH
+	LD	HL,(L0992)
+	LD	A,H
+	OR	L
+	RET	Z
+	LD	HL,(L098C)
+	DEC	HL
+	LD	(L098C),HL
+	LD	A,H
+	OR	L
+	JR	NZ,L0469
+	CALL	MSGCON
+L04AB:	CALL	GETKEY
+	CP	03H
+	RET	Z
+	CP	0DH
+	JR	Z,L04BB
+	CALL	PRMSG
+	DB	87H
+	JR	L04AB
+L04BB:	LD	A,(CLSCHR)
+	CALL	CONOUT
+	CALL	HEADER
+	LD	A,(FLAGS)
+	BIT	0,A
+	LD	HL,(L099A)
+	JR	Z,L04D1
+	LD	HL,(L0998)
+L04D1:	LD	(L0994),HL
+	JP	L041C
+ENTRY:	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	PUSH	DE
+	INC	DE
+	LD	(HL),D
+	DEC	HL
+	LD	(HL),E
+	EX	(SP),HL
+	PUSH	HL
+	LD	DE,(COUNT)
+	OR	A
+	SBC	HL,DE
+	POP	HL
+	JR	NC,L0521
+	CALL	ENTADR
+	INC	HL
+	CALL	PRNAME
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	A,(L0975)
+	LD	B,A
+	LD	HL,00H
+	XOR	A
+	LD	(NZERO),A
+L0500:	ADD	HL,DE
+	JR	NC,L0504
+	INC	A
+L0504:	DJNZ	L0500
+	LD	C,A
+	LD	A,(FLAGS)
+	BIT	0,A
+	LD	A,C
+	JR	Z,L0514
+	CALL	DEC6
+	JR	L0517
+L0514:	CALL	DEC3
+L0517:	CALL	MSGKRE
+	LD	HL,(L0992)
+	DEC	HL
+	LD	(L0992),HL
+L0521:	POP	HL
+	INC	HL
+	INC	HL
+	RET
+; ----------------------------------------------------------------------
+; HEADER - label, date, time, free space, number of files
+; ----------------------------------------------------------------------
+HEADER:	CALL	MARGIN
+	LD	HL,L095C
+	CALL	PRNAME
+	CALL	PRMSG
+	DB	'          ',' '+80H
+	CALL	PRDATE
+	LD	HL,L0967
+	BIT	7,(HL)
+	JR	Z,L0556
+	CALL	PRMSG
+	DB	'    (H)   ',' '+80H
+	JR	L0564
+L0556:	CALL	PRMSG
+	DB	'          ',' '+80H
+L0564:	CALL	PRTIME
+	CALL	PRMSG
+	DB	'         ',' '+80H
+	LD	HL,(L0970)
+	LD	A,H
+	AND	L
+	INC	A
+	JR	Z,L0584
+	CALL	KBYTES
+	CALL	MSGREM
+	JR	L0587
+L0584:	CALL	MSGRDO
+L0587:	CALL	PRMSG
+	DB	0DH,0AH,'      ',' '+80H
+	CALL	MARGIN
+	XOR	A
+	LD	(NZERO),A
+	LD	HL,(COUNT)
+	CALL	DEC5
+	CALL	L08BE
+	LD	HL,(COUNT)
+	DEC	HL
+	LD	A,H
+	OR	L
+	JR	NZ,L05B1
+	CALL	PRMSG
+	DB	' '+80H
+	JR	L05B4
+L05B1:	CALL	L08C7
+L05B4:	CALL	PRMSG
+	DB	'         ',' '+80H
+	LD	A,(DIRUSR)
+	LD	L,A
+	LD	H,00H
+	XOR	A
+	LD	(NZERO),A
+	CALL	DEC2
+	LD	A,(5CH)
+	DEC	A
+	JP	P,L05DA
+	LD	C,19H
+	CALL	05H
+L05DA:	ADD	A,41H
+	CALL	PUTC
+	CALL	PRMSG
+	DB	':'+80H
+	LD	HL,5DH
+	CALL	PRNAME
+	CALL	PRMSG
+	DB	'       ',' '+80H
+	LD	HL,(TOTAL)
+	CALL	KBYTES
+	CALL	L08CC
+	CALL	PRMSG
+	DB	0DH,0AH,8AH
+	RET
+KBYTES:	EX	DE,HL
+	LD	A,(L0975)
+	LD	B,A
+	LD	HL,00H
+	XOR	A
+	LD	(NZERO),A
+L0610:	ADD	HL,DE
+	JR	NC,L0614
+	INC	A
+L0614:	DJNZ	L0610
+	CALL	DEC6
+	CALL	MSGKRE
+	CALL	PRMSG
+	DB	' '+80H
+	RET
+; ----------------------------------------------------------------------
+; PRDATE - the date as dd mmm yy
+; ----------------------------------------------------------------------
+PRDATE:	LD	HL,(JDAY)
+	CALL	FROMJD
+	LD	A,(DAY)
+	OR	A
+	JR	Z,NODATE
+	CALL	DIGITS
+	CALL	PRMSG
+	DB	' '+80H
+	LD	HL,(MONTH)
+	LD	H,00H
+	DEC	HL
+	LD	D,H
+	LD	E,L
+	ADD	HL,DE
+	ADD	HL,DE
+	LD	DE,MONTHS
+	ADD	HL,DE
+	LD	B,03H
+L0644:	LD	A,(HL)
+	INC	HL
+	CALL	PUTC
+	DJNZ	L0644
+	CALL	PRMSG
+	DB	' '+80H
+	LD	A,(YEAR)
+	CP	100
+	JR	C,SHOWYR
+	SUB	100				; 2000-2099
+SHOWYR:	CALL	DIGITS
+	JR	L0660
+NODATE:	LD	B,09H
+	LD	A,2AH
+L065B:	CALL	PUTC
+	DJNZ	L065B
+L0660:	RET
+; ----------------------------------------------------------------------
+; FROMJD - day number HL (1 = 1 Jan 1948) to DAY, MONTH and YEAR
+; (since 1900). 447CH is the day number of 31 Dec 1947 counted from 1900
+; ----------------------------------------------------------------------
+FROMJD:	EX	DE,HL
+	LD	HL,08001H
+	OR	A
+	SBC	HL,DE
+	JP	Z,NOTSET
+	LD	HL,0447CH
+	ADD	HL,DE
+	LD	E,00H
+	ADD	HL,HL
+	JR	NC,L0676
+	INC	E
+	INC	E
+L0676:	ADD	HL,HL
+	JR	NC,L067A
+	INC	E
+L067A:	LD	BC,05B5H		; days in four years
+	LD	A,0FFH
+L067F:	INC	A
+	OR	A
+	SBC	HL,BC
+	JR	NC,L067F
+	DEC	E
+	JP	P,L067F
+L0689:	LD	(YEAR),A
+	ADD	HL,BC
+	LD	A,L
+	AND	0FCH
+	OR	H
+	JR	NZ,L0699
+	LD	A,(YEAR)
+	DEC	A
+	JR	L0689
+L0699:	SRL	H
+	RR	L
+	SRL	H
+	RR	L
+	LD	B,1CH
+	LD	A,(YEAR)
+	AND	03H
+	JR	NZ,L06AB
+	INC	B
+L06AB:	LD	A,B
+	LD	(L0873),A
+	LD	BC,0C00H
+	LD	D,00H
+	LD	IX,MONLEN
+L06B8:	LD	E,(IX+0)
+	OR	A
+	SBC	HL,DE
+	INC	BC
+	INC	IX
+	JR	C,L06D2
+	JR	Z,L06D2
+	DJNZ	L06B8
+NOTSET:	XOR	A
+	LD	(DAY),A
+	LD	(MONTH),A
+	LD	(YEAR),A
+	RET
+L06D2:	ADD	HL,DE
+	LD	A,C
+	LD	(MONTH),A
+	LD	A,L
+	LD	(DAY),A
+	RET
+; ----------------------------------------------------------------------
+; PRTIME - the time as hh:mm:ss
+; ----------------------------------------------------------------------
+PRTIME:	LD	A,(HOURS)
+	CALL	DIGITS
+	CALL	PRMSG
+	DB	':'+80H
+	LD	A,(MINUTS)
+	CALL	DIGITS
+	CALL	PRMSG
+	DB	':'+80H
+	LD	A,(SECNDS)
+; ----------------------------------------------------------------------
+; DIGITS - A as two digits
+; ----------------------------------------------------------------------
+DIGITS:	LD	B,2FH
+L06F5:	INC	B
+	SUB	0AH
+	JP	P,L06F5
+	ADD	A,3AH
+	PUSH	AF
+	LD	A,B
+	CALL	PUTC
+	POP	AF
+	CALL	PUTC
+	RET
+PRNAME:	LD	B,08H
+	CALL	PRCHRS
+	BIT	7,(HL)
+	JR	Z,L0716
+	CALL	PRMSG
+	DB	':'+80H
+	JR	L071A
+L0716:	CALL	PRMSG
+	DB	'.'+80H
+L071A:	LD	B,03H
+	CALL	PRCHRS
+	RET
+PRCHRS:	LD	A,(HL)
+	INC	HL
+	CALL	PUTC
+	DJNZ	PRCHRS
+	RET
+MARGIN:	LD	A,(FLAGS)
+	BIT	1,A
+	RET	Z
+	LD	A,(LMARG)
+	OR	A
+	RET	Z
+	LD	B,A
+L0734:	CALL	PRMSG
+	DB	' '+80H
+	DJNZ	L0734
+	RET
+	LD	C,98H			; not called
+	LD	DE,09680H
+	CALL	DIGIT
+	LD	C,0FH
+	LD	DE,04240H
+	CALL	DIGIT
+	CALL	COMMA
+DEC6:	LD	C,01H
+	LD	DE,086A0H
+	CALL	DIGIT
+DEC5:	LD	C,00H
+	LD	DE,02710H
+	CALL	DIGIT
+	LD	C,00H
+	LD	DE,03E8H
+	CALL	DIGIT
+	CALL	COMMA
+DEC3:	LD	C,00H
+	LD	DE,64H
+	CALL	DIGIT
+DEC2:	LD	C,00H
+	LD	DE,0AH
+	CALL	DIGIT
+	LD	A,L
+	ADD	A,30H
+	CALL	PUTC
+	RET
+COMMA:	PUSH	AF
+	LD	A,(NZERO)
+	OR	A
+	JR	Z,L078D
+	CALL	PRMSG
+	DB	','+80H
+	JR	L0791
+L078D:	CALL	PRMSG
+	DB	' '+80H
+L0791:	POP	AF
+	RET
+DIGIT:	LD	B,0FFH
+	OR	A
+L0796:	INC	B
+	SBC	HL,DE
+	SBC	A,C
+	JR	NC,L0796
+	ADD	HL,DE
+	ADC	A,C
+	PUSH	AF
+	LD	A,B
+	OR	A
+	JR	NZ,L07AD
+	LD	A,(NZERO)
+	OR	A
+	JR	NZ,L07B2
+	LD	B,0F0H
+	JR	L07B2
+L07AD:	LD	A,01H
+	LD	(NZERO),A
+L07B2:	LD	A,B
+	ADD	A,30H
+	CALL	PUTC
+	POP	AF
+	RET
+ENTADR:	CALL	IDXADR
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+L07C1:	CALL	L07CA
+	LD	BC,(L0976)
+	ADD	HL,BC
+	RET
+L07CA:	PUSH	HL
+	ADD	HL,HL
+	PUSH	HL
+	ADD	HL,HL
+	POP	BC
+	ADD	HL,BC
+	POP	BC
+	ADD	HL,BC
+	ADD	HL,HL
+	RET
+IDXADR:	ADD	HL,HL
+	LD	BC,(L0978)
+	ADD	HL,BC
+	RET
+SETUSR:	LD	A,(DIRUSR)
+	CALL	CHGUSR
+	RET
+RSTUSR:	PUSH	AF
+	LD	A,(CURUSR)
+	CALL	CHGUSR
+	POP	AF
+	RET
+CHGUSR:	LD	E,A
+	PUSH	DE
+	CALL	GETUSR
+	POP	DE
+	CP	E
+	RET	Z
+	PUSH	DE
+	LD	C,20H
+	CALL	05H
+	CALL	GETUSR
+	POP	DE
+	CP	E
+	RET	Z
+	CALL	MSGPRV
+	JP	00H
+GETUSR:	LD	E,0FFH
+	LD	C,20H
+	CALL	05H
+	RET
+; ----------------------------------------------------------------------
+; PRMSG - print the text after the CALL. Bit 7 marks its last character
+; ----------------------------------------------------------------------
+PRMSG:	EX	(SP),HL
+	CALL	PRSTR
+	EX	(SP),HL
+	RET
+PRSTR:	PUSH	AF
+L0814:	LD	A,(HL)
+	INC	HL
+	CALL	PUTC
+	OR	A
+	JP	P,L0814
+	POP	AF
+	RET
+; ----------------------------------------------------------------------
+; PUTC - print A on the console or, with ;L, on the printer
+; ----------------------------------------------------------------------
+PUTC:	PUSH	HL
+	LD	HL,FLAGS
+	BIT	1,(HL)
+	POP	HL
+	JR	NZ,LSTOUT
+	JR	CONOUT
+	PUSH	BC			; not called
+	PUSH	DE
+	PUSH	HL
+	LD	C,03H
+	CALL	05H
+	POP	HL
+	POP	DE
+	POP	BC
+	RET
+GETKEY:	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+L0839:	LD	E,0FFH
+	LD	C,06H
+	CALL	05H
+	OR	A
+	JR	Z,L0839
+	POP	HL
+	POP	DE
+	POP	BC
+	RET
+CONOUT:	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	PUSH	AF
+	AND	7FH
+	LD	E,A
+	LD	C,04H
+	CALL	05H
+	POP	AF
+	POP	HL
+	POP	DE
+	POP	BC
+	RET
+LSTOUT:	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	PUSH	AF
+	AND	7FH
+	LD	E,A
+	LD	C,05H
+	CALL	05H
+	POP	AF
+	POP	HL
+	POP	DE
+	POP	BC
+	RET
+UPPER:	CP	61H
+	RET	C
+	CP	7BH
+	RET	NC
+	SUB	20H
+	RET
+MONLEN:	DB	1FH
+L0873:	DB	1CH,1FH,1EH,1FH,1EH,1FH,1FH,1EH,1FH,1EH,1FH
+LOPT:	DB	'L'
+MSGCON:	CALL	PRMSG
+	DB	0DH,0AH,'<CR> to Continue',' '+80H
+	RET
+MSGKRE:	CALL	PRMSG
+	DB	'K'+80H
+	RET
+MSGREM:	CALL	PRMSG
+	DB	'REMAININ','G'+80H
+	RET
+MSGRDO:	CALL	PRMSG
+	DB	'    DISK READ ONL','Y'+80H
+	RET
+L08BE:	CALL	PRMSG
+	DB	' FIL','E'+80H
+	RET
+L08C7:	CALL	PRMSG
+	DB	'S'+80H
+	RET
+L08CC:	CALL	PRMSG
+	DB	'DISPLAYE','D'+80H
+	RET
+MSGMEM:	CALL	PRMSG
+	DB	0DH,0AH,'Insufficient memory',07H,0DH,8AH
+	RET
+MONTHS:	DB	'JanFebMarAprMayJunJulAugSepOctNovDec'
+MSGNET:	CALL	PRMSG
+	DB	0DH,0AH,'Network error',07H,0DH,8AH
+	RET
+MSGPRV:	CALL	PRMSG
+	DB	0DH,0AH,'Non-privileged user',07H,0DH,8AH
+	RET
+ALLFCB:	DB	'?'
+	DB	0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+LABEL:	DB	0E5H
+L095C:	DB	'           '
+L0967:	DB	00H,00H,00H,0FFH
+FLAGS:	DB	00H			; bit 0: K over 999, bit 1: printer
+CURUSR:	DB	00H
+DIRUSR:	DB	00H
+L096E:	DB	00H,00H
+L0970:	DB	00H,00H
+DSKSEC:	DB	00H
+L0973:	DB	00H
+L0974:	DB	00H
+L0975:	DB	00H
+L0976:	DB	00H,00H
+L0978:	DB	00H,00H
+L097A:	DB	00H,00H
+L097C:	DB	00H,00H
+L097E:	DB	00H,00H
+COUNT:	DB	00H,00H
+L0982:	DB	00H,00H
+L0984:	DB	00H,00H
+L0986:	DB	00H,00H
+TOTAL:	DB	00H,00H
+LARGST:	DB	00H,00H
+L098C:	DB	00H,00H
+L098E:	DB	00H,00H,00H
+NZERO:	DB	00H
+L0992:	DB	00H,00H
+L0994:	DB	00H,00H
+L0996:	DB	00H,00H
+L0998:	DB	00H,00H
+L099A:	DB	00H,00H
+HOURS:	DB	00H
+MINUTS:	DB	00H
+SECNDS:	DB	00H
+JDAY:	DW	1F41H
+YEAR:	DB	00H			; since 1900
+MONTH:	DB	00H
+DAY:	DB	00H			; 0 = no date
+	DS	128
+STACK:
+
+	END	DIR

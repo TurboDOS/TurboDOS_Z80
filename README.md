@@ -15,6 +15,13 @@ seconds. It needs `EMU` and `TZ80` (see below) and `TOOLSZ80`, a folder with
 [RomWBW](https://github.com/TurboDOS/RomWBW) can use OUTDIR as the Z80
 distribution.
 
+## Commands
+
+`cmds/` has the source of two commands, `DATE` and `DIR`, disassembled from the
+`.COM` files of release 1.43 and corrected for years after 1999 (see the head
+of each file). `cmds/build.sh OUTDIR` builds them. It needs `M80.COM` and
+`GEN.COM` in `TOOLSZ80`.
+
 ## Assemble and compare
 
 `build/verify.sh [OUTDIR]` assembles every module and compares it with the
