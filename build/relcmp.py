@@ -5,11 +5,15 @@
   relcmp.py cmp   OURS_DIR SHIPPED...    compare OURS_DIR/*.rel with the modules
                                          of the SHIPPED .REL files, by name
 
+Modules in changed-1.44.txt (next to this script) differ on purpose. cmp prints
+the reason and how they differ, but doesn't count them as errors.
+
 The comparison is by meaning, not by bit layout: the bytes of each segment,
 the relocation of each word, every use of an external symbol (the external
 chains are followed), the public symbols with their values and the start
-address. ?ORIG? and ?UNIT? are left out, because every distributor stamped its
-own, and so is C0INIT, which our LCLUSR needs for M80 (see there)."""
+address. ?ORIG? and ?UNIT?, the serial number of the shipped modules, are left
+out, because 1.44 has none, and so is C0INIT, which our LCLUSR needs for M80
+(see there)."""
 import glob, os, sys
 
 SEG = {0: 'abs', 1: 'code', 2: 'data'}      # 3 = the common block selected last
@@ -172,7 +176,9 @@ def main():
     for f in glob.glob(os.path.join(sys.argv[2], '*.[rR][eE][lL]')):
         for m in parse(open(f, 'rb').read()):
             ours[os.path.basename(f)[:-4].upper()] = m
-    bad = 0
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'changed-1.44.txt')) as f:
+        changed = dict(line.rstrip().split(None, 1) for line in f if line.strip())
+    bad = intended = 0
     covered = set()             # shipped modules that one of ours matches
     for n in sorted(ours):
         name = ours[n].name
@@ -185,17 +191,22 @@ def main():
         same = [f for d, f in res if not d]
         covered |= {(name, f) for f in same}
         if best[0]:
-            bad += 1
-            print(f'{n}: DIFFERS from {best[1]}')
+            if name in changed:
+                intended += 1
+                print(f'{n}: changed on purpose: {changed[name]}')
+            else:
+                bad += 1
+                print(f'{n}: DIFFERS from {best[1]}')
             for line in best[0]:
                 print('   ', line)
         else:
             print(f'{n}: same ({", ".join(same)})')
     for n in sorted(shipped):
         for f, m in shipped[n]:
-            if (n, f) not in covered:
+            if (n, f) not in covered and n not in changed:
                 print(f'{n}: the one in {f} has no matching source')
-    print(f'{len(ours) - bad} of {len(ours)} modules match')
+    print(f'{len(ours) - bad - intended} of {len(ours)} modules match, '
+          f'{intended} changed on purpose, {bad} wrong')
     sys.exit(bad != 0)
 
 

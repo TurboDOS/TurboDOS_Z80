@@ -17,10 +17,8 @@
 	.Z80
 	TITLE	SPLMSG
 	NAME	('SPLMSG')
-	PUBLIC	?ORIG?,?UNIT?,SPLERR
+	PUBLIC	SPLERR
 	EXTRN	CONINI,CONSI,CONSO,CONST,DMS,UPRCAS
-?ORIG?	EQU	18H
-?UNIT?	EQU	406H
 
 	CSEG
 ; ----------------------------------------------------------------------

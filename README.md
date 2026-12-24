@@ -1,10 +1,35 @@
 # TurboDOS_Z80
 
-The TurboDOS Z80 1.43 operating-system modules as M80 source (`*.MAC`),
-disassembled from the shipped `.REL` files. Every module of the release has
-source here: 61 files, which assemble with Microsoft M80 and match the shipped
-objects in code and data, relocation, external references, public symbols and
-start address.
+The TurboDOS Z80 1.44 operating-system modules as M80 source (`*.MAC`). They
+were disassembled from the shipped `.REL` files of release 1.43, and every
+module of that release has source here: 61 files, which assemble with Microsoft
+M80. 57 of them match the shipped objects in code and data, relocation,
+external references, public symbols and start address. The other four are the
+changes of 1.44.
+
+## Changes from 1.43
+
+| Module | Change |
+|---|---|
+| `FILMGR` | Opening `$.DIR` or `$.DSK` with CR = 0FFH returns 0 for the S1 byte (the Software 2000 patch 1.43-01, now in the source) |
+| `LCLUSR` | New sign-on line, `TurboDOS 1.44, (c) 1986 Software 2000, Inc., 2026 Lodden Services, LLC`, without the serial number |
+| `NONFIL` | T-function 12 returns 0 for the origin and the unit number. The version byte stays 14H |
+| `OSLOAD` | The copyright line of the loader no longer ends with the serial number |
+| all | `?ORIG?` and `?UNIT?` are gone. GEN accepts modules without a serial number, also together with the modules of a serialized 1.43 set |
+
+**Take the patch 1.43-01 out of your `.PAR` file.** These lines belong to the
+1.43 module. With the `FILMGR` here they patch the wrong place, and the S1 byte
+comes out wrong:
+
+```
+OPNFIL+3D = PATCH
+PATCH     = 0CD,CKSPFN,03E,000,0C2,OCECOM,033,033,0C3,OPNFIL+48
+```
+
+They are still needed with the `.REL` files of 1986. In the `.PAR` files in
+`Min-Ez/` they are comments now, for packages from `build/build-dist.sh`.
+
+The last state that is all 1.43 has the tag `v1.43-last`.
 
 ## Build the distribution
 
@@ -25,8 +50,10 @@ of each file). `cmds/build.sh OUTDIR` builds them. It needs `M80.COM` and
 ## Assemble and compare
 
 `build/verify.sh [OUTDIR]` assembles every module and compares it with the
-shipped object of the same name. It prints one line per module and takes about
-10 seconds. It needs files that are not in this repository:
+shipped 1.43 object of the same name. It prints one line per module, and the
+differences of the four modules that 1.44 changes on purpose, which are listed
+in `build/changed-1.44.txt`. It takes about 10 seconds and needs files that are
+not in this repository:
 
 | Variable | Default | Is |
 |---|---|---|
@@ -35,8 +62,8 @@ shipped object of the same name. It prints one line per module and takes about
 | `Z80DIR` | `~/src/turbodos_z80` | folder with `M80.COM` and the shipped `.REL` files |
 
 `build/relcmp.py` does the comparison. `build/relcmp.py list FILE.REL` prints
-the modules in a file with their sizes. The serial numbers (`?ORIG?` and
-`?UNIT?`) are not compared, because every distributor stamped its own.
+the modules in a file with their sizes. The serial numbers of the shipped
+modules (`?ORIG?` and `?UNIT?`) are not compared.
 
 ## Rules
 

@@ -23,11 +23,9 @@
 	.Z80
 	TITLE	SYSNIT
 	NAME	('SYSNIT')
-	PUBLIC	?ORIG?,?UNIT?,SYSDSK
+	PUBLIC	SYSDSK
 	EXTRN	BFLNIT,BMINIT,DSKNIT,DSPNIT,HDWNIT,LCLNIT
 	EXTRN	NETNIT,RCDNIT,RESUME,SVCNIT,USRNIT
-?ORIG?	EQU	18H
-?UNIT?	EQU	406H
 
 ; SYSNT0 - start address of the system; GEN takes it from the END statement.
 ; It is defined up here, before DSEG, because M80 otherwise writes a garbage
