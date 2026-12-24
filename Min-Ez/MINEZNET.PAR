@@ -28,7 +28,10 @@ AUTUSR = 080		; Autologon privileged user 0
 ;==================================================
 ;	TurboDOS 1.43 Patch for Z80 (20-JAN-87)
 ;==================================================
-OPNFIL+3D = PATCH
-PATCH     = 0CD,CKSPFN,03E,000,0C2,OCECOM,033,033,0C3,OPNFIL+48
+;  TurboDOS 1.44 has this correction in its FILMGR and must not be
+;  patched. Remove the ";" of the next two lines only for the
+;  STDxxxx.REL files of 1.43:
+;OPNFIL+3D = PATCH
+;PATCH     = 0CD,CKSPFN,03E,000,0C2,OCECOM,033,033,0C3,OPNFIL+48
 ;
 ;	*** END OF MINEZNET.PAR ***

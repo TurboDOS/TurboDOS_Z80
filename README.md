@@ -26,9 +26,8 @@ OPNFIL+3D = PATCH
 PATCH     = 0CD,CKSPFN,03E,000,0C2,OCECOM,033,033,0C3,OPNFIL+48
 ```
 
-They are still needed with the `.REL` files of 1986. The `.PAR` files in
-`Min-Ez/` have them, so remove them there when you build with the packages from
-`build/build-dist.sh`.
+They are still needed with the `.REL` files of 1986. In the `.PAR` files in
+`Min-Ez/` they are comments now, for packages from `build/build-dist.sh`.
 
 The last state that is all 1.43 has the tag `v1.43-last`.
 
