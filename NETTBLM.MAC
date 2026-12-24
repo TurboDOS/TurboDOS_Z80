@@ -1,0 +1,45 @@
+;============================================================================
+; MODULE NETTBL
+;============================================================================
+; Network topology tables: circuit assignment table, default destination id,
+; message forwarding table. The variant of STDSLMIN, with room for 4 circuits
+; instead of 16; the module name in the object is NETTBL.
+;
+; Segment sizes: DSEG=28 bytes
+; Public symbols:
+;   CKTAST  circuit assignment table (NETTBL)
+;   DEFDID  default destination id for messages
+;   FWDTBL  message forwarding table
+;   NMBCKT  number of network circuits this processor is connected to
+; External references:
+;   CKTDRA
+;   CKTDRB
+;   CKTDRC
+;   CKTDRD
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	NETTBL
+	NAME	('NETTBL')
+	PUBLIC	?ORIG?,?UNIT?,CKTAST,DEFDID,FWDTBL,NMBCKT
+	EXTRN	CKTDRA,CKTDRB,CKTDRC,CKTDRD
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; NMBCKT - number of network circuits this processor is connected to
+NMBCKT::	DB	01H
+; DEFDID - default destination id for messages
+DEFDID::	DB	00H,00H
+; CKTAST - circuit assignment table (NETTBL)
+CKTAST::	DB	00H,00H
+	DW	CKTDRA
+	DB	00H,01H
+	DW	CKTDRB
+	DB	00H,02H
+	DW	CKTDRC
+	DB	00H,03H
+	DW	CKTDRD
+; FWDTBL - message forwarding table
+FWDTBL::	DB	0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH,0FFH
+
+	END

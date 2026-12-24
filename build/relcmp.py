@@ -167,31 +167,37 @@ def main():
     for f in sys.argv[3:]:
         for m in parse(open(f, 'rb').read()):
             shipped.setdefault(m.name, []).append((os.path.basename(f), m))
+    # by file: DSKTBL.rel and DSKTBLS.rel both hold a module DSKTBL
     ours = {}
     for f in glob.glob(os.path.join(sys.argv[2], '*.[rR][eE][lL]')):
         for m in parse(open(f, 'rb').read()):
-            ours[m.name] = m
+            ours[os.path.basename(f)[:-4].upper()] = m
     bad = 0
+    covered = set()             # shipped modules that one of ours matches
     for n in sorted(ours):
-        if n not in shipped:
+        name = ours[n].name
+        if name not in shipped:
             print(f'{n}: no shipped module of this name')
             bad += 1
             continue
-        res = [(diff(ours[n], m), f) for f, m in shipped[n]]
+        res = [(diff(ours[n], m), f) for f, m in shipped[name]]
         best = min(res, key=lambda r: len(r[0]))
         same = [f for d, f in res if not d]
+        covered |= {(name, f) for f in same}
         if best[0]:
             bad += 1
             print(f'{n}: DIFFERS from {best[1]}')
             for line in best[0]:
                 print('   ', line)
         else:
-            rest = [f for d, f in res if d]
-            print(f'{n}: same ({", ".join(same)})' + (f'; other variant in {", ".join(rest)}' if rest else ''))
-    for n in sorted(set(shipped) - set(ours)):
-        print(f'{n}: shipped in {shipped[n][0][0]}, no source')
+            print(f'{n}: same ({", ".join(same)})')
+    for n in sorted(shipped):
+        for f, m in shipped[n]:
+            if (n, f) not in covered:
+                print(f'{n}: the one in {f} has no matching source')
     print(f'{len(ours) - bad} of {len(ours)} modules match')
     sys.exit(bad != 0)
 
 
-main()
+if __name__ == '__main__':
+    main()

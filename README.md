@@ -1,9 +1,10 @@
 # TurboDOS_Z80
 
 The TurboDOS Z80 1.43 operating-system modules as M80 source (`*.MAC`),
-disassembled from the shipped `.REL` files. All 55 modules assemble with
-Microsoft M80 and match the shipped objects: the same code and data, the same
-relocation, the same external references, public symbols and start address.
+disassembled from the shipped `.REL` files. Every module of the release has
+source here: 61 files, which assemble with Microsoft M80 and match the shipped
+objects in code and data, relocation, external references, public symbols and
+start address.
 
 ## Assemble and compare
 
@@ -30,10 +31,16 @@ the modules in a file with their sizes. The serial numbers (`?ORIG?` and
   `SYSNIT.MAC` work around this; the comments there say how. Run `verify.sh`
   after any change to a module that uses `COMMON`.
 
-## What is missing
+## Table variants
 
-* `OSBOOT`, `TPCSUP` and `USRSUP` have no Z80 source yet. The 8086 versions
-  are in [TurboDOS86](https://github.com/TurboDOS/TurboDOS86).
-* Three table modules exist in more than one shipped variant, and only the
-  STDMASTR one has source. Without source: `DSKTBL` of STDSLAVE, STDSLAVX and
-  STDSLMIN, `LSTTBL` of STDSLAVE and STDSLAVX, `NETTBL` of STDSLMIN.
+The packages contain different versions of three table modules. A `.GEN` list
+that names modules instead of a package has to use the right file:
+
+| Module | File | Packages |
+|---|---|---|
+| `DSKTBL` | `DSKTBL` | STDMASTR, STDSINGL, STDSPOOL, STDLOADR |
+| | `DSKTBLS` | STDSLAVE, STDSLAVX, STDSLMIN |
+| `LSTTBL` | `LSTTBL` | STDMASTR, STDSINGL, STDSPOOL |
+| | `LSTTBLS` | STDSLAVE, STDSLAVX |
+| `NETTBL` | `NETTBL` | STDMASTR, STDSLAVE, STDSLAVX |
+| | `NETTBLM` | STDSLMIN |

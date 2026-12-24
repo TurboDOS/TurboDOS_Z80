@@ -1,0 +1,240 @@
+;======================================================================
+;  TPCSUP - File sharing, region locks and exact file lengths (optional)
+;======================================================================
+;  Processes T-functions 44 to 49, which 1.43 added for TurboDOS/PC. The
+;  exact length of an open file, 32 bits, is kept in its open-file entry
+;  (GETTFL gives its address, GETTFF tests if the entry has one).
+;
+;  Reconstructed from TPCSUP.REL; descriptions are drawn from the TurboDOS 1.4
+;  Implementor's/Programmer's Guides, from TPCSUP.A (8086) and from code
+;  reading (inferred where noted).
+;======================================================================
+
+	.Z80
+	TITLE	TPCSUP
+	NAME	('TPCSUP')
+	PUBLIC	?ORIG?,?UNIT?,TOFFCN,TMFFCN,TLRFCN,TFRFCN
+	PUBLIC	SFLFCN,RFLFCN,CHKTFF
+	EXTRN	CFSFIL,CKLCOM,EXITA,FND1FP,FNDLOK,FNDNXT
+	EXTRN	FREFIL,FRELEP,GETCRA,GETDMA,GETPFA,GETS1A
+	EXTRN	GETTFF,GETTFL,LOKFIL,LOKLEN,LOKOFF,MAKFIL
+	EXTRN	MAKLOK,OPNFIL,RESFCB,SELFCB,SETPFA
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	CSEG
+
+;------------------------------------------------------------
+;  TOFFCN - T-function 44, open file (sharing).
+;    B = sharing vector, DE = FCB address
+;    L = 0 open, 1 also return S1, -1 also return the length
+;------------------------------------------------------------
+TOFFCN::	CALL	SELFCB	; select the FCB
+	LD	A,(IX+51)	; PD+51: saved L, the three-way flag
+	OR	A
+	JR	Z,TOF1
+	CALL	GETCRA
+	LD	(HL),0FFH	; CR = FFH: OPNFIL returns S1 there
+TOF1:	CALL	GETS1A
+	LD	(HL),0	; S1 = 0
+	LD	A,(IX+48)	; PD+48: saved B, the sharing vector
+	CALL	OPNFIL
+	OR	A
+	JR	NZ,TOFERR
+	LD	A,(IX+51)	; exact length wanted (L = -1)?
+	INC	A
+	RET	NZ
+	CALL	GETPFA	; yes: keep our open-file entry
+	PUSH	HL
+	CALL	FND1FP	; look for another entry of the file
+TOFLP:	OR	A
+	JR	Z,TOFCAL	; none: calculate the length
+	CALL	GETTFF
+	JR	NZ,TOFHAV	; this one has a length
+	CALL	FNDNXT
+	JR	TOFLP
+TOFHAV:	CALL	GETCRA
+	EX	DE,HL
+	CALL	GETTFL
+	LD	BC,4
+	LDIR		; length to FCB bytes 32-35
+	POP	HL
+	CALL	SETPFA	; back to our own entry
+	CALL	GETCRA
+	JR	PUTTFL
+TOFCAL:	POP	HL
+	PUSH	HL
+	CALL	SETPFA
+	CALL	LOKFIL
+	CALL	CFSFIL	; file size in records to R0-R2
+	POP	HL
+	CALL	SETPFA
+	CALL	FREFIL
+	OR	A
+	JR	NZ,TOFERR
+	CALL	GETCRA
+	RES	7,(HL)
+	LD	C,(HL)	; bytes in the last record (0 = 128)
+	INC	C
+	DEC	C
+	JR	Z,TOF2
+	LD	C,1	; not full: one record less
+TOF2:	INC	HL
+	LD	A,(HL)
+	SUB	C
+	LD	(HL),A
+	INC	HL
+	LD	A,(HL)
+	SBC	A,0
+	LD	(HL),A
+	INC	HL
+	LD	A,(HL)
+	SBC	A,0
+	RRA		; records * 128 + bytes: shift the
+	LD	(HL),A	;   record count right by one, its low
+	DEC	HL	;   bit goes to bit 7 of the byte count
+	LD	A,(HL)
+	RRA
+	LD	(HL),A
+	DEC	HL
+	LD	A,(HL)
+	RRA
+	LD	(HL),A
+	DEC	HL
+	JR	NC,PUTTFL
+	SET	7,(HL)
+
+;------------------------------------------------------------
+;  PUTTFL - Store the length at HL in the open-file entry.
+;------------------------------------------------------------
+PUTTFL:	EX	DE,HL
+	CALL	GETTFL
+	EX	DE,HL
+	LD	BC,4
+	LDIR
+	RET
+TOFERR:	JP	EXITA
+
+;------------------------------------------------------------
+;  TMFFCN - T-function 45, make file (sharing).
+;    B = sharing vector, DE = FCB address
+;------------------------------------------------------------
+TMFFCN::	CALL	SELFCB	; select the FCB
+	CALL	GETS1A
+	LD	(HL),0	; S1 = 0
+	LD	A,(IX+48)	; PD+48: saved B, the sharing vector
+	CALL	MAKFIL
+	OR	A
+	JP	NZ,EXITA
+	CALL	GETTFL
+	LD	B,4
+	XOR	A
+TMFCLR:	LD	(HL),A	; exact length = 0
+	INC	HL
+	DJNZ	TMFCLR
+	RET
+
+;------------------------------------------------------------
+;  TLRFCN - T-function 46, lock region.
+;    DE = FCB address, DMA area = offset and length
+;------------------------------------------------------------
+TLRFCN::	CALL	SELFCB	; select the FCB
+	CALL	RESFCB	; restore it from the open-file entry
+	OR	A
+	JR	NZ,TLRXIT
+	CALL	GETRGN
+	RET	Z	; length 0: nothing to lock
+	CALL	CKLCOM	; in conflict with another lock?
+	OR	A
+	JR	NZ,TLRXIT
+	CALL	MAKLOK	; no: make the lock
+TLRXIT:	JP	EXITA
+
+;------------------------------------------------------------
+;  TFRFCN - T-function 47, unlock region.
+;    DE = FCB address, DMA area = offset and length
+;------------------------------------------------------------
+TFRFCN::	CALL	SELFCB	; select the FCB
+	CALL	RESFCB
+	OR	A
+	JR	NZ,TFRXIT
+	CALL	GETRGN
+	RET	Z
+	CALL	FNDLOK	; exactly this region locked?
+	INC	A
+	JP	Z,FRELEP	; yes: free it
+	LD	A,0FFH	; no: error
+TFRXIT:	JP	EXITA
+
+;------------------------------------------------------------
+;  SFLFCN - T-function 48, set file length.
+;    DE = FCB address, DMA area = length
+;------------------------------------------------------------
+SFLFCN::	CALL	SELFCB	; select the FCB
+	CALL	RESFCB
+	OR	A
+	JP	NZ,EXITA
+	CALL	SETTFL	; our own entry
+	CALL	FND1FP	; and all others of the file
+SFLLP:	OR	A
+	RET	Z
+	CALL	SETTFL
+	CALL	FNDNXT
+	JR	SFLLP
+SETTFL:	CALL	GETTFL
+	EX	DE,HL
+	CALL	GETDMA
+	LD	BC,4
+	LDIR
+	RET
+
+;------------------------------------------------------------
+;  RFLFCN - T-function 49, return file length.
+;    DE = FCB address, the length goes to the DMA area
+;------------------------------------------------------------
+RFLFCN::	CALL	SELFCB	; select the FCB
+	CALL	RESFCB
+	OR	A
+	JP	NZ,EXITA
+	CALL	GETDMA
+	EX	DE,HL
+	CALL	GETTFL
+	LD	BC,4
+	LDIR
+	RET
+
+;------------------------------------------------------------
+;  CHKTFF - Check for an exact length when a file is closed (FILMGR).
+;    A = 0 if the open-file entry has none. Otherwise A = FFH, bit 1
+;    of PD+93 is set, and PD+107 = bytes in the last record (1-128).
+;------------------------------------------------------------
+CHKTFF::	CALL	GETTFF
+	LD	A,0
+	RET	Z
+	SET	1,(IX+93)	; PD+93: flags
+	CALL	GETTFL
+	LD	A,(HL)
+	AND	7FH	; bytes in the last record
+	JR	NZ,CHK1
+	LD	A,80H	; the last record is full
+CHK1:	LD	(IX+107),A	; PD+107: byte count for the directory
+	LD	A,0FFH
+	RET
+
+;------------------------------------------------------------
+;  GETRGN - Copy offset and length of a region from the DMA area
+;    to LOKOFF and LOKLEN. Z is set if the length is 0.
+;------------------------------------------------------------
+GETRGN:	CALL	GETDMA
+	LD	DE,LOKOFF
+	LD	BC,8
+	LDIR
+	LD	HL,LOKLEN
+	LD	B,4
+	XOR	A
+GETRG1:	OR	(HL)
+	INC	HL
+	DJNZ	GETRG1
+	RET
+
+	END

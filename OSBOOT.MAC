@@ -1,0 +1,261 @@
+;======================================================================
+;  OSBOOT - Bootstrap: find OSLOAD.COM, load it and start it
+;======================================================================
+;  The hardware-independent part of a bootstrap in ROM or on a boot track
+;  (Z80 Implementor's Guide, chapter 5, "Bootstrap"). It searches drives A
+;  to P for OSLOAD.COM in user area 0, again and again until it is found.
+;  Only the first directory extent of the file is loaded, up to 16 KB.
+;
+;  The hardware driver supplies:
+;    INIT    set up the hardware; returns HL = load address
+;    SELECT  select drive A (0-15); returns A = 0 if not ready, otherwise
+;            A = -1 and HL = 11-byte disk specification table (DST)
+;    READ    read physical sector DE of track BC to HL; returns A = 0 if ok
+;    XFER    start the loaded program
+;    RAM     64 bytes of working storage
+;
+;  Reconstructed from OSBOOT.REL; descriptions are drawn from the TurboDOS 1.4
+;  Implementor's/Programmer's Guides, from OSBOOT.A (8086) and from code
+;  reading (inferred where noted).
+;======================================================================
+
+	.Z80
+	TITLE	OSBOOT
+	NAME	('OSBOOT')
+	PUBLIC	?ORIG?,?UNIT?,OSBOOT,OSLDFN
+	EXTRN	INIT,RAM,READ,SELECT,XFER
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+;  Working storage at RAM. The stack is at the top of the 64 bytes.
+;
+;  RAM+0   copy of the DST:
+;     +0     BLKSIZ, block size (3 = 1K, 4 = 2K ... 7 = 16K)
+;     +1     NMBLKS, number of blocks (word)
+;     +3     NMBDIR, number of directory blocks
+;     +4     SECSIZ, physical sector size (0 = 128, 1 = 256 ...)
+;     +5     SECTRK, physical sectors per track (word)
+;     +7     TRKDSK, tracks on the disk (word)
+;     +9     RESTRK, reserved tracks (word)
+;  RAM+11  load address (word)
+;  RAM+13  current drive
+;  RAM+14  physical sector number from the start of block 0 (3 bytes)
+;  RAM+17  directory entries left on this drive (word)
+;  RAM+19  physical sectors of the file left to load
+;  RAM+20  physical sectors left in this block
+;  RAM+21  current read address (word)
+;  RAM+23  allocation map of the file (16 bytes)
+
+	CSEG
+
+;------------------------------------------------------------
+;  OSBOOT - Cold-start entry. Never returns.
+;------------------------------------------------------------
+OSBOOT::	DI
+	LD	SP,RAM+64
+	CALL	INIT	; set up the hardware
+	LD	(RAM+11),HL	; load address
+DRIVEA:	XOR	A	; start with drive A
+TRYDRV:	LD	(RAM+13),A
+	CALL	SELECT	; drive ready?
+	OR	A
+	JR	NZ,GOTDRV
+NXTDRV:	LD	A,(RAM+13)	; no: next drive
+	INC	A
+	CP	16
+	JR	C,TRYDRV
+	JR	DRIVEA	; after P start again with A
+
+;------------------------------------------------------------
+;  GOTDRV - The drive is ready: search its directory.
+;------------------------------------------------------------
+GOTDRV:	LD	DE,RAM	; copy the DST
+	LD	BC,11
+	LDIR
+	LD	HL,(RAM+3)	; directory blocks
+	LD	H,0
+	LD	A,(RAM)
+	AND	7
+	ADD	A,2	; 32-byte entries in a block = 4 << BLKSIZ
+	CALL	SHLHL
+	LD	(RAM+17),HL	; entries in the directory
+	LD	HL,(RAM+11)
+	LD	(RAM+21),HL	; read to the load address
+	XOR	A
+	LD	(RAM+16),A
+	LD	H,A
+	LD	L,A
+	LD	(RAM+14),HL	; from sector 0
+RDDIR:	CALL	RDSEC
+	JR	NZ,NXTDRV	; read error
+	LD	HL,4
+	CALL	SHLSEC
+	EX	DE,HL	; DE = entries in a physical sector
+	LD	HL,(RAM+21)
+CHKENT:	PUSH	DE
+	LD	B,11
+	LD	A,(HL)	; user area 0?
+	INC	HL
+	OR	A
+	JR	NZ,SKPENT
+	LD	DE,OSLDFN
+CHKCHR:	LD	A,(DE)	; compare the name without attributes
+	SUB	(HL)
+	AND	7FH
+	JR	NZ,SKPENT
+	INC	DE
+	INC	HL
+	DJNZ	CHKCHR
+	POP	DE
+	JR	FOUND
+SKPENT:	INC	HL	; skip the rest of the name
+	DJNZ	SKPENT
+	LD	DE,20	; and of the entry
+	ADD	HL,DE
+	PUSH	HL
+	LD	HL,(RAM+17)
+	DEC	HL
+	LD	(RAM+17),HL
+	LD	A,H
+	OR	L	; end of the directory?
+	POP	HL
+	POP	DE
+	JR	Z,NXTDRV	; yes: not on this drive
+	DEC	DE
+	LD	A,D
+	OR	E	; end of the sector?
+	JR	NZ,CHKENT
+	CALL	INCSEC
+	JR	RDDIR
+
+;------------------------------------------------------------
+;  FOUND - HL = byte 12 of the directory entry: load the file.
+;------------------------------------------------------------
+FOUND:	INC	HL
+	INC	HL
+	INC	HL
+	LD	A,(HL)	; record count
+	INC	HL
+	LD	DE,RAM+23
+	PUSH	DE
+	LD	BC,16
+	LDIR		; copy the allocation map
+	LD	C,A
+	LD	A,(RAM+4)
+	OR	A
+	JR	Z,SAVCNT
+	DEC	C	; records to physical sectors, rounded up
+CNTLP:	SRL	C
+	DEC	A
+	JR	NZ,CNTLP
+	INC	C
+SAVCNT:	LD	A,C
+	LD	(RAM+19),A	; sectors to load
+NXTBLK:	POP	HL	; HL = next entry of the map
+	LD	E,(HL)
+	INC	HL
+	LD	D,0
+	LD	BC,(RAM+1)
+	DEC	BC
+	LD	A,B
+	OR	A	; more than 256 blocks on the disk?
+	JR	Z,BLKNUM
+	LD	D,(HL)	; yes: 16-bit block numbers
+	INC	HL
+BLKNUM:	PUSH	HL
+	EX	DE,HL
+	LD	A,(RAM+4)
+	LD	B,A
+	LD	A,(RAM)
+	AND	7
+	SUB	B	; BLKSIZ - SECSIZ
+	PUSH	AF
+	JR	Z,SAVSEC
+	LD	B,A
+	XOR	A
+BLKSEC:	ADD	HL,HL	; block number to sector number
+	RLA
+	DJNZ	BLKSEC
+SAVSEC:	LD	(RAM+14),HL
+	LD	(RAM+16),A
+	POP	AF
+	LD	B,A
+	LD	A,1
+	JR	Z,SAVSPB
+SPBLP:	ADD	A,A
+	DJNZ	SPBLP
+SAVSPB:	LD	(RAM+20),A	; sectors in a block
+LODSEC:	CALL	RDSEC
+	POP	HL
+	JP	NZ,NXTDRV	; read error
+	PUSH	HL
+	LD	HL,128
+	CALL	SHLSEC	; HL = bytes in a physical sector
+	LD	DE,(RAM+21)
+	ADD	HL,DE
+	LD	(RAM+21),HL	; next read address
+	LD	HL,RAM+19
+	DEC	(HL)	; whole file loaded?
+	JP	Z,XFER	; yes: start it
+	CALL	INCSEC
+	LD	HL,RAM+20
+	DEC	(HL)	; end of the block?
+	JR	NZ,LODSEC
+	JP	NXTBLK
+
+;------------------------------------------------------------
+;  RDSEC - Read the sector at RAM+14 to the address at RAM+21.
+;    Returns Z if ok.
+;------------------------------------------------------------
+RDSEC:	LD	HL,(RAM+14)	; A,HL = sector number
+	LD	A,(RAM+16)
+	LD	DE,(RAM+5)	; sectors per track
+	LD	BC,-1
+DIVHI:	OR	A
+DIVLO:	INC	BC	; BC = track
+	SBC	HL,DE
+	JR	NC,DIVLO
+	DEC	A
+	JP	P,DIVHI
+	ADD	HL,DE
+	EX	DE,HL	; DE = sector on the track
+	LD	HL,(RAM+9)
+	ADD	HL,BC	; skip the reserved tracks
+	LD	C,L
+	LD	B,H
+	LD	HL,(RAM+21)
+	CALL	READ
+	OR	A
+	RET
+
+;------------------------------------------------------------
+;  INCSEC - Go to the next physical sector.
+;------------------------------------------------------------
+INCSEC:	LD	HL,(RAM+14)
+	INC	HL
+	LD	(RAM+14),HL
+	LD	A,H
+	OR	L
+	RET	NZ
+	LD	HL,RAM+16
+	INC	(HL)
+	RET
+
+;------------------------------------------------------------
+;  SHLSEC - HL = HL << SECSIZ.
+;  SHLHL  - HL = HL << A (A not 0).
+;------------------------------------------------------------
+SHLSEC:	LD	A,(RAM+4)
+	OR	A
+	RET	Z
+SHLHL:	ADD	HL,HL
+	DEC	A
+	JR	NZ,SHLHL
+	RET
+
+;------------------------------------------------------------
+;  OSLDFN - Name of the loader (patch), without the dot.
+;------------------------------------------------------------
+OSLDFN::	DB	'OSLOAD  COM'
+
+	END
