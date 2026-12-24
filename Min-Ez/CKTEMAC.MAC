@@ -1,0 +1,2481 @@
+	TITLE	TurboDOS Ethernet / ARP / IPv4 / UDP / TCP-demux Driver
+	SUBTTL	Min-eZ V1.xM (eZ80F91 EMAC + KSZ8081MNX PHY)
+;
+;	CKTEMAC.MAC
+;	Polled eZ80F91 EMAC + KSZ8081MNX PHY driver + minimal ARP / IPv4 /
+;	UDP stack targeting Linux tdfsd, plus IPv4 protocol demux (17=UDP
+;	for tdfsd, 6=TCP for CONTEL, 1=ICMP Echo Reply).
+;
+;	Hardware target: Min-eZ V1.xM (eZ80F91 at 50 MHz + KSZ8081MNX PHY)
+;	  - EMAC shared SRAM kept high at 0FFC000H-0FFDFFFH (8 KB) and
+;	    accessed via 24-bit ADL (.LIL) block transfers so Z80 banks
+;	    preserve 56 KB TPA + 8 KB Common Memory.
+;	  - Polled operation (no EMAC interrupts enabled); fixes AN0212 bugs:
+;	      1. No printf / while(1) halt on TxAbort (reclaims and counts).
+;	      2. Drains ALL queued Rx frames while RRP != RWP, updating
+;	         EMAC_RRP after each frame, then clearing RXDONE/RXOVRRUN.
+;	      3. Checks Tx ring free space before writing a Tx descriptor.
+;	      4. Proper big-endian EtherType decoding ((hi << 8) | lo).
+;	  - Falls back to D_EUI (02h,06h,0Ah,0Eh,00h,00h) if AT24MAC402 I2C
+;	    MAC reader callback (AT24CB) is 0 or returns non-zero.
+;
+;	TurboDOS CKTDRV interface:
+;	  CKTIN@  - Cold-start init (called from HDWNIT); initializes EMAC,
+;	            PHY, tdfsd boot ID, and links POLND via LNKPOL##.
+;	  CKTDR@  - C=0: receive message into DE; C=1: send message at DE.
+;	            Returns A=0 ok, A=0FFH with DE = crashed peer node.
+;
+;	Low-level / shared network entry points (M80 6-char unique names):
+;	  EMAC_INIT     - Init EMAC + KSZ8081MNX PHY (returns A=0 ok)
+;	  EMAC_TX_FRAME - Send raw Ethernet frame at HL, len BC (A=0 ok)
+;	  EMAC_POLL_RX  - Drain Rx ring, run ARP/IPv4/UDP/TCP/ICMP demux
+;	  IP_TX         - Send IPv4 packet: A=proto, HL=payload, BC=len,
+;	                  DE=ptr to 4-byte dest IP (A=0 ok)
+;	  TCPREG        - Register TCP Rx callback in HL (called on proto=6)
+;
+;	Note on MINEZ.INC:
+;	  All eZ80F91 EMAC / RAM_CTL / KSZ8081MNX equates are defined locally
+;	  below so CKTEMAC.MAC assembles standalone without MINEZ.INC.
+;	  (M80 keeps only 6 significant characters per symbol name; all
+;	  symbols in this file have unique 6-character prefixes.)
+;
+; Version date: 12/24/26
+;
+	.Z80
+	NAME	('CKTEMC')
+;
+;-----------------------------------------------------------------------
+; eZ80F91 Internal I/O & EMAC Registers (from eZ80F91_emac.h / datasheet)
+;-----------------------------------------------------------------------
+;
+RAMCTL	EQU	0B4H			; RAM_CTL: internal RAM control
+GPRMEN	EQU	80H			;   enable GP SRAM (xE000-xFFFF)
+ERAMEN	EQU	40H			;   enable EMAC SRAM (xC000-xDFFF)
+RAMADU	EQU	0B5H			; RAM_ADDR_U: upper byte (0FFH)
+;
+EMTEST	EQU	020H			; EMAC_TEST
+EMCFG1	EQU	021H			; EMAC_CFG1
+PADEN	EQU	80H			;   pad short packets
+ADPADN	EQU	40H			;   auto-detect pad enable
+VLPAD	EQU	20H			;   VLAN pad enable
+CRCEN	EQU	10H			;   append 4-byte CRC on Tx
+FULLD	EQU	08H			;   full duplex
+FLCHK	EQU	04H			;   frame length check
+HUGEN	EQU	02H			;   huge packet enable
+DCRCC	EQU	01H			;   delayed CRC check
+;
+EMCFG2	EQU	022H			; EMAC_CFG2 (BPNB/NOBO/LCOL)
+EMCFG3	EQU	023H			; EMAC_CFG3 (retries)
+EMCFG4	EQU	024H			; EMAC_CFG4
+TPCF	EQU	40H			;   Rx pause control frame
+THDF	EQU	20H			;   Tx half-duplex jam
+PARF	EQU	10H			;   pass all Rx frames
+RXFC	EQU	08H			;   Rx flow control
+TXFC	EQU	04H			;   Tx flow control
+TPAUSE	EQU	02H			;   test pause
+RXEN	EQU	01H			;   enable EMAC receiver
+;
+EMSTAD	EQU	025H			; EMAC_STAD_0..5 (025H..02AH)
+EMTPTL	EQU	02BH			; EMAC_TPTV_L
+EMTPTH	EQU	02CH			; EMAC_TPTV_H
+EMIPGT	EQU	02DH			; EMAC_IPGT
+EMIPG1	EQU	02EH			; EMAC_IPGR1
+EMIPG2	EQU	02FH			; EMAC_IPGR2
+EMMAXL	EQU	030H			; EMAC_MAXF_L
+EMMAXH	EQU	031H			; EMAC_MAXF_H
+EMAFR	EQU	032H			; EMAC_AFR
+PROMIS	EQU	08H			;   promiscuous
+AMCAST	EQU	04H			;   accept all multicast
+QMCAST	EQU	02H			;   accept qualified multicast
+BCAST	EQU	01H			;   accept broadcast
+;
+EMHTBL	EQU	033H			; EMAC_HTBL_0..7 (033H..03AH)
+EMMIIM	EQU	03BH			; EMAC_MIIMGT
+LCTLD	EQU	80H			;   load control data (write PHY)
+RSTAT	EQU	40H			;   read status (read PHY)
+CLKD20	EQU	06H			;   MDC = SCLK / 20 (50MHz/20=2.5MHz)
+;
+EMCTLL	EQU	03CH			; EMAC_CTLD_L
+EMCTLH	EQU	03DH			; EMAC_CTLD_H
+EMRGAD	EQU	03EH			; EMAC_RGAD (PHY reg #)
+EMFIAD	EQU	03FH			; EMAC_FIAD (PHY addr)
+EMPTMR	EQU	040H			; EMAC_PTMR (Tx poll timer)
+EMRST	EQU	041H			; EMAC_RST
+EMRSTV	EQU	3FH			;   SRST|HRTFN|HRRFN|HRTMC|HRRMC|HRMGT
+EMTLBL	EQU	042H			; EMAC_TLBP_L
+EMTLBH	EQU	043H			; EMAC_TLBP_H
+EMBPL	EQU	044H			; EMAC_BP_L
+EMBPH	EQU	045H			; EMAC_BP_H
+EMBPU	EQU	046H			; EMAC_BP_U
+EMRHBL	EQU	047H			; EMAC_RHBP_L
+EMRHBH	EQU	048H			; EMAC_RHBP_H
+EMRRPL	EQU	049H			; EMAC_RRP_L
+EMRRPH	EQU	04AH			; EMAC_RRP_H
+EMBUFS	EQU	04BH			; EMAC_BUFSZ
+BUF32	EQU	03H			;   32-byte buffers (EMAC_BUFSZ=0C0H)
+EMIEN	EQU	04CH			; EMAC_IEN
+EMISTA	EQU	04DH			; EMAC_ISTAT
+RXDONE	EQU	08H			;   Rx frame done
+RXOVRR	EQU	04H			;   Rx overrun
+TXDONE	EQU	01H			;   Tx frame done
+EMPRSL	EQU	04EH			; EMAC_PRSD_L
+EMPRSH	EQU	04FH			; EMAC_PRSD_H
+EMMIIS	EQU	050H			; EMAC_MIISTAT
+MGTBSY	EQU	80H			;   MII management busy
+EMRWPL	EQU	051H			; EMAC_RWP_L
+EMRWPH	EQU	052H			; EMAC_RWP_H
+;
+;-----------------------------------------------------------------------
+; KSZ8081MNX PHY Equates (from KSZ8081MNX_phy.h / IEEE 802.3)
+;-----------------------------------------------------------------------
+;
+PHYADR	EQU	01H			; PHY_ADDRESS = 0x0001
+PHYCRG	EQU	00H			; PHY_CREG (BMCR)
+PHYRST	EQU	8000H			;   software reset
+PHYANE	EQU	1000H			;   auto-negotiation enable
+PHYANR	EQU	0200H			;   restart auto-negotiation
+PHYSRG	EQU	01H			; PHY_SREG (BMSR)
+PHYLNK	EQU	0004H			;   link established
+PHYCAN	EQU	0008H			;   can auto-negotiate
+PHYANC	EQU	0020H			;   auto-negotiation complete
+PHYID1	EQU	02H			; PHY_ID1_REG
+PHYID2	EQU	03H			; PHY_ID2_REG
+EXPID1	EQU	0022H			; expected KSZ8081MNX ID1
+EXPID2	EQU	1560H			; expected KSZ8081MNX ID2
+PHYADV	EQU	04H			; PHY_ANEG_ADV_REG
+ADVVAL	EQU	01E1H			;   100FD|100HD|10FD|10HD|802.3
+PHYDRG	EQU	30			; PHY_DIAG_REG (KSZ8081MNX PHY Ctrl 1)
+;
+;-----------------------------------------------------------------------
+; EMAC Shared SRAM Ring Layout (0FFC000H - 0FFDFFFH)
+;-----------------------------------------------------------------------
+;
+EMRAMU	EQU	0FFH			; upper byte of 0FFC000H
+TXBASE	EQU	0C000H			; 2 KB Tx ring: 0FFC000H-0FFC7FFH
+TXEND	EQU	0C800H
+TXSIZE	EQU	0800H
+RXBASE	EQU	0C800H			; 6 KB Rx ring: 0FFC800H-0FFDFFFH
+RXEND	EQU	0E000H
+DESCSZ	EQU	7			; 3B np + 2B pktsz + 2B stat
+EMOWNS	EQU	80H			; high byte of stat (8000H)
+TXABRT	EQU	40H			; high byte of stat (4000H)
+MINFRM	EQU	60			; min Ethernet frame (ex-CRC)
+MAXFRM	EQU	1514			; max Ethernet frame (ex-CRC)
+;
+;-----------------------------------------------------------------------
+; Network & tdfsd Protocol Constants
+;-----------------------------------------------------------------------
+;
+ETARP	EQU	0806H			; EtherType: ARP
+ETIPV4	EQU	0800H			; EtherType: IPv4
+ETTDFS	EQU	88B5H			; EtherType: raw tdfsd
+PRICMP	EQU	1			; IPv4 proto: ICMP
+PRTCP	EQU	6			; IPv4 proto: TCP (CONTEL)
+PRUDP	EQU	17			; IPv4 proto: UDP (tdfsd)
+;
+F.DATA	EQU	1			; tdfsd link frame types
+F.ACK	EQU	2
+F.HELO	EQU	3
+F.PING	EQU	4
+F.PONG	EQU	5
+F.UNRE	EQU	6
+;
+TACKD	EQU	3			; ~50 ms at 60 Hz tick
+TMORTX	EQU	30			; 500 ms at 60 Hz
+MAXTX	EQU	6			; Tx retries before peer crash
+TPING	EQU	120			; 2 s at 60 Hz
+THELLO	EQU	60			; 1 s at 60 Hz
+TPEER	EQU	180			; 3 s at 60 Hz
+MAXMSG	EQU	184			; largest TurboDOS message
+MAXRX	EQU	MAXMSG+2		; type, seq, message
+EHLEN	EQU	16			; dest(6)+src(6)+88B5(2)+len(2)
+;
+ARPCNT	EQU	4			; 4-entry ARP cache
+;
+;-----------------------------------------------------------------------
+; eZ80 / Z180 I/O Macros for Microsoft M80 (.Z80 mode)
+;-----------------------------------------------------------------------
+;
+IN0A	MACRO	PORT
+	DB	0EDH, 38H, PORT
+	ENDM
+;
+OUT0A	MACRO	PORT
+	DB	0EDH, 39H, PORT
+	ENDM
+;
+LDAMB	MACRO				; LD A, MB
+	DB	0EDH, 6EH
+	ENDM
+;
+;=======================================================================
+	DSEG
+;=======================================================================
+;
+;--- Patchable Network Parameters (set in .PAR file) ---
+;
+MYMAC::	DB	0FCH,0C2H,3DH,21H,0F6H,0A9H ; Min-eZ S/N=4 AT24MAC402 EUI-48
+MYIP::	DB	192,168,0,41		; board IPv4 address
+SUBMSK::DB	255,255,255,0		; subnet mask
+GWIP::	DB	192,168,0,1		; default gateway IP
+MYPORT::DW	7012			; local UDP port for tdfsd
+PEERIP::DB	192,168,0,22		; Linux tdfsd host IP (nexus2)
+PEERPT::DW	7011			; Linux tdfsd UDP port
+PEERAD::DW	0101H			; TurboDOS node address of tdfsd
+HELNOD::DW	0100H			; 0100H = ask tdfsd to assign node
+AT24CB::DW	0			; optional I2C AT24MAC402 reader cb:
+					; called with HL=MYMAC; A=0 if ok
+;
+;--- EMAC Hardware / Link State ---
+;
+EMACUP:	DB	0			; 0FFH = EMAC/PHY init succeeded
+LNKSPD:	DB	0			; bit0=100M, bit1=FD (from PHY)
+TXWP:	DW	TXBASE			; Tx write offset in 0FFC000H..C7FFH
+TXRP:	DW	TXBASE			; Tx read offset in 0FFC000H..C7FFH
+RXRP:	DW	RXBASE			; Rx read offset in 0FFC800H..DFFFH
+TXABCN::DW	0			; TxAbort frame counter (stats)
+RXOKCN::DW	0			; Rx good frame counter (stats)
+RXERCN::DW	0			; Rx error/drop counter (stats)
+;
+;--- 24-bit ADL (.LIL) Copy Trampoline (executes in Z80 mode) ---
+;
+XFRSRC:	DW	0
+XFRSRU:	DB	0
+XFRDST:	DW	0
+XFRDSU:	DB	0
+XFRCNT:	DW	0
+XFRCNU:	DB	0
+;
+DSCRB:	DS	DESCSZ			; 7-byte descriptor scratch
+STATBF:	DW	0			; 2-byte status scratch
+PADZ:	DB	0			; zero byte source for padding
+TXCSRC:	DW	0			; Tx split-copy scratch: src
+TXCLEN:	DW	0			;   raw frame length
+TXCTOT:	DW	0			;   padded tx_len
+ARPPIP:	DW	0			; ARPADD scratch: ip ptr
+ARPPMA:	DW	0			;   mac ptr
+ARPFRE:	DW	0			;   first free slot ptr
+;
+;--- ARP Cache (4 entries x 11 bytes: valid(1), ip(4), mac(6)) ---
+;
+ARPTBL:	DS	ARPCNT * 11
+ARPRR:	DB	0			; round-robin replacement index
+;
+;--- Demux / IPv4 / UDP / TCP Hook ---
+;
+TCPCB::	DW	0			; TCP Rx callback (set by CONTEL)
+IPID:	DW	1			; IPv4 identification counter
+RXSRC4:	DS	4			; saved source IP of current IPv4 pkt
+RXDST4:	DS	4			; saved dest IP of current IPv4 pkt
+RXIPLN:	DW	0			; IPv4 payload length
+RXIPHL:	DB	0			; IPv4 header length in bytes
+;
+;--- Shared Ethernet Frame Buffers (Z80 bank/common) ---
+;
+RXBUF:	DS	1522			; received Ethernet frame
+TXBUF:	DS	1522			; outgoing Ethernet frame
+;
+;--- tdfsd Link Protocol State (matches CKTW55 / CKTNE2 v3) ---
+;
+HELPL:	DB	3,0			; HELLO payload: version 3, flags 0
+NODEOK:	DB	0			; 0FFH = node settled
+CRASHN:	DW	0			; crashed node to report
+MYBOOT:	DW	0,0			; 32-bit boot id
+;
+RXSPH:	DW	0			; message-received semaphore
+	DW	RXSPH+2
+	DW	RXSPH+2
+TXMX:	DW	1			; Tx mutex semaphore
+	DW	TXMX+2
+	DW	TXMX+2
+;
+PEERMC:	DB	0FFH,0FFH,0FFH,0FFH,0FFH,0FFH
+SLOTF:	DB	0
+SLOT:	DS	MAXRX
+PENDF:	DB	0
+PNDSEQ:	DB	0
+PNDNW:	DB	0
+PEND:	DS	MAXMSG
+LASTRX:	DB	0FFH
+TXSEQ:	DB	0
+ACKED:	DB	0
+TRIES:	DB	0
+TXMSG:	DW	0
+TXSTRT:	DW	0
+TXBUSY:	DB	0
+ACKP:	DB	0FFH
+ACKT:	DW	0
+ACKNW:	DB	0
+PEERV:	DB	1
+PONGP:	DB	0
+PINGP:	DB	0
+HELLOP:	DB	0FFH
+PEERUP:	DB	0
+PEERKN:	DB	0
+PEERBT:	DW	0,0
+CRASHF:	DB	0
+PINGT:	DW	0
+PINGS:	DB	0
+HELLOT:	DW	0
+TDFFRM:	DS	2 + MAXRX		; length(2) + type + seq + payload
+;
+;=======================================================================
+	COMMON	/?INIT?/
+;=======================================================================
+;
+;	CKTIN@: TurboDOS cold-start circuit initialization (DI held)
+;
+CKTIN@::
+	CALL	EMAC_INIT		; bring up EMAC + KSZ8081MNX PHY
+	LD	HL,(TICCNT##)		; seed boot ID from timer + R + MAC
+	LD	A,R
+	XOR	L
+	LD	L,A
+	LD	A,(MYMAC+5)
+	XOR	H
+	LD	H,A
+	LD	(MYBOOT),HL
+	LD	DE,5A5AH
+	ADD	HL,DE
+	LD	A,(MYMAC+4)
+	XOR	H
+	LD	H,A
+	LD	(MYBOOT+2),HL
+	LD	HL,(TICCNT##)
+	LD	(HELLOT),HL
+	LD	(PINGT),HL
+	XOR	A
+	LD	(HELLOP),A		; send initial HELLO on first poll
+	LD	HL,(HELNOD)
+	LD	DE,0100H
+	OR	A
+	SBC	HL,DE
+	JR	NZ,CI.CLM
+	LD	HL,HELPL+1		; 0100H => ask tdfsd for node (ASSIGN)
+	SET	1,(HL)
+	JR	CI.POL
+CI.CLM:	LD	A,0FFH
+	LD	(NODEOK),A
+CI.POL:	LD	DE,POLND
+	JP	LNKPOL##
+	DB	0,0			; pad for GEN.COM INIT LDIR off-by-one
+;
+;=======================================================================
+	CSEG
+;=======================================================================
+;
+;-----------------------------------------------------------------------
+; EMAC_INIT: Initialize eZ80F91 EMAC, 0FFC000H SRAM, and KSZ8081MNX PHY
+; Exit:  A = 0 on success, non-zero error code on failure
+;-----------------------------------------------------------------------
+EMAC_INIT::
+	XOR	A
+	LD	(EMACUP),A
+;
+;	Optional I2C AT24MAC402 MAC read callback; else keep D_EUI
+;
+	LD	HL,(AT24CB)
+	LD	A,H
+	OR	L
+	JR	Z,EI.MAC
+	LD	DE,EI.RET
+	PUSH	DE
+	PUSH	HL
+	LD	HL,MYMAC
+	RET				; call (AT24CB) with HL=MYMAC
+EI.RET:	OR	A
+	JR	Z,EI.MAC
+	LD	HL,DEUI			; fallback to D_EUI on failure
+	LD	DE,MYMAC
+	LD	BC,6
+	LDIR
+;
+;	Enable internal EMAC SRAM at 0FFC000H-0FFDFFFH
+;
+EI.MAC:	LD	A,EMRAMU
+	OUT0A	RAMADU			; RAM_ADDR_U = 0FFH
+	IN0A	RAMCTL
+	OR	ERAMEN			; enable EMAC SRAM (keep GPRM_EN)
+	OUT0A	RAMCTL
+;
+;	Reset EMAC blocks and disable interrupts (polled driver)
+;
+	XOR	A
+	OUT0A	EMIEN
+	LD	A,EMRSTV
+	OUT0A	EMRST
+;
+;	Program station MAC address into EMAC_STAD_0..5 and verify
+;
+	LD	HL,MYMAC
+	LD	C,EMSTAD
+	LD	B,6
+EI.STW:	LD	A,(HL)
+	PUSH	BC
+	LD	B,0			; eZ80 internal I/O requires A[15:8]=00h
+	OUT	(C),A
+	POP	BC
+	INC	HL
+	INC	C
+	DJNZ	EI.STW
+	LD	HL,MYMAC
+	LD	C,EMSTAD
+	LD	B,6
+EI.STV:	PUSH	BC
+	LD	B,0			; eZ80 internal I/O requires A[15:8]=00h
+	IN	A,(C)
+	POP	BC
+	CP	(HL)
+	LD	A,0FFH			; PEMAC_NOT_FOUND
+	RET	NZ
+	INC	HL
+	INC	C
+	DJNZ	EI.STV
+;
+	XOR	A
+	OUT0A	EMIEN
+	DEC	A			; 0FFH
+	OUT0A	EMISTA			; clear all pending flags
+;
+;	Configure 32-byte EMAC buffer granularity and Tx/Rx boundary ptrs
+;
+	LD	A,BUF32 SHL 6		; 0C0H = 32-byte buffers
+	OUT0A	EMBUFS
+	LD	A,14H
+	OUT0A	EMTPTL
+	XOR	A
+	OUT0A	EMTPTH
+;
+	LD	HL,TXBASE
+	LD	(TXWP),HL
+	LD	(TXRP),HL
+	LD	A,L
+	OUT0A	EMTLBL
+	LD	A,H
+	OUT0A	EMTLBH
+;
+	LD	HL,RXBASE
+	LD	(RXRP),HL
+	LD	A,L
+	OUT0A	EMBPL
+	OUT0A	EMRRPL
+	LD	A,H
+	OUT0A	EMBPH
+	OUT0A	EMRRPH
+	LD	A,EMRAMU
+	OUT0A	EMBPU
+;
+	LD	HL,RXEND
+	LD	A,L
+	OUT0A	EMRHBL
+	LD	A,H
+	OUT0A	EMRHBH
+;
+;	Clear first Tx descriptor status (HOST_OWNS) in 0FFC000H SRAM
+;
+	XOR	A
+	LD	(STATBF),A
+	LD	(STATBF+1),A
+	LD	HL,STATBF
+	LD	DE,TXBASE+5
+	LD	BC,2
+	CALL	Z2EMAC
+;
+;	Configure EMAC registers (polled, PADEN+CRCEN, BROADCAST filter)
+;
+	LD	A,01H
+	OUT0A	EMPTMR			; minimal Tx poll timer
+	XOR	A
+	OUT0A	EMTEST
+	LD	A,PADEN OR CRCEN OR FULLD
+	OUT0A	EMCFG1
+	LD	A,38H			; late collision window = 56
+	OUT0A	EMCFG2
+	LD	A,0FH			; 15 retries
+	OUT0A	EMCFG3
+	LD	A,RXEN			; enable Rx, use EMAC_AFR filter
+	OUT0A	EMCFG4
+	LD	A,BCAST			; accept own STAD + broadcast
+	OUT0A	EMAFR
+	XOR	A
+	OUT0A	EMMAXL
+	LD	A,06H			; max frame = 1536 bytes
+	OUT0A	EMMAXH
+;
+;	Release EMAC from reset and set MII management clock (SCLK/20)
+;
+	XOR	A
+	OUT0A	EMRST
+	LD	A,CLKD20
+	OUT0A	EMMIIM
+;
+;	Verify EMAC shared SRAM read/write at 0FFC000H + 10..17
+;
+	LD	B,8
+	LD	HL,TXBUF
+	LD	A,10
+EI.SMF:	LD	(HL),A
+	INC	HL
+	INC	A
+	DJNZ	EI.SMF
+	LD	HL,TXBUF
+	LD	DE,TXBASE+10
+	LD	BC,8
+	CALL	Z2EMAC
+	LD	HL,TXBASE+10
+	LD	DE,RXBUF
+	LD	BC,8
+	CALL	EMAC2Z
+	LD	B,8
+	LD	HL,RXBUF
+	LD	A,10
+EI.SMC:	CP	(HL)
+	JR	Z,EI.SMN
+	LD	A,0FBH			; PEMAC_SMEM_FAIL
+	RET
+EI.SMN:	INC	HL
+	INC	A
+	DJNZ	EI.SMC
+;
+;	Initialize KSZ8081MNX PHY (non-fatal if cable is unplugged)
+;
+	CALL	PHYINI
+	CP	0FEH			; PHY_NOT_FOUND / PHYREAD_ERROR
+	RET	Z
+	CP	0FDH
+	RET	Z
+;
+	LD	A,0FFH
+	OUT0A	EMISTA			; clear status before starting
+	LD	(EMACUP),A
+	XOR	A			; PEMAC_INIT_DONE
+	RET
+;
+DEUI:	DB	02H,06H,0AH,0EH,00H,00H
+;
+;-----------------------------------------------------------------------
+; PHYINI: Probe and configure KSZ8081MNX PHY at PHYADR = 1
+; Exit:  A = 0 if link up, 0FCH if no link yet, 0FEH/0FDH if PHY error
+;-----------------------------------------------------------------------
+PHYINI:	LD	A,PHYADR
+	OUT0A	EMFIAD
+;
+	LD	A,PHYID1		; verify PHY ID1 = 0022H
+	CALL	PHYRD
+	LD	DE,EXPID1
+	OR	A
+	SBC	HL,DE
+	LD	A,0FEH			; PEMAC_PHY_NOT_FOUND
+	RET	NZ
+;
+	LD	A,PHYID2		; verify PHY ID2 = 156xH (ignore rev nibble)
+	CALL	PHYRD
+	LD	A,L
+	AND	0F0H
+	LD	L,A
+	LD	DE,EXPID2
+	OR	A
+	SBC	HL,DE
+	LD	A,0FEH
+	RET	NZ
+;
+	LD	A,PHYCRG		; soft-reset PHY
+	LD	HL,PHYRST
+	CALL	PHYWR
+	LD	BC,2000H
+PI.RW:	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,PI.RW
+;
+	LD	A,PHYADV		; advertise 100FD/100HD/10FD/10HD
+	LD	HL,ADVVAL
+	CALL	PHYWR
+;
+	LD	A,PHYCRG		; restart auto-negotiation
+	LD	HL,PHYANE OR PHYANR
+	CALL	PHYWR
+;
+;	Wait bounded time (~2s) for link; if unplugged, leave EMAC active
+;
+	LD	B,40
+PI.WT:	PUSH	BC
+	LD	A,PHYSRG
+	CALL	PHYRD
+	POP	BC
+	LD	A,L
+	AND	low (PHYANC OR PHYLNK)
+	CP	low (PHYANC OR PHYLNK)
+	JR	Z,PI.LNK
+	LD	DE,0FFFFH
+PI.DL:	DEC	DE
+	LD	A,D
+	OR	E
+	JR	NZ,PI.DL
+	DJNZ	PI.WT
+	LD	A,0FCH			; no link yet (non-fatal)
+	RET
+;
+PI.LNK:	LD	A,PHYDRG		; read KSZ8081MNX reg 30 (bits 2:0)
+	CALL	PHYRD
+	LD	A,L
+	AND	07H
+	LD	E,PADEN OR CRCEN	; default half duplex
+	CP	5			; 5 = 10FD
+	JR	Z,PI.FD
+	CP	6			; 6 = 100FD
+	JR	NZ,PI.HD
+PI.FD:	LD	E,PADEN OR CRCEN OR FULLD
+PI.HD:	LD	(LNKSPD),A
+	LD	A,E
+	OUT0A	EMCFG1
+	XOR	A
+	RET
+;
+;	PHYRD: Read PHY reg A -> HL
+;
+PHYRD:	OUT0A	EMRGAD
+	IN0A	EMMIIM
+	OR	RSTAT
+	OUT0A	EMMIIM
+PR.BSY:	IN0A	EMMIIS
+	AND	MGTBSY
+	JR	NZ,PR.BSY
+	IN0A	EMPRSL
+	LD	L,A
+	IN0A	EMPRSH
+	LD	H,A
+	RET
+;
+;	PHYWR: Write HL to PHY reg A
+;
+PHYWR:	OUT0A	EMRGAD
+	LD	A,L
+	OUT0A	EMCTLL
+	LD	A,H
+	OUT0A	EMCTLH
+	IN0A	EMMIIM
+	OR	LCTLD
+	OUT0A	EMMIIM
+PW.BSY:	IN0A	EMMIIS
+	AND	MGTBSY
+	JR	NZ,PW.BSY
+	RET
+;
+;-----------------------------------------------------------------------
+; EMAC_TX_FRAME: Transmit Ethernet frame at HL, length BC (14..1514)
+; Exit:  A = 0 queued, A = 0FFH if ring full, down, or invalid length
+;-----------------------------------------------------------------------
+EMAC_TX_FRAME::
+	LD	A,(EMACUP)
+	OR	A
+	LD	A,0FFH
+	RET	Z
+;
+	PUSH	HL
+	PUSH	BC
+	LD	HL,MAXFRM
+	OR	A
+	SBC	HL,BC			; BC <= 1514?
+	POP	BC
+	POP	HL
+	LD	A,0FFH
+	RET	C
+	LD	A,B
+	OR	C
+	LD	A,0FFH
+	RET	Z
+;
+	PUSH	HL			; save src buffer
+	PUSH	BC			; save raw length
+	CALL	TXRCLM			; reclaim completed Tx descriptors
+	POP	BC
+;
+;	Ensure frame length >= 60 bytes (MINFRM)
+;
+	LD	D,B
+	LD	E,C			; DE = raw len
+	LD	A,B
+	OR	A
+	JR	NZ,TX.SZ
+	LD	A,C
+	CP	MINFRM
+	JR	NC,TX.SZ
+	LD	BC,MINFRM		; padded length = 60
+TX.SZ:	PUSH	DE			; save raw len
+	PUSH	BC			; save tx_len
+;
+;	alloc = (tx_len + DESCSZ + 31) & 0FFE0H
+;
+	LD	HL,DESCSZ+31
+	ADD	HL,BC
+	LD	A,L
+	AND	0E0H
+	LD	L,A			; HL = alloc
+;
+;	Check Tx ring free space: free = TXSIZE - ((TXWP - TXRP) & 07FFH)
+;	Require free >= alloc + 32 so next_wp never overlaps TXRP.
+;
+	PUSH	HL			; save alloc
+	LD	HL,(TXWP)
+	LD	DE,(TXRP)
+	OR	A
+	SBC	HL,DE
+	LD	A,H
+	AND	07H
+	LD	H,A			; HL = used
+	EX	DE,HL
+	LD	HL,TXSIZE
+	OR	A
+	SBC	HL,DE			; HL = free
+	POP	DE			; DE = alloc
+	PUSH	DE
+	PUSH	HL			; save free
+	LD	HL,32
+	ADD	HL,DE			; HL = alloc + 32
+	EX	DE,HL
+	POP	HL			; HL = free
+	OR	A
+	SBC	HL,DE			; free >= alloc + 32?
+	POP	DE			; DE = alloc
+	JR	NC,TX.OK
+	POP	BC
+	POP	DE
+	POP	HL
+	LD	A,0FFH			; Tx ring full
+	RET
+;
+;	Compute next_wp = TXWP + alloc (wrapped in TXBASE..TXEND)
+;
+TX.OK:	LD	HL,(TXWP)
+	ADD	HL,DE
+	LD	DE,TXEND
+	OR	A
+	SBC	HL,DE
+	JR	C,TX.NW1
+	LD	DE,TXBASE
+	ADD	HL,DE
+	JR	TX.NW2
+TX.NW1:	ADD	HL,DE
+TX.NW2:	LD	(DSCRB),HL		; DSCRB[0..1] = next_wp
+	LD	A,EMRAMU
+	LD	(DSCRB+2),A		; DSCRB[2] = 0FFH
+;
+;	Clear next_wp->stat = 0 (HOST_OWNS) before handing current to EMAC
+;
+	XOR	A
+	LD	(STATBF),A
+	LD	(STATBF+1),A
+	EX	DE,HL			; DE = next_wp
+	LD	HL,5
+	ADD	HL,DE
+	EX	DE,HL			; DE = next_wp + 5
+	LD	HL,STATBF
+	LD	BC,2
+	CALL	Z2EMAC
+;
+;	Copy raw frame payload to TXWP + DESCSZ (wrapping at TXEND)
+;
+	POP	BC			; BC = tx_len (>= 60)
+	POP	DE			; DE = raw len
+	POP	HL			; HL = src buffer
+	LD	(TXCSRC),HL
+	LD	(TXCLEN),DE
+	LD	(TXCTOT),BC
+;
+	LD	HL,(TXWP)
+	LD	BC,DESCSZ
+	ADD	HL,BC			; HL = dst offset in EMAC SRAM
+	PUSH	HL			; save dst
+	ADD	HL,DE			; dst + raw_len
+	LD	BC,TXEND
+	OR	A
+	SBC	HL,BC
+	POP	DE			; DE = dst
+	JR	C,TX.NOW
+	JR	Z,TX.NOW
+;
+;	Split copy across TXEND -> TXBASE
+;
+	LD	HL,TXEND
+	OR	A
+	SBC	HL,DE			; HL = chunk1 = TXEND - dst
+	LD	B,H
+	LD	C,L			; BC = chunk1
+	PUSH	BC			; save chunk1
+	LD	HL,(TXCSRC)
+	CALL	Z2EMAC
+	POP	DE			; DE = chunk1
+	LD	HL,(TXCLEN)
+	OR	A
+	SBC	HL,DE			; HL = chunk2 = raw_len - chunk1
+	LD	B,H
+	LD	C,L
+	LD	HL,(TXCSRC)
+	ADD	HL,DE			; src + chunk1
+	LD	DE,TXBASE
+	CALL	Z2EMAC
+	JR	TX.PAD
+;
+TX.NOW:	LD	HL,(TXCSRC)
+	LD	BC,(TXCLEN)
+	CALL	Z2EMAC
+;
+;	Zero-pad if raw len < 60
+;
+TX.PAD:	LD	HL,(TXCTOT)
+	LD	BC,(TXCLEN)
+	OR	A
+	SBC	HL,BC			; HL = pad_len = tx_len - raw_len
+	JR	Z,TX.DSC
+	JR	C,TX.DSC
+	LD	A,H
+	OR	L
+	JR	Z,TX.DSC
+	PUSH	HL			; save pad_len
+	LD	HL,(TXWP)
+	LD	DE,DESCSZ
+	ADD	HL,DE
+	ADD	HL,BC			; HL = dst + raw_len
+	LD	DE,TXEND
+	OR	A
+	SBC	HL,DE
+	JR	C,TX.P1
+	LD	DE,TXBASE
+	ADD	HL,DE
+	JR	TX.P2
+TX.P1:	ADD	HL,DE
+TX.P2:	POP	BC			; BC = pad_len (<= 46)
+	EX	DE,HL			; DE = EMAC pad dst
+	CALL	ZFILL0
+;
+;	Write descriptor bytes 0..4 (np + pktsz) then atomically set EMAC_OWNS
+;
+TX.DSC:	LD	BC,(TXCTOT)
+	LD	A,C
+	LD	(DSCRB+3),A
+	LD	A,B
+	LD	(DSCRB+4),A
+	LD	HL,DSCRB
+	LD	DE,(TXWP)
+	LD	BC,5
+	CALL	Z2EMAC
+	XOR	A
+	LD	(STATBF),A
+	LD	A,EMOWNS
+	LD	(STATBF+1),A
+	LD	HL,(TXWP)
+	LD	DE,5
+	ADD	HL,DE
+	EX	DE,HL
+	LD	HL,STATBF
+	LD	BC,2
+	CALL	Z2EMAC
+	LD	HL,(DSCRB)		; advance TXWP = next_wp
+	LD	(TXWP),HL
+	XOR	A
+	RET
+;
+;	TXRCLM: Reclaim completed Tx descriptors from TXRP up to TXWP.
+;	Counts TxAbort without halting or printing (fixes AN0212 bug).
+;
+TXRCLM:	LD	HL,(TXRP)
+	LD	DE,(TXWP)
+	OR	A
+	SBC	HL,DE
+	RET	Z
+	LD	HL,(TXRP)
+	LD	DE,DSCRB
+	LD	BC,DESCSZ
+	CALL	EMAC2Z
+	LD	A,(DSCRB+6)		; stat high byte
+	AND	EMOWNS
+	RET	NZ			; still owned by EMAC
+	LD	A,(DSCRB+6)
+	AND	TXABRT
+	JR	Z,TR.OK
+	LD	HL,(TXABCN)
+	INC	HL
+	LD	(TXABCN),HL
+TR.OK:	LD	HL,(DSCRB)		; np[15:0]
+	LD	(TXRP),HL
+	JR	TXRCLM
+;
+;-----------------------------------------------------------------------
+; EMAC_POLL_RX: Drain ALL queued Rx frames while RRP != RWP, updating
+; EMAC_RRP after each frame, then clearing RXDONE / RXOVRRUN.
+;-----------------------------------------------------------------------
+EMAC_POLL_RX::
+	LD	A,(EMACUP)
+	OR	A
+	RET	Z
+	CALL	TXRCLM			; keep Tx ring clean
+;
+PR.LP:	IN0A	EMRWPL
+	LD	E,A
+	IN0A	EMRWPH
+	LD	D,A			; DE = RWP
+	LD	HL,(RXRP)
+	OR	A
+	SBC	HL,DE
+	JP	Z,PR.CLR		; RRP == RWP: ring drained
+;
+;	Sanity-check RXRP within RXBASE..RXEND-1
+;
+	LD	HL,(RXRP)
+	LD	DE,RXBASE
+	OR	A
+	SBC	HL,DE
+	JP	C,PR.CLR
+	LD	HL,(RXRP)
+	LD	DE,RXEND
+	OR	A
+	SBC	HL,DE
+	JP	NC,PR.CLR
+;
+;	Read 7-byte Rx descriptor
+;
+	LD	HL,(RXRP)
+	LD	DE,DSCRB
+	LD	BC,DESCSZ
+	CALL	EMAC2Z
+;
+;	Validate RxOK (stat bit 15) and length (18..1522 incl 4-byte FCS)
+;
+	LD	A,(DSCRB+6)
+	AND	EMOWNS
+	JR	Z,PR.BAD
+	LD	HL,(DSCRB+3)		; pktsz
+	LD	DE,18
+	OR	A
+	SBC	HL,DE
+	JR	C,PR.BAD
+	LD	HL,(DSCRB+3)
+	LD	DE,MAXFRM+5
+	OR	A
+	SBC	HL,DE
+	JR	NC,PR.BAD
+	LD	HL,(DSCRB+3)
+	LD	DE,4
+	OR	A
+	SBC	HL,DE			; HL = framelen (ex-CRC)
+	PUSH	HL			; save framelen
+;
+;	Copy framelen bytes from RXRP + DESCSZ to RXBUF (wrap at RXEND)
+;
+	EX	DE,HL			; DE = framelen
+	LD	HL,(RXRP)
+	LD	BC,DESCSZ
+	ADD	HL,BC			; HL = src in EMAC SRAM
+	PUSH	HL
+	ADD	HL,DE
+	LD	BC,RXEND
+	OR	A
+	SBC	HL,BC
+	POP	HL
+	JR	C,PR.NW
+	JR	Z,PR.NW
+;
+	PUSH	HL
+	LD	HL,RXEND
+	POP	BC
+	OR	A
+	SBC	HL,BC			; HL = chunk1
+	PUSH	HL			; save chunk1
+	PUSH	DE			; save framelen
+	PUSH	BC			; save src
+	EX	DE,HL			; DE = chunk1
+	POP	HL			; HL = src
+	LD	B,D
+	LD	C,E
+	LD	DE,RXBUF
+	CALL	EMAC2Z
+	POP	HL			; HL = framelen
+	POP	DE			; DE = chunk1
+	OR	A
+	SBC	HL,DE			; HL = chunk2
+	LD	B,H
+	LD	C,L
+	LD	HL,RXBUF
+	ADD	HL,DE
+	EX	DE,HL			; DE = RXBUF + chunk1
+	LD	HL,RXBASE
+	CALL	EMAC2Z
+	JR	PR.GOT
+;
+PR.NW:	LD	B,D
+	LD	C,E
+	LD	DE,RXBUF
+	CALL	EMAC2Z
+;
+;	Advance RXRP and write EMAC_RRP_L/H immediately after each frame
+;
+PR.GOT:	CALL	PRADV
+	LD	HL,(RXOKCN)
+	INC	HL
+	LD	(RXOKCN),HL
+	POP	BC			; BC = framelen
+	CALL	ETHRX			; process RXBUF[0..BC-1]
+	JP	PR.LP
+;
+PR.BAD:	LD	HL,(RXERCN)
+	INC	HL
+	LD	(RXERCN),HL
+	CALL	PRADV
+	JP	PR.LP
+;
+PR.CLR:	LD	A,RXDONE OR RXOVRR
+	OUT0A	EMISTA
+	RET
+;
+PRADV:	LD	HL,(DSCRB)		; next packet pointer (16-bit)
+	LD	(RXRP),HL
+	LD	A,L
+	OUT0A	EMRRPL
+	LD	A,H
+	OUT0A	EMRRPH
+	RET
+;
+;-----------------------------------------------------------------------
+; 24-bit ADL (.LIL) EMAC Shared SRAM Transfer Helpers
+;   Z2EMAC: HL (Z80 addr) -> DE (EMAC SRAM offset in 0FFC000H), BC=count
+;   EMAC2Z: HL (EMAC SRAM offset) -> DE (Z80 addr), BC=count
+;   ZFILL0: DE (EMAC SRAM offset) <- BC zero bytes (BC <= 64)
+;-----------------------------------------------------------------------
+;-----------------------------------------------------------------------
+; XFRSTB: Copy XFRCNT (24-bit) bytes from XFRSRC (24-bit) to XFRDST (24-bit)
+; Uses the exact CSEG ADL=1 pattern proven in DSKMRM.MAC (no self-modifying
+; code in DSEG). Called with interrupts already disabled.
+;-----------------------------------------------------------------------
+XFRSTB:	DB	5BH, 0C3H		; JP.LIL XF.ADL (EXT_RAM = 04h)
+	DW	XF.ADL
+	DB	04H
+XF.ADL:	DB	2AH			; LD HL, (XFRSRC) [24-bit in ADL=1]
+	DW	XFRSRC
+	DB	04H
+	DB	0EDH, 5BH		; LD DE, (XFRDST) [24-bit in ADL=1]
+	DW	XFRDST
+	DB	04H
+	DB	0EDH, 4BH		; LD BC, (XFRCNT) [24-bit in ADL=1]
+	DW	XFRCNT
+	DB	04H
+	DB	0EDH, 0B0H		; LDIR (24-bit in ADL=1)
+	DB	40H, 0C3H		; JP.SIS XF.RET
+	DW	XF.RET
+XF.RET:	RET
+;
+Z2EMAC:	LD	A,B
+	OR	C
+	RET	Z
+	CALL	TSTIFF##
+	PUSH	AF
+	DI
+	LD	(XFRSRC),HL
+	LDAMB
+	LD	(XFRSRU),A
+	LD	(XFRDST),DE
+	LD	A,EMRAMU
+	LD	(XFRDSU),A
+	LD	(XFRCNT),BC
+	CALL	XFRSTB
+	POP	AF
+	RET	C
+	EI
+	RET
+;
+EMAC2Z:	LD	A,B
+	OR	C
+	RET	Z
+	CALL	TSTIFF##
+	PUSH	AF
+	DI
+	LD	(XFRSRC),HL
+	LD	A,EMRAMU
+	LD	(XFRSRU),A
+	LD	(XFRDST),DE
+	LDAMB
+	LD	(XFRDSU),A
+	LD	(XFRCNT),BC
+	CALL	XFRSTB
+	POP	AF
+	RET	C
+	EI
+	RET
+;
+ZFILL0:	LD	A,B
+	OR	C
+	RET	Z
+	XOR	A
+	LD	(PADZ),A
+	CALL	TSTIFF##
+	PUSH	AF
+	DI
+ZF.LP:	PUSH	BC
+	PUSH	DE
+	LD	HL,PADZ
+	LD	(XFRSRC),HL
+	LDAMB
+	LD	(XFRSRU),A
+	LD	(XFRDST),DE
+	LD	A,EMRAMU
+	LD	(XFRDSU),A
+	LD	BC,1
+	LD	(XFRCNT),BC
+	CALL	XFRSTB
+	POP	DE
+	POP	BC
+	INC	DE
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,ZF.LP
+	POP	AF
+	RET	C
+	EI
+	RET
+;
+;=======================================================================
+; Ethernet Frame Demux (fixes AN0212 EtherType big-endian decoding)
+;=======================================================================
+;
+;	ETHRX: RXBUF holds BC bytes. Decode big-endian EtherType at +12..+13.
+;
+ETHRX:	LD	A,(RXBUF+12)
+	LD	H,A
+	LD	A,(RXBUF+13)
+	LD	L,A			; HL = EtherType (big-endian)
+;
+	LD	DE,ETARP
+	OR	A
+	SBC	HL,DE
+	JP	Z,ARPRX
+;
+	LD	A,(RXBUF+12)
+	LD	H,A
+	LD	A,(RXBUF+13)
+	LD	L,A
+	LD	DE,ETIPV4
+	OR	A
+	SBC	HL,DE
+	JP	Z,IPRX
+;
+	LD	A,(RXBUF+12)
+	LD	H,A
+	LD	A,(RXBUF+13)
+	LD	L,A
+	LD	DE,ETTDFS
+	OR	A
+	SBC	HL,DE
+	RET	NZ
+	JP	RAWTDX			; direct raw Ethernet 88B5H frame
+;
+;-----------------------------------------------------------------------
+; ARP Responder & Cache (EtherType 0806H)
+;-----------------------------------------------------------------------
+;
+ARPRX:	LD	A,B
+	OR	A
+	JR	NZ,AR.LN
+	LD	A,C
+	CP	42			; 14 + 28 bytes
+	RET	C
+AR.LN:	LD	A,(RXBUF+14)		; HTYPE = 0001H (Ethernet)
+	OR	A
+	RET	NZ
+	LD	A,(RXBUF+15)
+	DEC	A
+	RET	NZ
+	LD	A,(RXBUF+16)		; PTYPE = 0800H (IPv4)
+	CP	08H
+	RET	NZ
+	LD	A,(RXBUF+17)
+	OR	A
+	RET	NZ
+	LD	A,(RXBUF+18)		; HLEN=6, PLEN=4
+	CP	6
+	RET	NZ
+	LD	A,(RXBUF+19)
+	CP	4
+	RET	NZ
+;
+;	Learn sender IP (RXBUF+28) -> sender MAC (RXBUF+22)
+;
+	LD	HL,RXBUF+28
+	LD	DE,RXBUF+22
+	CALL	ARPADD
+;
+;	Is this ARP targeting MYIP?
+;
+	LD	HL,RXBUF+38
+	LD	DE,MYIP
+	LD	B,4
+	CALL	CMPBYT
+	RET	NZ
+;
+;	If opcode == 1 (Request), send ARP Reply
+;
+	LD	A,(RXBUF+20)
+	OR	A
+	RET	NZ
+	LD	A,(RXBUF+21)
+	DEC	A
+	RET	NZ
+;
+	LD	HL,RXBUF+6		; dst MAC = requester
+	LD	DE,TXBUF
+	LD	BC,6
+	LDIR
+	LD	HL,MYMAC		; src MAC = ours
+	LD	BC,6
+	LDIR
+	EX	DE,HL
+	LD	(HL),08H		; EtherType 0806H
+	INC	HL
+	LD	(HL),06H
+	INC	HL
+	LD	(HL),00H		; HTYPE = 1
+	INC	HL
+	LD	(HL),01H
+	INC	HL
+	LD	(HL),08H		; PTYPE = 0800H
+	INC	HL
+	LD	(HL),00H
+	INC	HL
+	LD	(HL),06H		; HLEN = 6
+	INC	HL
+	LD	(HL),04H		; PLEN = 4
+	INC	HL
+	LD	(HL),00H		; OPER = 2 (Reply)
+	INC	HL
+	LD	(HL),02H
+	INC	HL
+	EX	DE,HL
+	LD	HL,MYMAC		; SHA
+	LD	BC,6
+	LDIR
+	LD	HL,MYIP			; SPA
+	LD	BC,4
+	LDIR
+	LD	HL,RXBUF+22		; THA
+	LD	BC,6
+	LDIR
+	LD	HL,RXBUF+28		; TPA
+	LD	BC,4
+	LDIR
+	LD	HL,TXBUF
+	LD	BC,42
+	JP	EMAC_TX_FRAME
+;
+;	ARPADD: Learn IP (HL) -> MAC (DE) in ARPTBL (update or insert)
+;
+ARPADD:	LD	(ARPPIP),HL
+	LD	(ARPPMA),DE
+	LD	HL,0
+	LD	(ARPFRE),HL
+	LD	HL,ARPTBL
+	LD	B,ARPCNT
+AA.FND:	LD	A,(HL)
+	OR	A
+	JR	NZ,AA.CMP
+	LD	DE,(ARPFRE)
+	LD	A,D
+	OR	E
+	JR	NZ,AA.NXT
+	LD	(ARPFRE),HL		; save first empty slot
+	JR	AA.NXT
+AA.CMP:	PUSH	HL
+	PUSH	BC
+	INC	HL
+	LD	DE,(ARPPIP)
+	LD	B,4
+	CALL	CMPBYT
+	POP	BC
+	POP	HL
+	JR	Z,AA.WR			; IP matched: update MAC in place
+AA.NXT:	LD	DE,11
+	ADD	HL,DE
+	DJNZ	AA.FND
+;
+;	Not found: use empty slot (ARPFRE) if available, else round-robin
+;
+	LD	HL,(ARPFRE)
+	LD	A,H
+	OR	L
+	JR	NZ,AA.WR
+AA.RR:	LD	A,(ARPRR)
+	AND	ARPCNT-1
+	LD	C,A
+	INC	A
+	AND	ARPCNT-1
+	LD	(ARPRR),A
+	LD	HL,ARPTBL
+	LD	A,C
+	OR	A
+	JR	Z,AA.WR
+	LD	DE,11
+AA.MUL:	ADD	HL,DE
+	DEC	A
+	JR	NZ,AA.MUL
+AA.WR:	LD	(HL),0FFH
+	INC	HL
+	EX	DE,HL			; DE = entry.ip
+	LD	HL,(ARPPIP)
+	LD	BC,4
+	LDIR
+	LD	HL,(ARPPMA)
+	LD	BC,6
+	LDIR
+	RET
+;
+;	ARPLKP: Resolve IP at HL -> DE = ptr to 6-byte MAC. Z if found.
+;	Uses GWIP when IP is off-subnet. Sends ARP Request if missing.
+;
+ARPLKP:	PUSH	HL
+	CALL	ONSUBN			; Z if same subnet
+	JR	Z,AL.GO
+	POP	HL
+	LD	HL,GWIP
+	PUSH	HL
+AL.GO:	POP	DE			; DE = target IP (on-LAN)
+	PUSH	DE
+	LD	HL,ARPTBL
+	LD	B,ARPCNT
+AL.LP:	LD	A,(HL)
+	OR	A
+	JR	Z,AL.NX
+	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	INC	HL
+	LD	B,4
+	CALL	CMPBYT
+	POP	BC
+	POP	DE
+	POP	HL
+	JR	Z,AL.HIT
+AL.NX:	LD	A,11
+	ADD	A,L
+	LD	L,A
+	ADC	A,H
+	SUB	L
+	LD	H,A
+	DJNZ	AL.LP
+	POP	HL			; HL = target IP
+	CALL	ARPREQ			; transmit ARP request
+	OR	1			; NZ = not yet resolved
+	RET
+AL.HIT:	POP	DE
+	LD	DE,5
+	ADD	HL,DE
+	EX	DE,HL			; DE = MAC ptr
+	XOR	A			; Z = found
+	RET
+;
+;	ONSUBN: Compare (HL) & SUBMSK == MYIP & SUBMSK. Z if same subnet.
+;
+ONSUBN:	LD	DE,MYIP
+	LD	IX,SUBMSK
+	LD	B,4
+OS.LP:	LD	A,(DE)
+	XOR	(HL)
+	AND	(IX+0)
+	RET	NZ
+	INC	HL
+	INC	DE
+	INC	IX
+	DJNZ	OS.LP
+	XOR	A
+	RET
+;
+;	ARPREQ: Send ARP Request for IP at HL
+;
+ARPREQ:	PUSH	HL
+	LD	HL,TXBUF
+	LD	B,6
+AQ.FF:	LD	(HL),0FFH
+	INC	HL
+	DJNZ	AQ.FF
+	EX	DE,HL
+	LD	HL,MYMAC
+	LD	BC,6
+	LDIR
+	EX	DE,HL
+	LD	(HL),08H
+	INC	HL
+	LD	(HL),06H
+	INC	HL
+	LD	(HL),00H
+	INC	HL
+	LD	(HL),01H
+	INC	HL
+	LD	(HL),08H
+	INC	HL
+	LD	(HL),00H
+	INC	HL
+	LD	(HL),06H
+	INC	HL
+	LD	(HL),04H
+	INC	HL
+	LD	(HL),00H
+	INC	HL
+	LD	(HL),01H
+	INC	HL
+	EX	DE,HL
+	LD	HL,MYMAC
+	LD	BC,6
+	LDIR
+	LD	HL,MYIP
+	LD	BC,4
+	LDIR
+	EX	DE,HL
+	LD	B,6
+AQ.Z:	LD	(HL),0
+	INC	HL
+	DJNZ	AQ.Z
+	EX	DE,HL
+	POP	HL			; target IP
+	LD	BC,4
+	LDIR
+	LD	HL,TXBUF
+	LD	BC,42
+	JP	EMAC_TX_FRAME
+;
+;=======================================================================
+; IPv4 Validation, Checksum, TX, and Protocol Demux (UDP=17, TCP=6, ICMP=1)
+;=======================================================================
+;
+;	IPRX: RXBUF[0..BC-1] is an Ethernet frame with EtherType 0800H.
+;
+IPRX:	PUSH	BC
+	LD	HL,34			; 14 Eth + 20 IPv4 min
+	EX	DE,HL
+	LD	H,B
+	LD	L,C
+	OR	A
+	SBC	HL,DE
+	POP	BC
+	RET	C
+;
+	LD	A,(RXBUF+14)		; version/IHL
+	LD	D,A
+	AND	0F0H
+	CP	40H			; IPv4?
+	RET	NZ
+	LD	A,D
+	AND	0FH
+	CP	5
+	RET	C
+	ADD	A,A
+	ADD	A,A			; IHL in bytes
+	LD	(RXIPHL),A
+;
+;	Verify IPv4 header checksum == 0
+;
+	PUSH	BC
+	LD	C,A
+	LD	B,0
+	LD	HL,RXBUF+14
+	CALL	CKSUM
+	POP	BC
+	LD	A,H
+	OR	L
+	RET	NZ
+;
+;	Check destination IP == MYIP
+;
+	LD	HL,RXBUF+30
+	LD	DE,MYIP
+	LD	B,4
+	CALL	CMPBYT
+	RET	NZ
+;
+;	Compute IP payload length = IP total_len - IHL
+;
+	LD	A,(RXBUF+16)
+	LD	H,A
+	LD	A,(RXBUF+17)
+	LD	L,A			; HL = IP total length (big-endian)
+	LD	A,(RXIPHL)
+	LD	E,A
+	LD	D,0
+	OR	A
+	SBC	HL,DE
+	RET	C
+	LD	(RXIPLN),HL
+;
+;	Save src IP (RXBUF+26) and learn sender MAC (RXBUF+6) in ARP cache
+;
+	LD	HL,RXBUF+26
+	LD	DE,RXSRC4
+	LD	BC,4
+	LDIR
+	LD	HL,RXSRC4
+	LD	DE,RXBUF+6
+	CALL	ARPADD
+;
+;	Locate IP payload: HL = RXBUF + 14 + RXIPHL, BC = RXIPLN
+;
+	LD	A,(RXIPHL)
+	LD	E,A
+	LD	D,0
+	LD	HL,RXBUF+14
+	ADD	HL,DE
+	LD	BC,(RXIPLN)
+;
+;	Demux by IPv4 protocol byte (RXBUF+23): 17=UDP, 6=TCP, 1=ICMP
+;
+	LD	A,(RXBUF+23)
+	CP	PRUDP
+	JP	Z,UDPRX
+	CP	PRTCP
+	JR	Z,TCPRX
+	CP	PRICMP
+	JP	Z,ICMPRX
+	RET
+;
+TCPRX:	EX	DE,HL			; DE = TCP segment ptr
+	LD	HL,(TCPCB)
+	LD	A,H
+	OR	L
+	RET	Z
+	PUSH	HL			; jump to (TCPCB) with:
+	EX	DE,HL			;   HL = TCP segment, BC = len
+	LD	DE,RXSRC4		;   DE = 4-byte source IP
+	RET
+;
+;	TCPREG: Register CONTEL TCP Rx handler in HL
+;
+TCPREG::
+	LD	(TCPCB),HL
+	RET
+;
+;-----------------------------------------------------------------------
+; IP_TX: Build and send an IPv4 frame
+; Entry: A  = IPv4 protocol (6=TCP, 17=UDP, 1=ICMP)
+;        HL = payload buffer
+;        BC = payload length
+;        DE = ptr to 4-byte destination IP
+; Exit:  A = 0 ok, A = 0FFH if ARP unresolved / Tx ring full
+;-----------------------------------------------------------------------
+IP_TX::
+	PUSH	AF			; save protocol
+	PUSH	HL			; save payload ptr
+	PUSH	BC			; save payload len
+	PUSH	DE			; save dst IP ptr
+;
+	EX	DE,HL
+	CALL	ARPLKP			; DE = dst MAC
+	JR	Z,IT.ARP
+	POP	DE
+	POP	BC
+	POP	HL
+	POP	AF
+	LD	A,0FFH			; ARP pending
+	RET
+;
+IT.ARP:	EX	DE,HL			; HL = dst MAC
+	LD	DE,TXBUF
+	LD	BC,6
+	LDIR
+	LD	HL,MYMAC
+	LD	BC,6
+	LDIR
+	EX	DE,HL
+	LD	(HL),08H		; EtherType 0800H
+	INC	HL
+	LD	(HL),00H
+	INC	HL
+;
+;	IPv4 header at TXBUF+14 (20 bytes)
+;
+	LD	(HL),45H		; Ver=4, IHL=5
+	INC	HL
+	LD	(HL),00H		; DSCP/ECN
+	INC	HL
+	POP	DE			; DE = dst IP ptr
+	POP	BC			; BC = payload len
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	HL,20
+	ADD	HL,BC			; total IP len
+	EX	DE,HL
+	POP	HL
+	LD	(HL),D			; total len (big-endian)
+	INC	HL
+	LD	(HL),E
+	INC	HL
+	EX	DE,HL
+	LD	HL,(IPID)
+	INC	HL
+	LD	(IPID),HL
+	EX	DE,HL
+	LD	(HL),D			; identification
+	INC	HL
+	LD	(HL),E
+	INC	HL
+	LD	(HL),40H		; Don't Fragment
+	INC	HL
+	LD	(HL),00H
+	INC	HL
+	LD	(HL),64			; TTL = 64
+	INC	HL
+	POP	DE			; dst IP ptr
+	POP	BC			; payload len
+	POP	IY			; IY = payload ptr
+	POP	AF			; A = proto
+	PUSH	BC			; save payload len
+	PUSH	IY			; save payload ptr
+	LD	(HL),A			; protocol
+	INC	HL
+	LD	(HL),00H		; checksum = 0 before calc
+	INC	HL
+	LD	(HL),00H
+	INC	HL
+	EX	DE,HL			; DE = src IP field, HL = dst IP ptr
+	PUSH	HL
+	LD	HL,MYIP
+	LD	BC,4
+	LDIR
+	POP	HL			; dst IP ptr
+	LD	BC,4
+	LDIR
+;
+;	Compute IPv4 header checksum
+;
+	LD	HL,TXBUF+14
+	LD	BC,20
+	CALL	CKSUM
+	LD	A,H
+	LD	(TXBUF+24),A
+	LD	A,L
+	LD	(TXBUF+25),A
+;
+;	Copy IP payload to TXBUF+34
+;
+	POP	HL			; payload ptr
+	POP	BC			; payload len
+	PUSH	BC
+	LD	A,B
+	OR	C
+	JR	Z,IT.NP
+	LD	DE,TXBUF+34
+	LDIR
+IT.NP:	POP	BC
+	LD	HL,34
+	ADD	HL,BC
+	LD	B,H
+	LD	C,L			; BC = total Ethernet frame len
+	LD	HL,TXBUF
+	JP	EMAC_TX_FRAME
+;
+;-----------------------------------------------------------------------
+; ICMP Echo Reply (type 8 -> type 0)
+;-----------------------------------------------------------------------
+ICMPRX:	LD	A,B
+	OR	A
+	JR	NZ,IC.OK
+	LD	A,C
+	CP	8
+	RET	C
+IC.OK:	LD	A,(HL)
+	CP	8			; Echo Request?
+	RET	NZ
+	INC	HL
+	LD	A,(HL)
+	OR	A			; code 0?
+	RET	NZ
+	DEC	HL
+	LD	(HL),0			; type = Echo Reply
+	INC	HL
+	INC	HL
+	LD	(HL),0			; zero checksum
+	INC	HL
+	LD	(HL),0
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	PUSH	HL
+	PUSH	BC
+	CALL	CKSUM
+	EX	DE,HL			; DE = checksum
+	POP	BC
+	POP	HL
+	INC	HL
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	(HL),E
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	LD	DE,RXSRC4
+	LD	A,PRICMP
+	JP	IP_TX
+;
+;-----------------------------------------------------------------------
+; CKSUM: RFC 1071 16-bit one's complement checksum over HL, BC bytes.
+; Exit:  HL = ~sum (H = high byte, L = low byte in network order)
+;-----------------------------------------------------------------------
+CKSUM::	PUSH	BC
+	PUSH	DE
+	LD	DE,0			; use IY? No, keep HL=sum, IX=ptr
+	PUSH	HL
+	POP	IX			; IX = data ptr
+	LD	HL,0			; HL = running sum
+CS.LP:	LD	A,B
+	OR	C
+	JR	Z,CS.DN
+	LD	D,(IX+0)
+	INC	IX
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	Z,CS.ODD
+	LD	E,(IX+0)
+	INC	IX
+	DEC	BC
+	ADD	HL,DE
+	JR	NC,CS.LP
+	INC	HL
+	JR	CS.LP
+CS.ODD:	LD	E,0
+	ADD	HL,DE
+	JR	NC,CS.DN
+	INC	HL
+CS.DN:	LD	A,H
+	CPL
+	LD	H,A
+	LD	A,L
+	CPL
+	LD	L,A
+	POP	DE
+	POP	BC
+	RET
+;
+;-----------------------------------------------------------------------
+; UDP Rx for Linux tdfsd (ether = udp:0.0.0.0:7011)
+; Entry: HL = UDP header, BC = UDP datagram length
+;-----------------------------------------------------------------------
+UDPRX:	LD	A,B
+	OR	A
+	JR	NZ,UR.LN
+	LD	A,C
+	CP	8 + EHLEN + 2
+	RET	C
+UR.LN:	PUSH	HL
+	LD	HL,RXSRC4		; from tdfsd's IP?
+	LD	DE,PEERIP
+	LD	B,4
+	CALL	CMPBYT
+	POP	HL
+	RET	NZ
+	LD	A,(PEERPT+1)		; sport == PEERPT? (big-endian)
+	CP	(HL)
+	RET	NZ
+	INC	HL
+	LD	A,(PEERPT)
+	CP	(HL)
+	RET	NZ
+	INC	HL
+	LD	A,(MYPORT+1)		; dport == MYPORT?
+	CP	(HL)
+	RET	NZ
+	INC	HL
+	LD	A,(MYPORT)
+	CP	(HL)
+	RET	NZ
+	INC	HL
+	LD	D,(HL)			; UDP length (big-endian)
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	INC	HL			; skip checksum
+	INC	HL			; HL = UDP payload (tdfsd Eth frame)
+	EX	DE,HL			; HL = UDP len, DE = payload
+	LD	BC,8
+	OR	A
+	SBC	HL,BC
+	RET	C
+	LD	B,H
+	LD	C,L			; BC = payload len
+;
+;	Validate tdfsd Ethernet-in-UDP header (dest, src, 88B5, len)
+;
+	PUSH	DE
+	LD	HL,EHLEN+2
+	EX	DE,HL
+	LD	H,B
+	LD	L,C
+	OR	A
+	SBC	HL,DE
+	POP	DE
+	RET	C
+;
+;	Check dest MAC == MYMAC, EtherType == 88B5H
+;
+	PUSH	DE			; save payload base
+	LD	HL,MYMAC
+	LD	B,6
+	CALL	CMPBYT
+	POP	DE
+	RET	NZ
+	LD	HL,12
+	ADD	HL,DE
+	LD	A,(HL)
+	CP	high ETTDFS
+	RET	NZ
+	INC	HL
+	LD	A,(HL)
+	CP	low ETTDFS
+	RET	NZ
+	INC	HL
+	LD	A,(HL)			; link payload length (LE)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+	LD	A,H
+	OR	A
+	RET	NZ
+	LD	A,L
+	CP	MAXMSG+1
+	RET	NC
+	ADD	A,2			; + type, seq
+	LD	(UDPRL),A
+;
+;	Learn tdfsd peer MAC from UDP-encapsulated Ethernet src (offset 6)
+;
+	PUSH	DE
+	LD	HL,6
+	ADD	HL,DE
+	LD	DE,PEERMC
+	LD	BC,6
+	LDIR
+	POP	HL
+	LD	DE,EHLEN
+	ADD	HL,DE			; HL = type, seq, payload
+	LD	DE,UDPRB
+	LD	A,(UDPRL)
+	LD	C,A
+	LD	B,0
+	LDIR
+	JP	FRAMIN
+;
+;	RAWTDX: Direct raw Ethernet 88B5H frame in RXBUF (no UDP wrapper)
+;
+RAWTDX:	LD	A,B
+	OR	A
+	JR	NZ,RT.LN
+	LD	A,C
+	CP	EHLEN+2
+	RET	C
+RT.LN:	LD	HL,RXBUF
+	LD	DE,MYMAC
+	LD	B,6
+	CALL	CMPBYT
+	RET	NZ
+	LD	A,(RXBUF+15)
+	OR	A
+	RET	NZ
+	LD	A,(RXBUF+14)
+	CP	MAXMSG+1
+	RET	NC
+	ADD	A,2
+	LD	(UDPRL),A
+	LD	HL,RXBUF+6
+	LD	DE,PEERMC
+	LD	BC,6
+	LDIR
+	LD	HL,RXBUF+EHLEN
+	LD	DE,UDPRB
+	LD	C,A
+	LD	B,0
+	LDIR
+	JP	FRAMIN
+;
+;	UDPTX: Send tdfsd link frame (E=type, D=seq, HL=payload, BC=len)
+;	wrapped in UDP datagram from MYIP:MYPORT to PEERIP:PEERPT.
+;
+UDPTX:	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	LD	HL,UDPTB+8		; zero 60-byte inner Ethernet frame
+	LD	DE,UDPTB+9
+	LD	BC,MINFRM-1
+	LD	(HL),0
+	LDIR
+	LD	HL,PEERMC
+	LD	DE,UDPTB+8
+	LD	BC,6
+	LDIR
+	LD	HL,MYMAC
+	LD	BC,6
+	LDIR
+	EX	DE,HL
+	LD	(HL),high ETTDFS
+	INC	HL
+	LD	(HL),low ETTDFS
+	INC	HL
+	POP	DE			; E=type, D=seq
+	POP	BC			; payload len
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	INC	HL
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	EX	DE,HL
+	POP	HL			; payload ptr
+	LD	A,B
+	OR	C
+	JR	Z,UT.NP
+	LDIR
+UT.NP:	EX	DE,HL
+	LD	DE,UDPTB+8
+	OR	A
+	SBC	HL,DE			; inner frame len
+	LD	A,H
+	OR	A
+	JR	NZ,UT.LN
+	LD	A,L
+	CP	MINFRM
+	JR	NC,UT.LN
+	LD	L,MINFRM
+UT.LN:	LD	BC,8
+	ADD	HL,BC			; HL = UDP total length (8 + inner)
+	LD	A,(MYPORT+1)
+	LD	(UDPTB+0),A
+	LD	A,(MYPORT)
+	LD	(UDPTB+1),A
+	LD	A,(PEERPT+1)
+	LD	(UDPTB+2),A
+	LD	A,(PEERPT)
+	LD	(UDPTB+3),A
+	LD	A,H
+	LD	(UDPTB+4),A
+	LD	A,L
+	LD	(UDPTB+5),A
+	XOR	A			; UDP checksum optional for IPv4 (0)
+	LD	(UDPTB+6),A
+	LD	(UDPTB+7),A
+	LD	B,H
+	LD	C,L
+	LD	HL,UDPTB
+	LD	DE,PEERIP
+	LD	A,PRUDP
+	JP	IP_TX
+;
+	DSEG
+UDPRL:	DB	0
+UDPRB:	DS	MAXRX+2
+UDPTB:	DS	8 + EHLEN + MAXRX + 4
+	CSEG
+;
+;=======================================================================
+; TurboDOS CKTDRV Interface & tdfsd Link Protocol (matches CKTW55 v3)
+;=======================================================================
+;
+CKTDR@::
+	LD	A,C
+	OR	A
+	JR	Z,RECV
+	DEC	A
+	JR	Z,SEND
+	XOR	A
+	RET
+;
+RECV:	PUSH	DE
+	LD	HL,RXSPH
+	CALL	WAIT##
+	POP	DE
+	LD	A,(CRASHF)
+	OR	A
+	JR	Z,RV.M
+	XOR	A
+	LD	(CRASHF),A
+	LD	HL,(CRASHN)
+	LD	A,H
+	OR	L
+	JR	NZ,RV.CN
+	LD	DE,(PEERAD)
+	JR	RV.CR
+RV.CN:	EX	DE,HL
+	LD	HL,0
+	LD	(CRASHN),HL
+RV.CR:	LD	A,0FFH
+	RET
+RV.M:	LD	A,(SLOTF)
+	OR	A
+	JR	Z,RECV
+	LD	HL,4			; skip 4-byte linkage
+	ADD	HL,DE
+	LD	A,(SLOT)		; MSGLEN
+	CP	(HL)
+	JR	C,RV.C
+	JR	Z,RV.C
+	LD	A,(HL)
+RV.C:	OR	A
+	JR	Z,RV.E
+	EX	DE,HL
+	LD	C,A
+	LD	B,0
+	LD	HL,SLOT
+	LDIR
+RV.E:	XOR	A
+	LD	(SLOTF),A
+	LD	A,(PENDF)
+	OR	A
+	RET	Z
+	LD	HL,PEND
+	LD	DE,SLOT
+	LD	BC,MAXMSG
+	LDIR
+	XOR	A
+	LD	(PENDF),A
+	DEC	A
+	LD	(SLOTF),A
+	LD	A,(PNDSEQ)
+	LD	(LASTRX),A
+	LD	(ACKP),A
+	LD	A,(PNDNW)
+	LD	(ACKNW),A
+	CALL	ACKSET
+	XOR	A
+	RET
+;
+SEND:	LD	HL,4
+	ADD	HL,DE
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	LD	(TXMSG),HL
+	LD	HL,(TICCNT##)
+	LD	(TXSTRT),HL
+SD.PU:	LD	A,(PEERUP)
+	OR	A
+	JR	NZ,SD.UP
+	LD	DE,(TXSTRT)
+	LD	BC,TPEER
+	CALL	ELAPSD
+	JR	NC,SNDF0
+	CALL	YIELD
+	JR	SD.PU
+SD.UP:	LD	HL,TXMX
+	CALL	WAIT##
+	XOR	A
+	LD	(TRIES),A
+SNDTX:	XOR	A
+	LD	(ACKED),A
+	CALL	TXGET
+	LD	HL,(TXMSG)
+	LD	C,(HL)
+	LD	B,0
+	LD	A,(TXSEQ)
+	LD	D,A
+	CALL	PIGGY
+	LD	E,F.DATA
+	CALL	UDPTX
+	CALL	SNDCTL
+	XOR	A
+	LD	(TXBUSY),A
+	LD	HL,(TICCNT##)
+	LD	(TXSTRT),HL
+ST.WA:	LD	A,(ACKED)
+	OR	A
+	JR	NZ,ST.OK
+	LD	DE,(TXSTRT)
+	LD	BC,TMORTX
+	CALL	ELAPSD
+	JR	NC,ST.RT
+	CALL	YIELD
+	JR	ST.WA
+ST.RT:	LD	HL,TRIES
+	INC	(HL)
+	LD	A,(HL)
+	CP	MAXTX
+	JR	C,SNDTX
+	LD	HL,TXMX
+	CALL	SIGNAL##
+SNDF0:	LD	DE,(PEERAD)
+	LD	A,0FFH
+	RET
+ST.OK:	LD	A,(TXSEQ)
+	XOR	1
+	LD	(TXSEQ),A
+	LD	HL,TXMX
+	CALL	SIGNAL##
+	XOR	A
+	RET
+;
+ELAPSD:	LD	HL,(TICCNT##)
+	OR	A
+	SBC	HL,DE
+	OR	A
+	SBC	HL,BC
+	RET
+;
+YIELD:	LD	HL,0
+	JP	DELAY##
+;
+PIGGY:	LD	A,(ACKP)
+	CP	0FFH
+	RET	Z
+	LD	A,(PEERV)
+	CP	2
+	RET	C
+	LD	A,(ACKP)
+	AND	1
+	RRCA
+	RRCA
+	OR	80H
+	OR	D
+	LD	D,A
+	LD	A,0FFH
+	LD	(ACKP),A
+	RET
+;
+TXGET:	CALL	TSTIFF##
+	PUSH	AF
+	DI
+	LD	A,(TXBUSY)
+	OR	A
+	JR	NZ,TG.B
+	DEC	A
+	LD	(TXBUSY),A
+	POP	AF
+	RET	C
+	EI
+	RET
+TG.B:	POP	AF
+	JR	C,TG.Y
+	EI
+TG.Y:	CALL	YIELD
+	JR	TXGET
+;
+;	Dispatcher Poll Routine
+;
+POLND:	DW	0,0
+POLL:	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	CALL	EMAC_POLL_RX
+	CALL	TIMERS
+	CALL	TSTIFF##
+	PUSH	AF
+	DI
+	LD	A,(TXBUSY)
+	OR	A
+	JR	NZ,PL.B
+	DEC	A
+	LD	(TXBUSY),A
+	POP	AF
+	JR	C,PL.S
+	EI
+PL.S:	CALL	SNDCTL
+	XOR	A
+	LD	(TXBUSY),A
+	JR	PL.X
+PL.B:	POP	AF
+	JR	C,PL.X
+	EI
+PL.X:	POP	HL
+	POP	DE
+	POP	BC
+	RET
+;
+FRAMIN:	LD	HL,(TICCNT##)
+	LD	(PINGT),HL
+	XOR	A
+	LD	(PINGS),A
+	LD	A,(UDPRB+1)
+	LD	D,A
+	LD	A,(UDPRB)
+	CP	F.DATA
+	JR	Z,FDATA
+	CP	F.ACK
+	JR	Z,FACK
+	CP	F.HELO
+	JP	Z,FHELLO
+	CP	F.UNRE
+	JP	Z,FUNRE
+	CP	F.PING
+	RET	NZ
+	LD	A,0FFH
+	LD	(PONGP),A
+	RET
+;
+FACK:	LD	A,(TXSEQ)
+	CP	D
+	RET	NZ
+	LD	A,0FFH
+	LD	(ACKED),A
+	RET
+;
+FDATA:	BIT	7,D
+	JR	Z,FD.SQ
+	LD	A,D
+	RLCA
+	RLCA
+	AND	1
+	LD	HL,TXSEQ
+	CP	(HL)
+	JR	NZ,FD.SQ
+	LD	A,0FFH
+	LD	(ACKED),A
+FD.SQ:	LD	A,D
+	LD	(ACKNW),A
+	AND	1
+	LD	(UDPRB+1),A
+	LD	D,A
+	LD	A,(LASTRX)
+	CP	D
+	JR	NZ,FD.NEW
+	LD	A,D
+	LD	(ACKP),A
+	LD	HL,(TICCNT##)
+	LD	DE,TACKD
+	OR	A
+	SBC	HL,DE
+	LD	(ACKT),HL
+	RET
+FD.NEW:	LD	A,(UDPRL)
+	SUB	2
+	CP	11
+	RET	C
+	CP	MAXMSG+1
+	RET	NC
+	LD	C,A
+	LD	A,(UDPRB+2)
+	CP	C
+	RET	NZ
+	LD	B,0
+	LD	A,(SLOTF)
+	OR	A
+	JR	NZ,FD.PND
+	LD	HL,UDPRB+2
+	LD	DE,SLOT
+	LDIR
+	LD	A,0FFH
+	LD	(SLOTF),A
+	LD	A,(UDPRB+1)
+	LD	(LASTRX),A
+	LD	(ACKP),A
+ACKSET:	LD	HL,(TICCNT##)
+	LD	A,(ACKNW)
+	AND	20H
+	JR	Z,FD.AT
+	LD	DE,TACKD
+	OR	A
+	SBC	HL,DE
+FD.AT:	LD	(ACKT),HL
+	LD	HL,RXSPH
+	JP	SIGNAL##
+;
+FD.PND:	LD	A,(PENDF)
+	OR	A
+	RET	NZ
+	LD	HL,UDPRB+2
+	LD	DE,PEND
+	LDIR
+	LD	A,(UDPRB+1)
+	LD	(PNDSEQ),A
+	LD	A,(ACKNW)
+	LD	(PNDNW),A
+	LD	A,0FFH
+	LD	(PENDF),A
+	RET
+;
+FHELLO:	LD	A,(UDPRL)
+	CP	10
+	RET	C
+	LD	A,(UDPRB+2)
+	LD	(PEERV),A
+	CP	3
+	JR	NC,FH.V3
+	LD	A,0FFH
+	LD	(NODEOK),A
+	JR	FH.NN
+FH.V3:	LD	A,(UDPRL)
+	CP	12
+	JR	C,FH.NN
+	LD	HL,(UDPRB+10)
+	LD	A,H
+	OR	L
+	CALL	NZ,SETNOD
+FH.NN:	LD	A,(PEERKN)
+	OR	A
+	JR	Z,FH.1ST
+	LD	HL,UDPRB+6
+	LD	DE,PEERBT
+	LD	B,4
+	CALL	CMPBYT
+	JR	NZ,FH.RST
+	JR	FH.UP
+FH.RST:	LD	A,0FFH
+	LD	(LASTRX),A
+	LD	(CRASHF),A
+	XOR	A
+	LD	(TXSEQ),A
+	LD	HL,RXSPH
+	CALL	SIGNAL##
+	JR	FH.SET
+FH.1ST:	LD	A,0FFH
+	LD	(LASTRX),A
+FH.SET:	XOR	A
+	LD	(PENDF),A
+	LD	HL,UDPRB+6
+	LD	DE,PEERBT
+	LD	BC,4
+	LDIR
+	LD	A,0FFH
+	LD	(PEERKN),A
+FH.UP:	LD	A,0FFH
+	LD	(PEERUP),A
+	LD	A,(UDPRB+1)
+	OR	A
+	RET	NZ
+	LD	A,1
+	LD	(HELLOP),A
+	RET
+;
+FUNRE:	LD	A,(UDPRL)
+	CP	4
+	RET	C
+	LD	A,(CRASHF)
+	OR	A
+	RET	NZ
+	LD	HL,(UDPRB+2)
+	LD	(CRASHN),HL
+	LD	A,0FFH
+	LD	(CRASHF),A
+	LD	HL,RXSPH
+	JP	SIGNAL##
+;
+SETNOD:	LD	(HELNOD),HL
+	LD	A,(HELPL+1)
+	AND	0FDH
+	LD	(HELPL+1),A
+	EX	DE,HL
+	LD	HL,CKTAST##
+	LD	A,(NMBCKT##)
+	LD	B,A
+SN.L:	PUSH	HL
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+	PUSH	DE
+	LD	DE,CKTDR@
+	OR	A
+	SBC	HL,DE
+	POP	DE
+	POP	HL
+	JR	NZ,SN.N
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	DEC	HL
+SN.N:	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	DJNZ	SN.L
+	LD	A,0FFH
+	LD	(NODEOK),A
+	RET
+;
+TIMERS:	LD	A,(PEERUP)
+	OR	A
+	JR	NZ,TM.UP
+	LD	DE,(HELLOT)
+	LD	BC,THELLO
+	CALL	ELAPSD
+	RET	C
+	LD	HL,(TICCNT##)
+	LD	(HELLOT),HL
+	XOR	A
+	LD	(HELLOP),A
+	RET
+TM.UP:	LD	DE,(PINGT)
+	LD	BC,TPING
+	CALL	ELAPSD
+	RET	C
+	LD	HL,(TICCNT##)
+	LD	(PINGT),HL
+	LD	A,(PINGS)
+	CP	3
+	JR	C,TM.P
+	XOR	A
+	LD	(PEERUP),A
+	LD	(PINGS),A
+	LD	(HELLOP),A
+	LD	(HELLOT),HL
+	DEC	A
+	LD	(CRASHF),A
+	LD	HL,RXSPH
+	JP	SIGNAL##
+TM.P:	INC	A
+	LD	(PINGS),A
+	LD	A,0FFH
+	LD	(PINGP),A
+	RET
+;
+SNDCTL:	LD	A,(ACKP)
+	CP	0FFH
+	JR	Z,SC.1
+	LD	A,(PEERV)
+	CP	2
+	JR	C,SC.AK
+	LD	DE,(ACKT)
+	LD	BC,TACKD
+	CALL	ELAPSD
+	JR	C,SC.1
+SC.AK:	LD	A,(ACKP)
+	LD	D,A
+	LD	A,0FFH
+	LD	(ACKP),A
+	LD	E,F.ACK
+	LD	BC,0
+	CALL	UDPTX
+SC.1:	LD	A,(PONGP)
+	OR	A
+	JR	Z,SC.2
+	XOR	A
+	LD	(PONGP),A
+	LD	DE,F.PONG
+	LD	BC,0
+	CALL	UDPTX
+SC.2:	LD	A,(PINGP)
+	OR	A
+	JR	Z,SC.3
+	XOR	A
+	LD	(PINGP),A
+	LD	DE,F.PING
+	LD	BC,0
+	CALL	UDPTX
+SC.3:	LD	A,(HELLOP)
+	CP	0FFH
+	RET	Z
+	LD	D,A
+	LD	A,0FFH
+	LD	(HELLOP),A
+	LD	E,F.HELO
+	LD	HL,HELPL
+	LD	BC,8
+	JP	UDPTX
+;
+;	CMPBYT: Compare B bytes at HL and DE. Z if equal; HL, DE advanced.
+;
+CMPBYT:	LD	A,(DE)
+	CP	(HL)
+	RET	NZ
+	INC	HL
+	INC	DE
+	DJNZ	CMPBYT
+	RET
+;
+	END

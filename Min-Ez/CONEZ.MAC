@@ -1,0 +1,214 @@
+	TITLE	TurboDOS Console Driver for Min-eZ (eZ80F91 UART0)
+	SUBTTL	115200 8N1 with RTS/CTS Flow Control
+;
+;	CONEZ.MAC
+;	TurboDOS Z80 Console Driver (CONDR@) for Min-eZ V1.xM SBC
+;
+;	Hardware: eZ80F91 UART0 (0C0h-0C7h) via CP2105 USB-UART bridge
+;	          50 MHz system clock, 115200 baud (BRG=27), 8N1, RTS/CTS
+;	          Assumes eZ_RESET configured Port D PD0-PD3 for UART0.
+;
+;	Supported CONDR@ function codes (E-register):
+;	  E = 0  : Return input status in A (0=none, FFh=ready) and char in C
+;	           without consuming char or dispatching.
+;	  E = 1  : Read input character in A (waits via DELAY#, optional HALT).
+;	  E = 2  : Write character in C (waits on CTS & THRE via DELAY#).
+;	  E = 3  : Initialize UART0 (C=0 -> 115200 default; C!=0 -> BRG low byte).
+;	  E = 8  : Enter error-message mode (outputs CR/LF).
+;	  E = 9  : Exit error-message mode (outputs CR/LF).
+;	  E = 10 : Conditional non-blocking output of C (returns A=FFh if sent,
+;	           A=0 if busy/CTS inactive, without dispatching).
+;
+;	Note: Guarded by IF DEBUG so idle HALT is skipped under ZDI debugging.
+;
+	.Z80
+	INCLUDE	MINEZ.INC
+;
+	NAME	('CONEZ')
+;
+;------------------------------------------------------------------------------
+;  Data Segment
+;------------------------------------------------------------------------------
+	DSEG
+;
+CHRVAL:	DB	0			; non-zero = look-ahead char in CHRBUF
+CHRBUF:	DB	0			; 1-byte look-ahead buffer for E=0
+;
+;------------------------------------------------------------------------------
+;  One-Time Initialization (?INIT? Segment)
+;------------------------------------------------------------------------------
+	COMMON	/?INIT?/
+;
+CONIN@::
+	LD	C,0			; C=0 -> default 115200 baud (BRG=27)
+	JP	CONNIT			; initialize UART0 and return
+;
+;------------------------------------------------------------------------------
+;  Code Segment
+;------------------------------------------------------------------------------
+	CSEG
+;
+;  CONDR@:: Main Console Driver Entry Point (GEN maps @ -> A, B, C, ...)
+;  Entry: B = console unit, E = function code, C = char (for E=2, 3, 10)
+;  Must preserve SP, IX, IY.
+;
+CONDR@::
+	LD	A,E			; dispatch common fast-path codes first
+	OR	A
+	JR	Z,CN_ST			; E=0 : look-ahead input status
+	CP	2
+	JR	Z,CN_OUT		; E=2 : blocking output char in C
+	CP	10
+	JP	Z,CN_OPT		; E=10: conditional non-blocking output
+	DEC	A
+	JR	Z,CN_IN			; E=1 : read input char into A
+	CP	2			; E=3 (was 3, DEC -> 2)
+	JP	Z,CONNIT		; E=3 : init / baud setup
+	CP	7			; E=8 (was 8, DEC -> 7)
+	JP	Z,CN_ERR		; E=8 : enter error-message mode
+	CP	8			; E=9 (was 9, DEC -> 8)
+	JP	Z,CN_ERR		; E=9 : exit error-message mode
+	XOR	A			; unsupported function
+	RET
+;
+;------------------------------------------------------------------------------
+;  E = 0: Look-ahead status (MUST NOT consume char or dispatch)
+;  Exit: A = 0FFh and C = char if available; A = 0 if none.
+;------------------------------------------------------------------------------
+CN_ST:
+	LD	A,(CHRVAL)		; already buffered a look-ahead char?
+	OR	A
+	JR	NZ,CS_RDY
+CS_POL:
+	IN0	A,(U0LSR)		; read UART0_LSR (0C5h)
+	BIT	0,A			; LSR_DR (bit 0): data ready?
+	JR	Z,CS_NO
+	AND	LSR_ER			; check OE/PE/FE/BI (1Eh)
+	JR	Z,CS_GET
+	IN0	A,(U0RBR)		; flush erroneous RX byte
+	JR	CS_POL			; re-check FIFO
+CS_GET:
+	IN0	A,(U0RBR)		; read UART0_RBR (0C0h) into 1-byte cache
+	LD	(CHRBUF),A
+	LD	C,A			; return char in C
+	LD	A,0FFH
+	LD	(CHRVAL),A		; mark cache valid (not consumed!)
+	RET
+CS_RDY:
+	LD	A,(CHRBUF)
+	LD	C,A
+	LD	A,0FFH
+	RET
+CS_NO:
+	XOR	A			; A = 0 (no character available)
+	RET
+;
+;------------------------------------------------------------------------------
+;  E = 1: Console input (returns character in A; yields/halts while waiting)
+;------------------------------------------------------------------------------
+CN_IN:
+	LD	A,(CHRVAL)		; consume cached look-ahead char first
+	OR	A
+	JR	Z,CI_POL
+	XOR	A
+	LD	(CHRVAL),A
+	LD	A,(CHRBUF)
+	RET
+CI_POL:
+	IN0	A,(U0LSR)		; read UART0_LSR (0C5h)
+	BIT	0,A			; LSR_DR set?
+	JR	NZ,CI_GOT
+	LD	HL,0			; courtesy dispatch so other tasks &
+	CALL	DELAY##			; network poll routines run
+	IN0	A,(U0LSR)		; re-check after dispatch
+	BIT	0,A
+	JR	NZ,CI_GOT
+	IFE	DEBUG			; skip HALT under ZDI (breaks ZDI comms)
+	CALL	TSTIFF##		; Carry=1 if interrupts are disabled
+	JR	C,CI_POL		; never HALT with interrupts off
+	HALT				; wait for next interrupt (60 Hz tick)
+	ENDIF
+	JR	CI_POL
+CI_GOT:
+	AND	LSR_ER			; framing / parity / overrun / break?
+	JR	Z,CI_OK
+	IN0	A,(U0RBR)		; discard bad byte
+	JR	CI_POL
+CI_OK:
+	IN0	A,(U0RBR)		; return valid character in A
+	RET
+;
+;------------------------------------------------------------------------------
+;  E = 2: Console output (writes character in C; respects CTS and THRE)
+;------------------------------------------------------------------------------
+CN_OUT:
+	IN0	A,(U0MSR)		; read UART0_MSR (0C6h)
+	BIT	4,A			; MSR_CT (bit 4): CTS active?
+	JR	Z,CO_WT
+	IN0	A,(U0LSR)		; read UART0_LSR (0C5h)
+	BIT	5,A			; LSR_TH (bit 5): THRE empty?
+	JR	Z,CO_WT
+	OUT0	(U0THR),C		; write UART0_THR (0C0h)
+	RET
+CO_WT:
+	PUSH	BC			; preserve output char in C across DELAY#
+	LD	HL,0
+	CALL	DELAY##
+	POP	BC
+	JR	CN_OUT
+;
+;------------------------------------------------------------------------------
+;  E = 10: Conditional non-blocking output (no DELAY#/WAIT#)
+;  Exit: A = 0FFh if char in C was sent; A = 0 if busy (TurboDOS calls E=2).
+;------------------------------------------------------------------------------
+CN_OPT:
+	IN0	A,(U0MSR)		; check CTS (UART0_MSR bit 4)
+	BIT	4,A
+	JR	Z,COP_NO
+	IN0	A,(U0LSR)		; check THRE (UART0_LSR bit 5)
+	BIT	5,A
+	JR	Z,COP_NO
+	OUT0	(U0THR),C		; send character immediately
+	LD	A,0FFH			; accepted
+	RET
+COP_NO:
+	XOR	A			; busy / CTS deasserted -> caller uses E=2
+	RET
+;
+;------------------------------------------------------------------------------
+;  E = 8 / E = 9: Enter / Exit error-message mode (output CR-LF)
+;------------------------------------------------------------------------------
+CN_ERR:
+	LD	C,0DH			; CR
+	CALL	CN_OUT
+	LD	C,0AH			; LF
+	JP	CN_OUT
+;
+;------------------------------------------------------------------------------
+;  E = 3 (and cold-start CONIN@): Initialize UART0 (8N1, FIFOs, RTS/DTR)
+;  Entry: C = 0 for default 115200 baud (BRG=27 @ 50 MHz), or 8-bit BRG divisor.
+;------------------------------------------------------------------------------
+CONNIT:
+	XOR	A
+	LD	(CHRVAL),A		; clear look-ahead buffer
+	OUT0	(U0IER),A		; disable UART0 interrupts (polled I/O)
+	LD	A,LCTL_D		; DLAB=1 to access BRG_L / BRG_H
+	OUT0	(U0LCTL),A
+	LD	A,C			; optional BRG divisor in C?
+	OR	A
+	JR	NZ,CI_BRG
+	LD	A,BRG115		; default 115200 baud @ 50 MHz
+CI_BRG:
+	OUT0	(U0BRGL),A		; UART0_BRG_L (0C0h)
+	XOR	A
+	OUT0	(U0BRGH),A		; UART0_BRG_H (0C1h) = 0
+	LD	A,LCTL_8		; 8N1, DLAB=0
+	OUT0	(U0LCTL),A		; UART0_LCTL (0C3h)
+	LD	A,FCTL_E		; enable 16-byte FIFO + reset Rx/Tx FIFOs
+	OUT0	(U0FCTL),A		; UART0_FCTL (0C2h)
+	LD	A,MCTL_D OR MCTL_R	; assert DTR & RTS (03h) for CP2105
+	OUT0	(U0MCTL),A		; UART0_MCTL (0C4h)
+	XOR	A			; return A=0 (success)
+	RET
+;
+	END

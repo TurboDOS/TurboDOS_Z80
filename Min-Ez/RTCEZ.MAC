@@ -1,0 +1,391 @@
+	TITLE	TurboDOS Real-Time Clock Driver for Min-eZ (eZ80F91 Timer 1)
+	SUBTTL	60 Hz Tick (MADL=1 Safe) + BCD Hardware RTC Cold-Start Seeding
+;
+;	RTCEZ.MAC
+;	TurboDOS Z80 Real-Time Clock Driver for Min-eZ V1.xM SBC
+;
+;	Features:
+;	  1. Enables eZ80 mixed-memory mode (MADL=1 via STMIX) and builds a
+;	     512-byte-aligned eZ80F91 4-byte-per-entry interrupt vector table
+;	     (IVT) referenced by the 16-bit I register {I[15:1], IVECT[8:0]}.
+;	  2. Configures Timer 1 (065h-069h, vector offset 058h) for a 60 Hz
+;	     continuous tick at 50 MHz (SYSCLK/16 / 52083 = 60.0004 Hz).
+;	  3. Timer 1 ISR enters in ADL=1 (MADL=1), inspects the mixed-mode
+;	     marker on SPL (02h = interrupted from Z80 mode, 03h = ADL mode):
+;	     - Normal Z80 mode (02h): pops the 02h marker off SPL, switches
+;	       to Z80 mode via JP.SIS into COMMON /?BANK?/, saves SP to INTSP#,
+;	       switches to INTSTK#, clears TMR1_IIR, calls DLYTIC# (60 Hz) and
+;	       RTCSEC# (every 60 ticks = 1 Hz), restores SP, and exits via
+;	       ISRXIT# (which executes EI + RETI in Z80 mode).
+;	     - ADL mode (03h): clears TMR1_IIR and exits cleanly via RETI.L.
+;	  4. Reads the Min-eZ battery-backed RTC in BCD mode ONLY (RTC_CTRL
+;	     BCD_EN=1, avoiding AcclaimPlus! errata UP0139 in binary mode)
+;	     to seed RTCMGR's SECS#, MINS#, HOURS#, and JDATE# at cold boot.
+;
+;	Note: Replaces RTCNUL in .GEN (link with RTCMGR for wall clock).
+;	      Do NOT enable interrupts in RTCNIT (TurboDOS HDWNIT rule).
+;
+	.Z80
+	INCLUDE	MINEZ.INC
+;
+	NAME	('RTCEZ')
+;
+;------------------------------------------------------------------------------
+;  Common /?PAGE?/ - 256-byte page aligned by GEN; padded to 512-byte align
+;------------------------------------------------------------------------------
+	COMMON	/?PAGE?/
+;
+;  eZ80F91 IVT lookup uses {I[15:1], IVECT[8:0]}, requiring 512-byte alignment.
+;  Reserving 768 bytes in /?PAGE?/ guarantees a 512-byte aligned 512-byte
+;  table (IVECT 000h..1FFh, 128 x 4-byte entries) starting at +0 or +100h.
+;
+IVTBUF:	DS	768
+;
+;------------------------------------------------------------------------------
+;  Common /?BANK?/ when BANKED = -1, or CSEG for non-banked STDSINGL
+;------------------------------------------------------------------------------
+BANKED	EQU	0			; 0 = non-banked STDSINGL, -1 = banked
+	IF	BANKED
+	COMMON	/?BANK?/
+	ELSE
+	CSEG
+	ENDIF
+;
+RTCCNT:	DB	60			; divide-by-60 tick counter -> 1 Hz
+;
+;  Z80-mode Timer 1 ISR body (reached via JP_SIS from TMR1IS after popping the
+;  02h mixed-mode byte off SPL). Mirrors standard TurboDOS clock ISR contract.
+;
+T1_Z80:
+	LD	(T1SP),SP		; save interrupted Z80 SPS
+	LD	SP,T1TOP		; switch to private 64-byte Z80 ISR stack
+	CALL	DLYTIC##		; signal one 60 Hz tick
+	LD	HL,RTCCNT
+	DEC	(HL)
+	JR	NZ,T1_XIT
+	LD	(HL),60			; reload 60-tick divider
+	CALL	RTCSEC##		; signal one elapsed second
+T1_XIT:
+	LD	SP,(T1SP)		; restore interrupted Z80 SPS
+	JP_LIL	T1_DONE,EXT_RAM		; back to ADL=1 to RETI.L cleanly
+;
+;------------------------------------------------------------------------------
+;  Data Segment
+;------------------------------------------------------------------------------
+	DSEG
+;
+OSBNK:	DB	EXT_RAM			; captured MBASE of OS bank at init
+;
+;  Dedicated 64-byte Z80 stack for Timer 1 ISR (avoids overflowing COMSUB's
+;  small INTSTK) and 64-byte ADL stack (SPL) for MADL=1 interrupt frames.
+;
+T1SP:	DW	0
+T1STK:	DS	64
+T1TOP	EQU	$
+ADLSTK:	DS	64
+ADLTOP	EQU	$
+;
+;  Scratchpad for BCD hardware RTC -> TurboDOS JDATE conversion
+;
+RT_SEC:	DB	0
+RT_MIN:	DB	0
+RT_HRS:	DB	0
+RT_DOM:	DB	0
+RT_MON:	DB	0
+RT_YR:	DB	0
+RT_CEN:	DB	0
+;
+MONTAB:	DW	0,31,59,90,120,151,181,212,243,273,304,334
+;
+;------------------------------------------------------------------------------
+;  Code Segment
+;------------------------------------------------------------------------------
+	CSEG
+;
+;  TMR1IS: Hardware Timer 1 ISR entry (ADL=1 via eZ80F91 IVT vector 058h).
+;  With MADL=1 (UM0077), an interrupt from Z80 mode (ADL=0) pushes PC and
+;  mode byte (02h) onto SPL (NOT SPS!). Exit MUST use EI + RETI.L so SPL
+;  is popped, the exact interrupted PC and ADL mode are restored, and IEF1
+;  is re-enabled.
+;
+TMR1IS:
+	PUSH	AF			; SPL -= 3
+	PUSH	BC			; SPL -= 3
+	PUSH	DE			; SPL -= 3
+	PUSH	HL			; SPL -= 3
+	IN0	A,(T1IIR)		; clear Timer 1 EOC interrupt flag
+	LD24HL	12,0			; 4 * 3 bytes pushed above entry SPL
+	ADD	HL,SP			; HL = SPL on entry (points to mode byte)
+	LD	A,(HL)
+	CP	02H			; interrupted from Z80 mode?
+	JR	NZ,T1_DONE		; no (03h = ADL mode) -> safe RETI.L
+	JP_SIS	T1_Z80			; run Z80 body; returns via JP_LIL T1_DONE
+;
+T1_DONE:
+	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	EI				; re-enable IEF1 after RETI.L
+	RETI_L				; 5Bh EDh 4Dh: restore ADL & PC from SPL
+;
+;  DUMISR: Safe catch-all ISR for unused eZ80F91 interrupt vectors
+;
+DUMISR:
+	RETI_L
+;
+;------------------------------------------------------------------------------
+;  One-Time Initialization (?INIT? Segment)
+;------------------------------------------------------------------------------
+	COMMON	/?INIT?/
+;
+;  RTCNIT:: Cold-start initialization (called by HDWNIT with interrupts off)
+;
+RTCNIT::
+	LD_A_MB				; capture active OS MBASE (usually 04h)
+	LD	(OSBNK),A
+;
+	; 1. Initialize SPL to {EXT_RAM, ADLTOP} in ADL mode, then enable MADL=1
+	JP_LIL	RN_SPL,EXT_RAM
+;
+RN_SPL:					; running in ADL=1
+	LD24HL	ADLTOP,EXT_RAM
+	LD	SP,HL			; SPL = {EXT_RAM, ADLTOP}
+	JP_SIS	RN_Z80
+;
+RN_Z80:					; back in Z80 mode (ADL=0)
+	STMIX				; set MADL=1 for mixed-mode interrupts
+;
+	; 2. Locate 512-byte-aligned IVT inside IVTBUF (advance +256 if H is odd)
+	LD	HL,IVTBUF
+	LD	A,H
+	AND	01H
+	JR	Z,RN_ALN
+	INC	H			; now HL is 512-byte aligned (L=00h, H even)
+RN_ALN:
+	PUSH	HL			; save aligned IVT base (16-bit)
+	; Fill 128 x 4-byte vectors (512 bytes) with {OSBNK, DUMISR, 00h}
+	LD	B,128
+	LD	DE,DUMISR
+	LD	A,(OSBNK)
+	LD	C,A
+RN_FIL:
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	(HL),C
+	INC	HL
+	LD	(HL),0
+	INC	HL
+	DJNZ	RN_FIL
+;
+	; 3. Install Timer 1 ISR at vector offset T1VEC (058h)
+	POP	HL			; HL = aligned IVT base
+	PUSH	HL
+	LD	DE,T1VEC
+	ADD	HL,DE
+	LD	DE,TMR1IS
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	(HL),C			; C = OSBNK
+	INC	HL
+	LD	(HL),0
+;
+	; 4. Load 16-bit I register: H = OSBNK (addr[23:16]), L = page (addr[15:8])
+	POP	DE			; D = aligned IVT high byte, E = 0
+	LD	A,(OSBNK)
+	LD	H,A
+	LD	L,D
+	LD_IHL				; ED C7: I = {OSBNK, IVT_page}
+;
+	; 5. Seed TurboDOS date/time from Min-eZ BCD RTC (errata UP0139 safe)
+	CALL	RD_RTC
+;
+	; 6. Configure Timer 1 for 60 Hz continuous tick @ 50 MHz (do NOT EI!)
+	XOR	A
+	OUT0	(T1CTL),A		; stop Timer 1
+	OUT0	(T1IER),A		; disable Timer 1 interrupts
+	IN0	A,(T1IIR)		; clear any pending EOC flag
+	LD	A,T1R_LO		; 52083 = 0CB73H (50 MHz / 16 / 60 Hz)
+	OUT0	(T1RRL),A
+	LD	A,T1R_HI
+	OUT0	(T1RRH),A
+	LD	A,01H			; IRQ_EOC_EN = 1 (bit 0)
+	OUT0	(T1IER),A
+	LD	A,T1C_60		; /16 | CONT | RLD | EN (0Fh)
+	OUT0	(T1CTL),A
+	RET
+;
+;------------------------------------------------------------------------------
+;  RD_RTC: Read Min-eZ eZ80F91 BCD RTC and initialize TurboDOS wall clock.
+;  Avoids AcclaimPlus! errata UP0139 by requiring BCD_EN=1 (never switches
+;  to binary mode). Leaves JDATE#/time untouched if RTC is unset or binary.
+;------------------------------------------------------------------------------
+RD_RTC:
+	IN0	A,(ERTCTL)		; read RTC_CTRL (0EDh)
+	BIT	5,A			; BCD_EN (bit 5) set?
+	RET	Z			; skip if binary mode (UP0139 hazard)
+;
+	; Read consistently across second boundary (re-read if SEC changes)
+RR_LP:
+	IN0	A,(ERTSEC)
+	LD	B,A			; B = initial seconds (BCD)
+	IN0	A,(ERTMIN)
+	LD	(RT_MIN),A
+	IN0	A,(ERTHRS)
+	LD	(RT_HRS),A
+	IN0	A,(ERTDOM)
+	LD	(RT_DOM),A
+	IN0	A,(ERTMON)
+	LD	(RT_MON),A
+	IN0	A,(ERTYR)
+	LD	(RT_YR),A
+	IN0	A,(ERTCEN)
+	LD	(RT_CEN),A
+	IN0	A,(ERTSEC)
+	CP	B			; rollover during read?
+	JR	NZ,RR_LP
+	LD	(RT_SEC),A
+;
+	; Validate month (1..12) and day (1..31) in binary
+	LD	A,(RT_MON)
+	CALL	BCDBIN
+	OR	A
+	RET	Z			; month 0 -> uninitialized RTC
+	CP	13
+	RET	NC
+	LD	(RT_MON),A		; store binary month (1..12)
+;
+	LD	A,(RT_DOM)
+	CALL	BCDBIN
+	OR	A
+	RET	Z
+	CP	32
+	RET	NC
+	LD	(RT_DOM),A		; store binary day (1..31)
+;
+	LD	A,(RT_SEC)
+	CALL	BCDBIN
+	CP	60
+	RET	NC
+	LD	(RT_SEC),A
+;
+	LD	A,(RT_MIN)
+	CALL	BCDBIN
+	CP	60
+	RET	NC
+	LD	(RT_MIN),A
+;
+	LD	A,(RT_HRS)
+	CALL	BCDBIN
+	CP	24
+	RET	NC
+	LD	(RT_HRS),A
+;
+	; Compute years since 1948 using RT_CEN (19/20) and RT_YR (00..99)
+	LD	A,(RT_YR)
+	CALL	BCDBIN
+	CP	100
+	RET	NC
+	LD	B,A			; B = binary year (0..99)
+	LD	A,(RT_CEN)
+	CALL	BCDBIN
+	CP	19
+	JR	Z,RR_C19
+	CP	20
+	JR	Z,RR_C20
+	; Fallback if century register is 00: <48 -> 20xx, >=48 -> 19xx
+	LD	A,B
+	CP	48
+	JR	C,RR_C20
+RR_C19:
+	LD	A,B
+	SUB	48			; 1948..1999 -> 0..51
+	RET	C			; pre-1948 invalid for TurboDOS JDATE
+	JR	RR_YOK
+RR_C20:
+	LD	A,B
+	ADD	A,52			; 2000..2099 -> 52..151
+RR_YOK:
+	; Write time fields to RTCMGR
+	PUSH	AF			; save years since 1948
+	LD	A,(RT_SEC)
+	LD	(SECS##),A
+	LD	A,(RT_MIN)
+	LD	(MINS##),A
+	LD	A,(RT_HRS)
+	LD	(HOURS##),A
+	POP	AF
+;
+	; Compute JDATE (days since 31-Dec-1947; 1-Jan-1948 = 1)
+	LD	B,A			; loop counter = years since 1948
+	LD	C,A			; keep for current-year leap check
+	LD	HL,0
+	LD	DE,365
+	OR	A
+	JR	Z,RR_MON
+	XOR	A			; year index starting at 0 (1948 = leap)
+RR_YLP:
+	ADD	HL,DE
+	PUSH	AF
+	AND	03H			; divisible by 4? (1948..2099 all valid)
+	JR	NZ,RR_NLP
+	INC	HL			; add leap day
+RR_NLP:
+	POP	AF
+	INC	A
+	DJNZ	RR_YLP
+;
+RR_MON:
+	LD	A,(RT_MON)		; 1..12
+	DEC	A
+	ADD	A,A
+	LD	E,A
+	LD	D,0
+	PUSH	HL
+	LD	HL,MONTAB
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	POP	HL
+	ADD	HL,DE			; + days before current month
+;
+	LD	A,C			; current year leap and month >= Mar?
+	AND	03H
+	JR	NZ,RR_DAY
+	LD	A,(RT_MON)
+	CP	3
+	JR	C,RR_DAY
+	INC	HL
+;
+RR_DAY:
+	LD	A,(RT_DOM)		; + day of month (1..31)
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	LD	(JDATE##),HL		; store TurboDOS Julian date
+	RET
+;
+;  BCDBIN: Convert packed BCD in A to binary in A (preserves HL, DE)
+;
+BCDBIN:
+	PUSH	BC
+	LD	B,A
+	AND	0F0H
+	RRCA				; high nibble * 8
+	LD	C,A
+	RRCA
+	RRCA				; high nibble * 2
+	ADD	A,C			; high nibble * 10
+	LD	C,A
+	LD	A,B
+	AND	0FH
+	ADD	A,C
+	POP	BC
+	RET
+;
+	END

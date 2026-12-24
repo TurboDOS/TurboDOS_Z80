@@ -1,0 +1,1362 @@
+	TITLE	TurboDOS Telnet Console Driver (TCP port 23 + RFC 854 NVT)
+	SUBTTL	Min-eZ V1.xM (runs over CKTEMAC IPv4/TCP demux)
+;
+;	CONTEL.MAC
+;	Minimal single-connection TCP (port 23) + RFC 854 Telnet NVT console
+;	driver implementing the TurboDOS CONDRV interface:
+;	  E=0  : non-blocking look-ahead status (A=0FFH, C=char if ready;
+;	         else A=0; does NOT consume character)
+;	  E=1  : blocking console input (returns A=char; yields via DELAY##)
+;	  E=2  : console output (char in C; escapes literal 0FFH as FF FF;
+;	         blocks via DELAY## only if ESTABLISHED and Tx ring full)
+;	  E=3  : console initialization (calls TELNIT)
+;	  E=8/9: error-message mode enter/leave (no-op)
+;	  E=10 : conditional non-blocking output (char in C; A=0FFH if queued,
+;	         A=0 if Tx ring full)
+;
+;	Architecture:
+;	  - Shares CKTEMAC's polled EMAC ring via IPv4 protocol=6 callback
+;	    registered through TCPREG##, and transmits via IP_TX##.
+;	  - Single-connection TCP state machine:
+;	      CLOSE (0), LISTEN (1), SYN-RCVD (2), ESTABLISHED (3), FIN-WAIT (4)
+;	  - 256-byte Rx ring (power-of-2 wrap) + 512-byte Tx ring so CONTEL
+;	    never stalls CKTEMAC or TurboDOS.
+;	  - Minimal RFC 854 IAC (0FFH) negotiation:
+;	      * Server-side ECHO (1) and Suppress Go Ahead SGA (3) accepted.
+;	      * All other options refused with WONT / DONT.
+;	      * Subnegotiations (IAC SB ... IAC SE) skipped cleanly.
+;	      * Literal 0FFH escaped as FF FF on output and unescaped on input.
+;	      * NVT CR+NUL / CR+LF collapsed to CR (0DH) on input.
+;	  - Set SOLO EQU 1 to export CONDR@:: directly as TurboDOS CONDRV,
+;	    or SOLO EQU 0 to export TELDR@:: only (for dual-console mux).
+;
+;	Note on M80 symbol names:
+;	  Microsoft M80 keeps only 6 significant characters per symbol. All
+;	  symbols in this module have unique 6-character prefixes.
+;
+; Version date: 12/24/26
+;
+	.Z80
+	NAME	('CONTEL')
+;
+;-----------------------------------------------------------------------
+; Configuration Equates
+;-----------------------------------------------------------------------
+;
+SOLO	EQU	1			; 1 = export CONDR@:: & TELDR@::
+TELPRT	EQU	23			; Telnet TCP port
+RXRSIZ	EQU	256			; 256-byte Rx ring (power of 2)
+TXRSIZ	EQU	512			; 512-byte Tx ring
+TCPMSS	EQU	512			; advertised MSS / max segment data
+RTXTO	EQU	30			; 500 ms retransmit timeout (60 Hz)
+MAXRTX	EQU	8			; max retransmits before RST->LISTEN
+PRTCP	EQU	6			; IPv4 protocol = TCP
+;
+;--- TCP States ---
+;
+ST.CLS	EQU	0			; CLOSE
+ST.LSN	EQU	1			; LISTEN
+ST.SYN	EQU	2			; SYN-RCVD
+ST.EST	EQU	3			; ESTABLISHED
+ST.FIN	EQU	4			; FIN-WAIT
+;
+;--- TCP Header Flags ---
+;
+TF.FIN	EQU	01H
+TF.SYN	EQU	02H
+TF.RST	EQU	04H
+TF.PSH	EQU	08H
+TF.ACK	EQU	10H
+;
+;--- RFC 854 Telnet Constants ---
+;
+TIAC	EQU	0FFH			; Interpret As Command
+TDONT	EQU	0FEH
+TDO	EQU	0FDH
+TWONT	EQU	0FCH
+TWILL	EQU	0FBH
+TSB	EQU	0FAH			; Subnegotiation Begin
+TSE	EQU	0F0H			; Subnegotiation End
+TOPT.E	EQU	1			; ECHO
+TOPT.S	EQU	3			; Suppress Go Ahead (SGA)
+;
+;--- Telnet Rx IAC Parser States ---
+;
+IS.DAT	EQU	0			; normal NVT data
+IS.IAC	EQU	1			; saw FFH
+IS.WIL	EQU	2			; saw FF FB (WILL)
+IS.WNT	EQU	3			; saw FF FC (WONT)
+IS.DO	EQU	4			; saw FF FD (DO)
+IS.DNT	EQU	5			; saw FF FE (DONT)
+IS.SB	EQU	6			; inside IAC SB ...
+IS.SBI	EQU	7			; saw IAC inside SB
+;
+;--- Externals from CKTEMAC & TurboDOS ---
+;
+	EXTRN	EMAC_POLL_RX		; poll EMAC Rx ring
+	EXTRN	IP_TX			; send IPv4 packet
+	EXTRN	TCPREG			; register TCP Rx callback
+	EXTRN	MYIP			; local 4-byte IPv4 address
+	EXTRN	DELAY			; TurboDOS courtesy yield
+	EXTRN	LNKPOL			; link dispatcher poll node
+	EXTRN	TICCNT			; 60 Hz system tick counter
+;
+;=======================================================================
+	DSEG
+;=======================================================================
+;
+TELUP:	DB	0			; 0FFH = poll node already linked
+LPORT::	DW	TELPRT			; patchable Telnet port (host order)
+;
+;--- TCP Control Block (single connection) ---
+;
+TSTAT::	DB	ST.CLS			; current TCP state
+RMIP:	DS	4			; remote IPv4 address
+RMPT:	DW	0			; remote TCP port (big-endian)
+SNDUNA:	DS	4			; 32-bit SND.UNA (little-endian)
+SNDNXT:	DS	4			; 32-bit SND.NXT (little-endian)
+RCVNXT:	DS	4			; 32-bit RCV.NXT (little-endian)
+TXSENT:	DW	0			; unacked bytes in flight (<= 512)
+RTXTM:	DW	0			; tick when segment was sent
+RTXCNT:	DB	0			; retransmit counter
+DELACK:	DB	0			; 0FFH = pure ACK pending
+FINPND:	DB	0			; 0FFH = our FIN sent, awaiting ACK
+;
+;--- 256-Byte Rx Ring (8-bit head/tail) ---
+;
+RXHEAD:	DB	0			; write index (0..255)
+RXTAIL:	DB	0			; read index (0..255)
+RXCNT:	DB	0			; bytes in Rx ring (0..255)
+RXRING:	DS	RXRSIZ
+;
+;--- 512-Byte Tx Ring ---
+;
+TXHEAD:	DW	0			; write index (0..511)
+TXTAIL:	DW	0			; acked tail index (0..511)
+TXCNT:	DW	0			; total bytes in Tx ring (0..512)
+TXRING:	DS	TXRSIZ
+;
+;--- Telnet RFC 854 State ---
+;
+TELST:	DB	IS.DAT			; IAC parser state
+CRSEEN:	DB	0			; 0FFH = previous byte was CR
+OPTECO:	DB	0			; bit0=sent WILL ECHO
+OPTSGA:	DB	0			; bit0=sent WILL SGA, bit1=sent DO SGA
+;
+;--- TCP Segment Build & Rx Scratch ---
+;
+PSHDR:	DS	12			; pseudo-header: src(4),dst(4),0,6,len(2)
+TCPPKT:	DS	24 + TCPMSS		; outgoing TCP header + payload
+SEGSRC:	DW	0			; incoming segment ptr
+SEGLEN:	DW	0			; incoming segment total len
+SEGIP:	DW	0			; incoming src IP ptr
+SEGSEQ:	DS	4			; parsed incoming SEQ (LE)
+SEGACK:	DS	4			; parsed incoming ACK (LE)
+SEGFLG:	DB	0			; parsed TCP flags
+SEGDLP:	DW	0			; parsed payload ptr
+SEGDLL:	DW	0			; parsed payload len
+TMP32:	DS	4			; 32-bit math scratch
+POLLIN:	DB	0			; re-entrancy guard for TELPOL
+;
+;=======================================================================
+	COMMON	/?INIT?/
+;=======================================================================
+;
+;	Cold-start hook (also callable via CONDR@ E=3)
+;
+TELINI::
+	JP	TELNIT
+;
+;=======================================================================
+	CSEG
+;=======================================================================
+;
+;-----------------------------------------------------------------------
+; TurboDOS CONDRV Entry Point
+;   Entry: E = function (0,1,2,3,8,9,10), C = char (for E=2,10)
+;-----------------------------------------------------------------------
+	IF	SOLO
+CONDR@::
+	ENDIF
+TELDR@::
+	LD	A,E
+	OR	A
+	JR	Z,CDSTAT		; E=0: look-ahead status
+	DEC	A
+	JR	Z,CDIN			; E=1: blocking read
+	DEC	A
+	JP	Z,CDOUT			; E=2: blocking write
+	DEC	A
+	JP	Z,TELNIT		; E=3: initialize
+	CP	8-3
+	RET	Z			; E=8: error mode on (no-op)
+	CP	9-3
+	RET	Z			; E=9: error mode off (no-op)
+	CP	10-3
+	JP	Z,CDOPT			; E=10: conditional non-blocking write
+	XOR	A
+	RET
+;
+;-----------------------------------------------------------------------
+; E=0: Non-blocking Look-Ahead Status
+; Exit: A=0FFH and C=next byte (NOT consumed) if available, else A=0
+;-----------------------------------------------------------------------
+CDSTAT:	CALL	TELPOL			; poll EMAC + flush TCP Tx/timers
+	LD	A,(RXCNT)
+	OR	A
+	RET	Z			; A=0: empty
+	LD	A,(RXTAIL)
+	LD	E,A
+	LD	D,0
+	LD	HL,RXRING
+	ADD	HL,DE
+	LD	C,(HL)			; peek char without consuming
+	LD	A,0FFH
+	RET
+;
+;-----------------------------------------------------------------------
+; E=1: Blocking Console Input (yields to TurboDOS dispatcher via DELAY)
+; Exit: A = next input character
+;-----------------------------------------------------------------------
+CDIN:	CALL	TELPOL
+	LD	A,(RXCNT)
+	OR	A
+	JR	NZ,CI.POP
+	LD	HL,0
+	CALL	DELAY			; courtesy dispatch so polls/tasks run
+	JR	CDIN
+CI.POP:	LD	A,(RXTAIL)
+	LD	E,A
+	LD	D,0
+	LD	HL,RXRING
+	ADD	HL,DE
+	LD	B,(HL)
+	INC	A
+	LD	(RXTAIL),A		; wraps mod 256
+	LD	HL,RXCNT
+	DEC	(HL)
+	LD	A,B
+	RET
+;
+;-----------------------------------------------------------------------
+; E=2: Console Output (char in C; escapes 0FFH as FF FF)
+;-----------------------------------------------------------------------
+CDOUT:	LD	A,(TSTAT)
+	CP	ST.EST
+	JR	NZ,CO.NC		; disconnected: buffer/drop non-block
+CO.WT:	PUSH	BC
+	CALL	TELPOL
+	POP	BC
+	CALL	TXFREE			; HL = free bytes in 512B Tx ring
+	LD	A,C
+	CP	TIAC
+	LD	DE,2			; need 2 bytes for escaped IAC
+	JR	Z,CO.CHK
+	DEC	DE			; need 1 byte
+CO.CHK:	OR	A
+	SBC	HL,DE
+	JR	NC,CO.PUT
+	PUSH	BC
+	LD	HL,0
+	CALL	DELAY			; let TCP drain & peer ACK
+	POP	BC
+	JR	CO.WT
+CO.PUT:	LD	A,C
+	CALL	TXNVTB			; write byte (escaping 0FFH)
+	JP	TCPFLS			; flush TCP segment promptly
+;
+;	Not yet ESTABLISHED: buffer into Tx ring while space remains so
+;	boot messages never hang when no Telnet client is attached.
+;
+CO.NC:	CALL	TXFREE
+	LD	A,C
+	CP	TIAC
+	LD	DE,2
+	JR	Z,CO.N2
+	DEC	DE
+CO.N2:	OR	A
+	SBC	HL,DE
+	RET	C
+	LD	A,C
+	JP	TXNVTB
+;
+;-----------------------------------------------------------------------
+; E=10: Conditional Non-Blocking Output (char in C)
+; Exit: A=0FFH if accepted into Tx ring, A=0 if Tx ring full
+;-----------------------------------------------------------------------
+CDOPT:	PUSH	BC
+	CALL	TELPOL
+	POP	BC
+	CALL	TXFREE
+	LD	A,C
+	CP	TIAC
+	LD	DE,2
+	JR	Z,CP.CHK
+	DEC	DE
+CP.CHK:	OR	A
+	SBC	HL,DE
+	LD	A,0
+	RET	C
+	LD	A,C
+	CALL	TXNVTB
+	CALL	TCPFLS
+	LD	A,0FFH
+	RET
+;
+;-----------------------------------------------------------------------
+; TELNIT / E=3: Initialize Telnet TCB, rings, poll node, CKTEMAC hook
+;-----------------------------------------------------------------------
+TELNIT::
+	CALL	RSTTCB
+	LD	A,ST.LSN
+	LD	(TSTAT),A
+;
+	LD	HL,TCPRCB
+	CALL	TCPREG			; register protocol=6 handler in CKTEMAC
+;
+	LD	A,(TELUP)
+	OR	A
+	RET	NZ
+	LD	A,0FFH
+	LD	(TELUP),A
+	LD	DE,PLNODE
+	JP	LNKPOL
+;
+RSTTCB:	XOR	A
+	LD	(RXHEAD),A
+	LD	(RXTAIL),A
+	LD	(RXCNT),A
+	LD	(TELST),A
+	LD	(CRSEEN),A
+	LD	(OPTECO),A
+	LD	(OPTSGA),A
+	LD	(DELACK),A
+	LD	(FINPND),A
+	LD	(RTXCNT),A
+	LD	(POLLIN),A
+	LD	HL,0
+	LD	(TXHEAD),HL
+	LD	(TXTAIL),HL
+	LD	(TXCNT),HL
+	LD	(TXSENT),HL
+	RET
+;
+PLNODE:	DW	0,0
+TELPOL::
+	LD	A,(POLLIN)
+	OR	A
+	RET	NZ
+	LD	A,0FFH
+	LD	(POLLIN),A
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	CALL	EMAC_POLL_RX
+	CALL	TCPTIM
+	CALL	TCPFLS
+	POP	HL
+	POP	DE
+	POP	BC
+	XOR	A
+	LD	(POLLIN),A
+	RET
+;
+;=======================================================================
+; Ring Buffer Helpers (256B Rx ring, 512B Tx ring)
+;=======================================================================
+;
+RXPUSH:	LD	B,A
+	LD	A,(RXCNT)
+	CP	RXRSIZ-1
+	RET	NC
+	LD	A,(RXHEAD)
+	LD	E,A
+	LD	D,0
+	LD	HL,RXRING
+	ADD	HL,DE
+	LD	(HL),B
+	INC	A
+	LD	(RXHEAD),A
+	LD	HL,RXCNT
+	INC	(HL)
+	RET
+;
+TXFREE:	LD	HL,TXRSIZ
+	LD	DE,(TXCNT)
+	OR	A
+	SBC	HL,DE
+	RET
+;
+TXNVTB:	CP	TIAC
+	JR	NZ,TXPUSH
+	PUSH	AF
+	CALL	TXPUSH
+	POP	AF
+;	fall through for second 0FFH
+;
+TXPUSH:	LD	B,A
+	LD	DE,(TXCNT)
+	LD	HL,TXRSIZ
+	OR	A
+	SBC	HL,DE
+	RET	Z
+	RET	C
+	LD	HL,TXRING
+	LD	DE,(TXHEAD)
+	ADD	HL,DE
+	LD	(HL),B
+	INC	DE
+	LD	A,D
+	AND	01H
+	LD	D,A
+	LD	(TXHEAD),DE
+	LD	HL,(TXCNT)
+	INC	HL
+	LD	(TXCNT),HL
+	RET
+;
+TXADV:	LD	A,B
+	OR	C
+	RET	Z
+	LD	HL,(TXTAIL)
+	ADD	HL,BC
+	LD	A,H
+	AND	01H
+	LD	H,A
+	LD	(TXTAIL),HL
+	LD	HL,(TXCNT)
+	OR	A
+	SBC	HL,BC
+	LD	(TXCNT),HL
+	LD	HL,(TXSENT)
+	OR	A
+	SBC	HL,BC
+	JR	NC,TA.OK
+	LD	HL,0
+TA.OK:	LD	(TXSENT),HL
+	RET
+;
+;=======================================================================
+; RFC 854 Telnet NVT + IAC State Machine
+;=======================================================================
+;
+TELRXB:	LD	B,A
+	LD	A,(TELST)
+	OR	A
+	JR	Z,TR.DAT
+	DEC	A
+	JR	Z,TR.IAC
+	DEC	A
+	JP	Z,TR.WIL
+	DEC	A
+	JP	Z,TR.WNT
+	DEC	A
+	JP	Z,TR.DO
+	DEC	A
+	JP	Z,TR.DNT
+	DEC	A
+	JP	Z,TR.SB
+	; IS.SBI (7): saw IAC inside SB
+	LD	A,B
+	CP	TSE
+	JR	Z,TR.END
+	CP	TIAC
+	RET	Z
+	LD	A,IS.SB
+	LD	(TELST),A
+	RET
+TR.END:	XOR	A
+	LD	(TELST),A
+	RET
+;
+TR.DAT:	LD	A,B
+	CP	TIAC
+	JR	NZ,TD.NOT
+	LD	A,IS.IAC
+	LD	(TELST),A
+	RET
+TD.NOT:	LD	A,(CRSEEN)
+	OR	A
+	JR	Z,TD.NC
+	XOR	A
+	LD	(CRSEEN),A
+	LD	A,B
+	OR	A			; RFC 854 CR + NUL -> CR
+	RET	Z
+	CP	0AH			; CR + LF -> CR
+	RET	Z
+TD.NC:	LD	A,B
+	CP	0DH
+	JR	NZ,TD.PSH
+	LD	A,0FFH
+	LD	(CRSEEN),A
+	LD	A,B
+TD.PSH:	JP	RXPUSH
+;
+TR.IAC:	LD	A,B
+	CP	TIAC			; IAC IAC -> literal 0FFH
+	JR	NZ,TI.CMD
+	XOR	A
+	LD	(TELST),A
+	LD	A,TIAC
+	JP	RXPUSH
+TI.CMD:	CP	TWILL
+	JR	NZ,TI.C1
+	LD	A,IS.WIL
+	LD	(TELST),A
+	RET
+TI.C1:	CP	TWONT
+	JR	NZ,TI.C2
+	LD	A,IS.WNT
+	LD	(TELST),A
+	RET
+TI.C2:	CP	TDO
+	JR	NZ,TI.C3
+	LD	A,IS.DO
+	LD	(TELST),A
+	RET
+TI.C3:	CP	TDONT
+	JR	NZ,TI.C4
+	LD	A,IS.DNT
+	LD	(TELST),A
+	RET
+TI.C4:	CP	TSB
+	JR	NZ,TI.C5
+	LD	A,IS.SB
+	LD	(TELST),A
+	RET
+TI.C5:	XOR	A
+	LD	(TELST),A
+	RET
+;
+TR.WIL:	XOR	A
+	LD	(TELST),A
+	LD	A,B
+	CP	TOPT.S			; accept WILL SGA -> DO SGA
+	JR	NZ,TW.NO
+	LD	A,(OPTSGA)
+	BIT	1,A
+	RET	NZ
+	SET	1,A
+	LD	(OPTSGA),A
+	LD	C,TDO
+	JR	SNDOPT
+TW.NO:	LD	C,TDONT			; refuse all other client options
+	JR	SNDOPT
+;
+TR.WNT:	XOR	A
+	LD	(TELST),A
+	RET
+;
+TR.DO:	XOR	A
+	LD	(TELST),A
+	LD	A,B
+	CP	TOPT.E			; accept DO ECHO -> WILL ECHO
+	JR	NZ,TO.SGA
+	LD	A,(OPTECO)
+	BIT	0,A
+	RET	NZ
+	SET	0,A
+	LD	(OPTECO),A
+	LD	C,TWILL
+	JR	SNDOPT
+TO.SGA:	CP	TOPT.S			; accept DO SGA -> WILL SGA
+	JR	NZ,TO.NO
+	LD	A,(OPTSGA)
+	BIT	0,A
+	RET	NZ
+	SET	0,A
+	LD	(OPTSGA),A
+	LD	C,TWILL
+	JR	SNDOPT
+TO.NO:	LD	C,TWONT			; refuse all other options
+	JR	SNDOPT
+;
+TR.DNT:	XOR	A
+	LD	(TELST),A
+	RET
+;
+TR.SB:	LD	A,B
+	CP	TIAC
+	RET	NZ
+	LD	A,IS.SBI
+	LD	(TELST),A
+	RET
+;
+SNDOPT:	PUSH	BC
+	CALL	TXFREE
+	LD	DE,3
+	OR	A
+	SBC	HL,DE
+	POP	BC
+	RET	C
+	LD	A,TIAC
+	PUSH	BC
+	CALL	TXPUSH
+	POP	BC
+	LD	A,C
+	PUSH	BC
+	CALL	TXPUSH
+	POP	BC
+	LD	A,B
+	JP	TXPUSH
+;
+TELNEG:	LD	A,(OPTECO)
+	SET	0,A
+	LD	(OPTECO),A
+	LD	C,TWILL
+	LD	B,TOPT.E		; IAC WILL ECHO
+	CALL	SNDOPT
+	LD	A,(OPTSGA)
+	OR	03H
+	LD	(OPTSGA),A
+	LD	C,TWILL
+	LD	B,TOPT.S		; IAC WILL SGA
+	CALL	SNDOPT
+	LD	C,TDO
+	LD	B,TOPT.S		; IAC DO SGA
+	JP	SNDOPT
+;
+;=======================================================================
+; Minimal Single-Connection TCP Engine (Port 23)
+;=======================================================================
+;
+;	TCPRCB: Callback from CKTEMAC on IPv4 protocol = 6.
+;	Entry:  HL = TCP segment, BC = length, DE = 4-byte src IP ptr
+;
+TCPRCB:	LD	(SEGSRC),HL
+	LD	(SEGLEN),BC
+	LD	(SEGIP),DE
+;
+	LD	A,B
+	OR	A
+	JR	NZ,TP.LN
+	LD	A,C
+	CP	20
+	RET	C
+TP.LN:
+;
+;	Verify TCP checksum (pseudo-header + segment) == 0
+;
+	CALL	TCPCKS
+	LD	A,H
+	OR	L
+	RET	NZ
+;
+;	Check destination port == LPORT (offset +2..+3, big-endian)
+;
+	LD	HL,(SEGSRC)
+	INC	HL
+	INC	HL
+	LD	A,(LPORT+1)
+	CP	(HL)
+	RET	NZ
+	INC	HL
+	LD	A,(LPORT)
+	CP	(HL)
+	RET	NZ
+;
+;	Parse data offset (TCP header length in bytes) and validate
+;
+	LD	HL,(SEGSRC)
+	LD	DE,12
+	ADD	HL,DE
+	LD	A,(HL)			; data offset high nibble
+	RRA
+	RRA
+	AND	3CH			; (doff >> 4) * 4
+	CP	20
+	RET	C
+	LD	E,A
+	LD	D,0
+	LD	HL,(SEGLEN)
+	OR	A
+	SBC	HL,DE
+	RET	C			; truncated TCP header
+	LD	(SEGDLL),HL
+	LD	HL,(SEGSRC)
+	ADD	HL,DE
+	LD	(SEGDLP),HL
+;
+	LD	HL,(SEGSRC)
+	LD	DE,13
+	ADD	HL,DE
+	LD	A,(HL)
+	LD	(SEGFLG),A
+;
+;	Parse big-endian SEQ (+4..+7) and ACK (+8..+11) to little-endian
+;
+	LD	HL,(SEGSRC)
+	LD	DE,4
+	ADD	HL,DE
+	LD	DE,SEGSEQ
+	CALL	NTOH32
+	LD	HL,(SEGSRC)
+	LD	DE,8
+	ADD	HL,DE
+	LD	DE,SEGACK
+	CALL	NTOH32
+;
+;	Dispatch by TSTAT
+;
+	LD	A,(TSTAT)
+	CP	ST.LSN
+	JP	Z,STLSN
+	CP	ST.SYN
+	JP	Z,STSYN
+	CP	ST.EST
+	JP	Z,STEST
+	CP	ST.FIN
+	JP	Z,STFIN
+	RET				; ST.CLS: ignore
+;
+;--- State: LISTEN ---
+;
+STLSN:	LD	A,(SEGFLG)
+	AND	TF.RST
+	RET	NZ
+	LD	A,(SEGFLG)
+	AND	TF.ACK
+	JR	NZ,SL.RST		; unexpected ACK in LISTEN -> RST
+	LD	A,(SEGFLG)
+	AND	TF.SYN
+	RET	Z
+;
+;	Accept incoming SYN: save peer IP & port, init SEQ/ACK, send SYN+ACK
+;
+	LD	HL,(SEGIP)
+	LD	DE,RMIP
+	LD	BC,4
+	LDIR
+	LD	HL,(SEGSRC)
+	LD	A,(HL)
+	LD	(RMPT),A
+	INC	HL
+	LD	A,(HL)
+	LD	(RMPT+1),A
+;
+	LD	HL,SEGSEQ		; RCV.NXT = SEG.SEQ + 1
+	LD	DE,RCVNXT
+	LD	BC,4
+	LDIR
+	LD	HL,RCVNXT
+	CALL	INC32
+;
+	LD	HL,(TICCNT)		; seed ISS
+	LD	A,R
+	XOR	L
+	LD	L,A
+	LD	(SNDUNA),HL
+	LD	(SNDNXT),HL
+	LD	DE,5A5AH
+	ADD	HL,DE
+	LD	(SNDUNA+2),HL
+	LD	(SNDNXT+2),HL
+	LD	HL,SNDNXT
+	CALL	INC32			; SYN consumes 1 seq
+;
+	LD	A,ST.SYN
+	LD	(TSTAT),A
+	XOR	A
+	LD	(RTXCNT),A
+	LD	HL,(TICCNT)
+	LD	(RTXTM),HL
+	LD	A,TF.SYN OR TF.ACK
+	JP	SNDSYN			; send SYN+ACK with MSS=512 option
+;
+SL.RST:	LD	HL,(SEGIP)
+	LD	DE,RMIP
+	LD	BC,4
+	LDIR
+	LD	HL,(SEGSRC)
+	LD	A,(HL)
+	LD	(RMPT),A
+	INC	HL
+	LD	A,(HL)
+	LD	(RMPT+1),A
+	LD	HL,SEGACK
+	LD	DE,SNDNXT
+	LD	BC,4
+	LDIR
+	LD	A,TF.RST
+	JP	SNDCTL
+;
+;--- Verify Peer IP & Port for Connected States ---
+;
+CHKPIR:	LD	HL,(SEGIP)
+	LD	DE,RMIP
+	LD	B,4
+CP.L:	LD	A,(DE)
+	CP	(HL)
+	RET	NZ
+	INC	HL
+	INC	DE
+	DJNZ	CP.L
+	LD	HL,(SEGSRC)
+	LD	A,(RMPT)
+	CP	(HL)
+	RET	NZ
+	INC	HL
+	LD	A,(RMPT+1)
+	CP	(HL)
+	RET
+;
+;--- State: SYN-RCVD ---
+;
+STSYN:	CALL	CHKPIR
+	RET	NZ
+	LD	A,(SEGFLG)
+	AND	TF.RST
+	JR	NZ,SY.ABT
+	LD	A,(SEGFLG)
+	AND	TF.ACK
+	RET	Z
+	LD	HL,SEGACK
+	LD	DE,SNDNXT
+	CALL	CMP32
+	RET	NZ
+;
+;	3-way handshake complete -> ESTABLISHED
+;
+	LD	HL,SNDNXT
+	LD	DE,SNDUNA
+	LD	BC,4
+	LDIR
+	LD	A,ST.EST
+	LD	(TSTAT),A
+	XOR	A
+	LD	(RTXCNT),A
+	CALL	TELNEG			; queue server WILL ECHO / WILL+DO SGA
+	JR	SE.DAT			; process any piggybacked data
+SY.ABT:	CALL	RSTTCB
+	LD	A,ST.LSN
+	LD	(TSTAT),A
+	RET
+;
+;--- State: ESTABLISHED ---
+;
+STEST:	CALL	CHKPIR
+	RET	NZ
+	LD	A,(SEGFLG)
+	AND	TF.RST
+	JR	NZ,SY.ABT
+;
+	LD	A,(SEGFLG)
+	AND	TF.ACK
+	CALL	NZ,PROACK
+;
+SE.DAT:	LD	HL,(SEGDLL)
+	LD	A,H
+	OR	L
+	JR	Z,SE.FIN
+;
+;	Accept in-order data (SEG.SEQ == RCV.NXT) up to free Rx ring space
+;
+	LD	HL,SEGSEQ
+	LD	DE,RCVNXT
+	CALL	CMP32
+	JR	NZ,SE.OOD		; out of order: send dup ACK
+;
+	LD	A,(RXCNT)
+	LD	B,A
+	LD	A,RXRSIZ-1
+	SUB	B			; A = free bytes in 256B Rx ring
+	LD	E,A
+	LD	D,0			; DE = free space
+	LD	HL,(SEGDLL)
+	OR	A
+	SBC	HL,DE
+	JR	C,SE.ALL
+	LD	B,D
+	LD	C,E			; accept up to free space
+	JR	SE.FED
+SE.ALL:	LD	BC,(SEGDLL)		; accept entire payload
+SE.FED:	LD	A,B
+	OR	C
+	JR	Z,SE.OOD
+	PUSH	BC			; save accepted count
+	LD	HL,(SEGDLP)
+SE.LP:	LD	A,(HL)
+	PUSH	HL
+	PUSH	BC
+	CALL	TELRXB
+	POP	BC
+	POP	HL
+	INC	HL
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,SE.LP
+	POP	BC			; accepted count
+	LD	HL,RCVNXT
+	CALL	ADD32W
+	LD	A,0FFH
+	LD	(DELACK),A
+	JR	SE.FIN
+;
+SE.OOD:	LD	A,0FFH
+	LD	(DELACK),A		; trigger duplicate ACK
+;
+SE.FIN:	LD	A,(SEGFLG)
+	AND	TF.FIN
+	RET	Z
+	LD	HL,RCVNXT
+	CALL	INC32
+	LD	A,TF.FIN OR TF.ACK
+	CALL	SNDCTL
+	LD	HL,SNDNXT
+	CALL	INC32
+	LD	A,0FFH
+	LD	(FINPND),A
+	LD	A,ST.FIN
+	LD	(TSTAT),A
+	LD	HL,(TICCNT)
+	LD	(RTXTM),HL
+	XOR	A
+	LD	(RTXCNT),A
+	RET
+;
+;--- State: FIN-WAIT ---
+;
+STFIN:	CALL	CHKPIR
+	RET	NZ
+	LD	A,(SEGFLG)
+	AND	TF.RST
+	JP	NZ,SY.ABT
+	LD	A,(SEGFLG)
+	AND	TF.ACK
+	JR	Z,SF.FIN
+	LD	HL,SEGACK
+	LD	DE,SNDNXT
+	CALL	CMP32
+	JR	NZ,SF.FIN
+	XOR	A
+	LD	(FINPND),A
+	LD	A,(SEGFLG)
+	AND	TF.FIN
+	JR	NZ,SF.F2
+;
+;	Final ACK of our FIN received -> return cleanly to LISTEN
+;
+	CALL	RSTTCB
+	LD	A,ST.LSN
+	LD	(TSTAT),A
+	RET
+;
+SF.FIN:	LD	A,(SEGFLG)
+	AND	TF.FIN
+	RET	Z
+SF.F2:	LD	HL,RCVNXT
+	CALL	INC32
+	LD	A,TF.ACK
+	CALL	SNDCTL
+	LD	A,(FINPND)
+	OR	A
+	RET	NZ
+	CALL	RSTTCB
+	LD	A,ST.LSN
+	LD	(TSTAT),A
+	RET
+;
+;	PROACK: Advance SND.UNA and TXTAIL when SEG.ACK acks sent bytes
+;
+PROACK:	LD	HL,SEGACK
+	LD	DE,SNDUNA
+	LD	IX,TMP32
+	CALL	SUB32			; TMP32 = SEG.ACK - SND.UNA
+	LD	A,(TMP32+2)
+	LD	B,A
+	LD	A,(TMP32+3)
+	OR	B
+	RET	NZ			; ignore > 64K / wrap-behind ACK
+	LD	HL,(TMP32)
+	LD	A,H
+	OR	L
+	RET	Z			; nothing newly acked
+	LD	DE,(TXSENT)
+	EX	DE,HL			; HL = TXSENT, DE = acked
+	OR	A
+	SBC	HL,DE
+	RET	C			; acked > TXSENT: invalid
+	LD	B,D
+	LD	C,E			; BC = acked bytes
+	CALL	TXADV
+	LD	HL,SNDUNA
+	CALL	ADD32W
+	XOR	A
+	LD	(RTXCNT),A
+	LD	HL,(TICCNT)
+	LD	(RTXTM),HL
+	RET
+;
+;-----------------------------------------------------------------------
+; TCPTIM: Retransmission Timer (500 ms) for SYN-RCVD, ESTABLISHED, FIN-WAIT
+;-----------------------------------------------------------------------
+TCPTIM:	LD	A,(TSTAT)
+	CP	ST.SYN
+	JR	Z,TT.CHK
+	CP	ST.EST
+	JR	Z,TT.EST
+	CP	ST.FIN
+	RET	NZ
+	LD	A,(FINPND)
+	OR	A
+	RET	Z
+	JR	TT.CHK
+TT.EST:	LD	HL,(TXSENT)
+	LD	A,H
+	OR	L
+	RET	Z
+TT.CHK:	LD	HL,(TICCNT)
+	LD	DE,(RTXTM)
+	OR	A
+	SBC	HL,DE
+	LD	DE,RTXTO
+	OR	A
+	SBC	HL,DE
+	RET	C
+	LD	HL,(TICCNT)
+	LD	(RTXTM),HL
+	LD	A,(RTXCNT)
+	INC	A
+	CP	MAXRTX
+	JR	C,TT.RTX
+;
+;	Too many retransmits: send RST and return to LISTEN
+;
+	LD	A,TF.RST
+	CALL	SNDCTL
+	CALL	RSTTCB
+	LD	A,ST.LSN
+	LD	(TSTAT),A
+	RET
+;
+TT.RTX:	LD	(RTXCNT),A
+	LD	A,(TSTAT)
+	CP	ST.SYN
+	JR	NZ,TT.R1
+	; Retransmit SYN+ACK using SND.UNA
+	LD	HL,SNDUNA
+	LD	DE,TMP32
+	LD	BC,4
+	LDIR
+	LD	A,TF.SYN OR TF.ACK
+	JP	SNDRSY
+TT.R1:	CP	ST.FIN
+	JR	NZ,TT.R2
+	LD	A,TF.FIN OR TF.ACK
+	JP	SNDCTL
+TT.R2:	; Retransmit TXSENT bytes from TXTAIL with SEQ = SND.UNA
+	LD	BC,(TXSENT)
+	LD	HL,SNDUNA
+	JP	SNDDAT
+;
+;-----------------------------------------------------------------------
+; TCPFLS: Send unsent Tx ring data (or pending pure ACK) when ESTABLISHED
+;-----------------------------------------------------------------------
+TCPFLS:	LD	A,(TSTAT)
+	CP	ST.EST
+	RET	NZ
+	LD	HL,(TXCNT)
+	LD	DE,(TXSENT)
+	OR	A
+	SBC	HL,DE			; HL = unsent bytes
+	JR	Z,FL.ACK
+	JR	C,FL.ACK
+	LD	B,H
+	LD	C,L			; BC = chunk (<= 512)
+	PUSH	BC
+	LD	HL,SNDNXT
+	CALL	SNDDAT
+	POP	BC
+	OR	A
+	RET	NZ			; ARP / EMAC busy: try next poll
+	LD	HL,(TXSENT)
+	ADD	HL,BC
+	LD	(TXSENT),HL
+	LD	HL,SNDNXT
+	CALL	ADD32W
+	LD	HL,(TICCNT)
+	LD	(RTXTM),HL
+	XOR	A
+	LD	(DELACK),A
+	RET
+;
+FL.ACK:
+	LD	A,(DELACK)
+	OR	A
+	RET	Z
+	XOR	A
+	LD	(DELACK),A
+	LD	A,TF.ACK
+	JP	SNDCTL
+;
+;-----------------------------------------------------------------------
+; TCP Packet Builders: SNDSYN, SNDCTL, SNDDAT
+;-----------------------------------------------------------------------
+;
+SNDSYN:	LD	HL,SNDUNA
+	LD	DE,TMP32
+	LD	BC,4
+	LDIR
+SNDRSY:	LD	C,24			; 20B header + 4B MSS option
+	LD	HL,TMP32
+	CALL	MKHDR
+	LD	A,60H			; data offset = 6 words (24 bytes)
+	LD	(TCPPKT+12),A
+	LD	A,02H			; MSS option: kind=2, len=4, val=512
+	LD	(TCPPKT+20),A
+	LD	A,04H
+	LD	(TCPPKT+21),A
+	LD	A,high TCPMSS
+	LD	(TCPPKT+22),A
+	LD	A,low TCPMSS
+	LD	(TCPPKT+23),A
+	LD	BC,24
+	JR	FINPKT
+;
+SNDCTL:	LD	C,20
+	LD	HL,SNDNXT
+	CALL	MKHDR
+	LD	BC,20
+	JR	FINPKT
+;
+;	SNDDAT: Send BC bytes from Tx ring (offset TXTAIL + (HL==SNDNXT ? TXSENT : 0))
+;
+SNDDAT:	PUSH	BC
+	PUSH	HL
+	LD	A,TF.ACK OR TF.PSH
+	LD	C,20
+	CALL	MKHDR
+	POP	HL
+	POP	BC
+	PUSH	BC
+	LD	DE,SNDNXT
+	CALL	CMP32
+	LD	HL,(TXTAIL)
+	JR	NZ,SD.GO		; retransmit starts at TXTAIL
+	LD	DE,(TXSENT)
+	ADD	HL,DE
+	LD	A,H
+	AND	01H
+	LD	H,A
+SD.GO:	EX	DE,HL			; DE = start index in TXRING
+	POP	BC			; BC = byte count
+	PUSH	BC
+	LD	IY,TCPPKT+20
+SD.CP:	LD	HL,TXRING
+	ADD	HL,DE
+	LD	A,(HL)
+	LD	(IY+0),A
+	INC	IY
+	INC	DE
+	LD	A,D
+	AND	01H
+	LD	D,A
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,SD.CP
+	POP	HL
+	LD	BC,20
+	ADD	HL,BC
+	LD	B,H
+	LD	C,L			; BC = 20 + payload len
+;
+FINPKT:	PUSH	BC
+	CALL	MKPSHD
+	LD	IX,PSHDR
+	LD	BC,12
+	LD	HL,0
+	CALL	SUMBLK
+	POP	BC
+	PUSH	BC
+	LD	IX,TCPPKT
+	CALL	SUMBLK
+	LD	A,H
+	CPL
+	LD	(TCPPKT+16),A
+	LD	A,L
+	CPL
+	LD	(TCPPKT+17),A
+	POP	BC
+	LD	HL,TCPPKT
+	LD	DE,RMIP
+	LD	A,PRTCP
+	JP	IP_TX
+;
+;	MKHDR: Build 20-byte TCP header at TCPPKT. A=flags, HL=seq32 ptr
+;
+MKHDR:	PUSH	AF
+	PUSH	HL
+	LD	A,(LPORT+1)
+	LD	(TCPPKT+0),A
+	LD	A,(LPORT)
+	LD	(TCPPKT+1),A
+	LD	A,(RMPT)
+	LD	(TCPPKT+2),A
+	LD	A,(RMPT+1)
+	LD	(TCPPKT+3),A
+	POP	HL
+	LD	DE,TCPPKT+4
+	CALL	HTON32
+	LD	HL,RCVNXT
+	LD	DE,TCPPKT+8
+	CALL	HTON32
+	LD	A,50H			; data offset = 5 words (20 bytes)
+	LD	(TCPPKT+12),A
+	POP	AF
+	LD	(TCPPKT+13),A		; flags
+	LD	A,(RXCNT)		; advertise free Rx ring space
+	LD	B,A
+	LD	A,RXRSIZ-1
+	SUB	B
+	LD	(TCPPKT+15),A
+	XOR	A
+	LD	(TCPPKT+14),A
+	LD	(TCPPKT+16),A		; checksum = 0 before calc
+	LD	(TCPPKT+17),A
+	LD	(TCPPKT+18),A		; urgent = 0
+	LD	(TCPPKT+19),A
+	RET
+;
+;	MKPSHD: Build 12-byte TCP pseudo-header for Tx len BC
+;
+MKPSHD:	LD	A,B
+	LD	(PSHDR+10),A
+	LD	A,C
+	LD	(PSHDR+11),A
+	LD	HL,MYIP
+	LD	DE,PSHDR
+	LD	BC,4
+	LDIR
+	LD	HL,RMIP
+	LD	BC,4
+	LDIR
+	XOR	A
+	LD	(PSHDR+8),A
+	LD	A,PRTCP
+	LD	(PSHDR+9),A
+	RET
+;
+;	TCPCKS: Verify Rx TCP checksum (SEGSRC, SEGLEN, SEGIP) -> HL=0 if ok
+;
+TCPCKS:	LD	HL,(SEGIP)
+	LD	DE,PSHDR
+	LD	BC,4
+	LDIR
+	LD	HL,MYIP
+	LD	BC,4
+	LDIR
+	XOR	A
+	LD	(PSHDR+8),A
+	LD	A,PRTCP
+	LD	(PSHDR+9),A
+	LD	BC,(SEGLEN)
+	LD	A,B
+	LD	(PSHDR+10),A
+	LD	A,C
+	LD	(PSHDR+11),A
+	LD	IX,PSHDR
+	LD	BC,12
+	LD	HL,0
+	CALL	SUMBLK
+	LD	IX,(SEGSRC)
+	LD	BC,(SEGLEN)
+	CALL	SUMBLK
+	LD	A,H
+	CPL
+	LD	H,A
+	LD	A,L
+	CPL
+	LD	L,A
+	RET
+;
+;	SUMBLK: RFC 1071 16-bit one's complement sum over IX, BC bytes + HL
+;
+SUMBLK:	LD	A,B
+	OR	C
+	RET	Z
+	LD	D,(IX+0)
+	INC	IX
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	Z,SB.ODD
+	LD	E,(IX+0)
+	INC	IX
+	DEC	BC
+	ADD	HL,DE
+	JR	NC,SUMBLK
+	INC	HL
+	JR	SUMBLK
+SB.ODD:	LD	E,0
+	ADD	HL,DE
+	RET	NC
+	INC	HL
+	RET
+;
+;=======================================================================
+; 32-bit Big/Little-Endian & Sequence Arithmetic Helpers
+;=======================================================================
+;
+NTOH32:
+HTON32:	EX	DE,HL
+	LD	BC,3
+	ADD	HL,BC
+	EX	DE,HL			; DE = dst+3, HL = src+0
+	LD	B,4
+NH.LP:	LD	A,(HL)
+	LD	(DE),A
+	INC	HL
+	DEC	DE
+	DJNZ	NH.LP
+	RET
+;
+INC32:	LD	B,4
+I3.LP:	INC	(HL)
+	RET	NZ
+	INC	HL
+	DJNZ	I3.LP
+	RET
+;
+ADD32W:	LD	A,(HL)
+	ADD	A,C
+	LD	(HL),A
+	INC	HL
+	LD	A,(HL)
+	ADC	A,B
+	LD	(HL),A
+	INC	HL
+	LD	A,(HL)
+	ADC	A,0
+	LD	(HL),A
+	INC	HL
+	LD	A,(HL)
+	ADC	A,0
+	LD	(HL),A
+	RET
+;
+CMP32:	LD	B,4
+C3.LP:	LD	A,(DE)
+	CP	(HL)
+	RET	NZ
+	INC	HL
+	INC	DE
+	DJNZ	C3.LP
+	RET
+;
+SUB32:	OR	A
+	LD	B,4
+S3.LP:	LD	A,(DE)
+	LD	C,A
+	LD	A,(HL)
+	SBC	A,C
+	LD	(IX+0),A
+	INC	HL
+	INC	DE
+	INC	IX
+	DJNZ	S3.LP
+	RET
+;
+	END

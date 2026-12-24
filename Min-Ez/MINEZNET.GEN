@@ -1,0 +1,18 @@
+;=====================================================
+;   TURBODOS 1.43 FOR MIN-EZ V1.1M (PHASE 3: UART 1)
+;   STDMASTR + MDRIVE (A:) + tdfsd CKTU1 (B:..E:)
+;=====================================================
+;
+STDMASTR	; Standard network master (full dispatcher)
+FASLOD		; Fast local disk load module (A: = MDRIVE)
+NETREQ		; Make requests of other systems (tdfsd)
+MSGFMT		; Message formatter (needed by NETREQ)
+NETLOD		; Load programs from remote tdfsd drives
+NITNET		; Min-eZ init (CONINA, RTCNIT, DSKINA, CKTINA)
+RTCEZ		; Timer 1 60 Hz (MADL=1 RETI.L) + BCD RTC
+PATCH		; Patch area for 1.43 OPNFIL fix
+CONEZ		; UART0 console driver (115200 8N1 RTS/CTS)
+DSKMRM		; MDRIVE 2 MB parallel MRAM (D00000H..EFFFFFH)
+CKTU1		; eZ80F91 UART1 (COM1, 115200 8N1) tdfsd link
+;
+;	*** END OF GEN FILE ***

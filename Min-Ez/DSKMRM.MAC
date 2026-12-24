@@ -1,0 +1,361 @@
+	TITLE	TurboDOS Parallel MRAM Disk Driver for Min-eZ (MDRIVE)
+	SUBTTL	CS2 Parallel MRAM (0D00000H-0EFFFFFH) via ADL LDIR.LIL
+;
+;	DSKMRM.MAC
+;	TurboDOS Z80 Disk Driver (DSKDR@) for Min-eZ V1.xM Parallel MRAM
+;
+;	Hardware: Parallel MRAM ("MDRIVE") on CS2 (2 wait states, non-volatile,
+;	          zero erase cycles, no SPI).
+;	          - MRAM_2MB = 1 (default): 2 MB  (0D00000H - 0EFFFFFH)
+;	          - MRAM_2MB = 0          : 512 KB (0D00000H - 0D7FFFFH)
+;
+;	Geometry: 128-byte physical sectors (SECSIZ=0, zero deblocking),
+;	          128 sectors/track (16 KB/track), 2 KB allocation blocks.
+;	          - 2 MB  : 128 tracks, 1024 blocks, 8 dir blocks (512 entries)
+;	          - 512 KB:  32 tracks,  256 blocks, 4 dir blocks (256 entries)
+;
+;	Linear 24-bit byte address calculation for (TRACK, SECTOR):
+;	  Offset = TRACK * 16384 + SECTOR * 128
+;	  addr[23:16] = MRAM_U (0D0h) + (TRACK >> 2)
+;	  addr[15:8]  = ((TRACK & 3) << 6) | (SECTOR >> 1)
+;	  addr[7:0]   = (SECTOR & 1) << 7   (00h or 80h)
+;
+;	Transfers execute in ADL mode via JP.LIL + LDIR.LIL + JP.SIS without
+;	using SPL or bounce buffers.
+;
+	.Z80
+	INCLUDE	MINEZ.INC
+;
+	NAME	('DSKMRM')
+;
+;------------------------------------------------------------------------------
+;  Configuration Conditional
+;------------------------------------------------------------------------------
+MRAM_2MB EQU	1			; 1 = 2 MB MDRIVE, 0 = 512 KB MDRIVE
+;
+	IF	MRAM_2MB
+MRMTRK	EQU	128			; 128 tracks * 16 KB = 2 MB
+MRMBLK	EQU	256			; 256 * 8 KB blocks (matches CP/M M: DPB)
+MRMDIR	EQU	1			; 1 dir block = 256 directory entries
+MRMBSZ	EQU	086H			; bit7=fixed | bit6=0 (EXM=7) | 6=8K blocks
+	ELSE
+MRMTRK	EQU	32			; 32 tracks * 16 KB = 512 KB
+MRMBLK	EQU	256			; 256 * 2 KB blocks
+MRMDIR	EQU	4			; 4 dir blocks = 256 directory entries
+MRMBSZ	EQU	084H			; bit7=fixed | 4=2K blocks (DSM=255->EXM=1)
+	ENDIF
+;
+MRMSPT	EQU	128			; 128 x 128-byte sectors/track (16 KB)
+;
+;------------------------------------------------------------------------------
+;  Data Segment
+;------------------------------------------------------------------------------
+	DSEG
+;
+DMXSPH:	DW	1			; mutual-exclusion semaphore count = 1
+	DW	$			; queue head forward
+	DW	$-2			; queue head backward
+;
+;  Disk Specification Table (DST) - 11 bytes returned on OPCODE=2
+;
+DSTMRM:
+	DB	MRMBSZ			; BLKSIZ (2 KB blocks, fixed)
+	DW	MRMBLK			; NMBLKS
+	DB	MRMDIR			; NMBDIR
+	DB	0			; SECSIZ (0 = 128 bytes/sector)
+	DW	MRMSPT			; SECTRK (128 sectors/track)
+	DW	MRMTRK			; TRKDSK
+	DW	0			; RESTRK (0 reserved tracks)
+;
+;  24-bit transfer descriptors read by ADL helper DM_ADL
+;
+SRC24:	DB	0,0,0			; 24-bit source address (lo, mid, hi)
+DST24:	DB	0,0,0			; 24-bit destination address (lo, mid, hi)
+LEN24:	DB	0,0,0			; 24-bit byte count (lo, mid, hi)
+;
+MRM24:	DB	0,0,0			; computed 24-bit MRAM address
+DMA24:	DB	0,0,0			; computed 24-bit Z80 DMA address
+;
+;------------------------------------------------------------------------------
+;  One-Time Initialization (?INIT? Segment)
+;------------------------------------------------------------------------------
+	COMMON	/?INIT?/
+;
+DSKIN@::
+	XOR	A
+	RET
+;
+;------------------------------------------------------------------------------
+;  Code Segment
+;------------------------------------------------------------------------------
+	CSEG
+;
+;  DSKDR@:: Main Disk Driver Entry Point (GEN maps @ -> A, B, C, ...)
+;  Entry: IX = Physical Disk Request (PDR) packet address.
+;  Must preserve SP, IX, IY.
+;
+DSKDR@::
+	LD	HL,DMXSPH		; acquire mutual exclusion semaphore
+	CALL	WAIT##
+	CALL	DM_DSP			; dispatch PDR opcode
+	PUSH	AF			; preserve return code
+	LD	HL,DMXSPH		; release mutual exclusion semaphore
+	CALL	SIGNAL##
+	POP	AF
+	RET
+;
+;  Dispatch PDR OPCODE in 0(IX)
+;
+DM_DSP:
+	LD	A,(IX+PDRFCN)
+	OR	A
+	JR	Z,DM_RD			; 0 = Read sectors
+	DEC	A
+	JR	Z,DM_WR			; 1 = Write sectors
+	DEC	A
+	JR	Z,DM_DST		; 2 = Return DST
+	DEC	A
+	JR	Z,DM_RDY		; 3 = Drive ready?
+	DEC	A
+	JP	Z,DM_FMT		; 4 = Format track
+	LD	A,0FFH			; unsupported opcode -> error
+	RET
+;
+;------------------------------------------------------------------------------
+;  OPCODE = 2: Determine disk type, store DST address in PDRDST, return A=-1
+;------------------------------------------------------------------------------
+DM_DST:
+	LD	HL,DSTMRM
+	LD	(IX+PDRDST),L
+	LD	(IX+PDRDST+1),H
+	LD	A,0FFH			; A = -1 (success)
+	RET
+;
+;------------------------------------------------------------------------------
+;  OPCODE = 3: Drive ready? Parallel MRAM is always ready -> return A=-1
+;------------------------------------------------------------------------------
+DM_RDY:
+	LD	A,0FFH			; A = -1 (ready)
+	RET
+;
+;------------------------------------------------------------------------------
+;  OPCODE = 0 (Read) & OPCODE = 1 (Write)
+;  Exit: A = 0 on success, A = 0FFh on invalid track/sector range
+;------------------------------------------------------------------------------
+DM_RD:
+	CALL	DM_ADR			; validate & compute MRM24, DMA24, LEN24
+	RET	C			; out of bounds -> A = 0FFh
+	LD	A,B
+	OR	C
+	RET	Z			; 0 bytes requested -> A = 0
+	LD	HL,MRM24		; SRC = MRAM
+	LD	DE,DMA24		; DST = Z80 DMA
+	JR	DM_GO
+;
+DM_WR:
+	CALL	DM_ADR			; validate & compute MRM24, DMA24, LEN24
+	RET	C			; out of bounds -> A = 0FFh
+	LD	A,B
+	OR	C
+	RET	Z			; 0 bytes requested -> A = 0
+	LD	HL,DMA24		; SRC = Z80 DMA
+	LD	DE,MRM24		; DST = MRAM
+;
+DM_GO:
+	PUSH	DE
+	LD	DE,SRC24
+	LD	BC,3
+	LDIR				; copy 3-byte source addr
+	POP	HL
+	LD	DE,DST24
+	LD	BC,3
+	LDIR				; copy 3-byte dest addr
+;
+	CALL	DM_CPY			; execute ADL LDIR.LIL transfer
+	XOR	A			; A = 0 (success)
+	RET
+;
+;------------------------------------------------------------------------------
+;  DM_ADR: Validate TRACK/SECTOR/SECCNT and build MRM24, DMA24, LEN24.
+;  Exit: Carry clear and BC = byte count on success;
+;        Carry set and A = 0FFh on range error.
+;------------------------------------------------------------------------------
+DM_ADR:
+	; Check TRACK < MRMTRK
+	LD	A,(IX+PDRTRK+1)
+	OR	A
+	JR	NZ,DA_ERR
+	LD	A,(IX+PDRTRK)
+	CP	MRMTRK
+	JR	NC,DA_ERR
+	LD	D,A			; D = TRACK (0..MRMTRK-1)
+;
+	; Check SECTOR < MRMSPT and SECTOR + SECCNT <= MRMSPT
+	LD	A,(IX+PDRSEC+1)
+	OR	A
+	JR	NZ,DA_ERR
+	LD	A,(IX+PDRSEC)
+	CP	MRMSPT
+	JR	NC,DA_ERR
+	LD	E,A			; E = SECTOR (0..127)
+;
+	LD	A,(IX+PDRSC+1)
+	OR	A
+	JR	NZ,DA_ERR
+	LD	A,(IX+PDRSC)		; A = SECCNT (0..128)
+	ADD	A,E
+	JR	C,DA_ERR
+	CP	MRMSPT+1
+	JR	NC,DA_ERR
+;
+	; Compute 24-bit MRM24 from D=TRACK, E=SECTOR:
+	;   MRM24[7:0]   = (SECTOR & 1) << 7
+	;   MRM24[15:8]  = ((TRACK & 3) << 6) | (SECTOR >> 1)
+	;   MRM24[23:16] = MRAM_U (0D0h) + (TRACK >> 2)
+	LD	A,E
+	RRCA				; bit 0 -> bit 7 (00h or 80h)
+	AND	80H
+	LD	(MRM24),A		; MRM24 low byte
+;
+	LD	A,E
+	SRL	A			; SECTOR >> 1 (0..63)
+	LD	C,A
+	LD	A,D
+	AND	03H			; TRACK & 3
+	RRCA
+	RRCA				; << 6 (00h, 40h, 80h, C0h)
+	OR	C
+	LD	(MRM24+1),A		; MRM24 mid byte
+;
+	LD	A,D
+	SRL	A
+	SRL	A			; TRACK >> 2 (0..31)
+	ADD	A,MRAM_U		; + 0D0h
+	LD	(MRM24+2),A		; MRM24 upper byte
+;
+	; Build 24-bit DMA24 = {MBASE, PDRDMA}
+	LD	A,(IX+PDRDMA)
+	LD	(DMA24),A
+	LD	A,(IX+PDRDMA+1)
+	LD	(DMA24+1),A
+	LD_A_MB				; active Z80 MBASE
+	LD	(DMA24+2),A
+;
+	; Determine byte count: prefer BYTCNT (PDRTC) if non-zero, else SECCNT*128
+	LD	C,(IX+PDRTC)
+	LD	B,(IX+PDRTC+1)
+	LD	A,B
+	OR	C
+	JR	NZ,DA_CNT
+	LD	L,(IX+PDRSC)		; SECCNT * 128
+	LD	H,0
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	LD	B,H
+	LD	C,L
+DA_CNT:
+	LD	HL,LEN24
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	INC	HL
+	LD	(HL),0
+	OR	A			; Carry clear = valid
+	RET
+;
+DA_ERR:
+	LD	A,0FFH
+	SCF
+	RET
+;
+;------------------------------------------------------------------------------
+;  OPCODE = 4: Format TRACK (fill 16 KB track in MRAM with 0E5h)
+;------------------------------------------------------------------------------
+DM_FMT:
+	LD	A,(IX+PDRTRK+1)
+	OR	A
+	JR	NZ,DA_ERR		; out of range -> A = 0FFh
+	LD	A,(IX+PDRTRK)
+	CP	MRMTRK
+	JR	NC,DA_ERR
+	LD	D,A			; D = TRACK
+;
+	; SRC24 = track start {MRAM_U + (TRACK>>2), (TRACK&3)<<6, 00h}
+	XOR	A
+	LD	(SRC24),A
+	LD	A,D
+	AND	03H
+	RRCA
+	RRCA
+	LD	(SRC24+1),A
+	LD	A,D
+	SRL	A
+	SRL	A
+	ADD	A,MRAM_U
+	LD	(SRC24+2),A
+;
+	; Fill track at SRC24 with 0E5h via ADL LDIR.LIL
+	CALL	DM_FTR
+	XOR	A			; A = 0 (success)
+	RET
+;
+;  DM_FTR: Fill 16 KB track at SRC24 with 0E5h using ADL LDIR.LIL
+;
+DM_FTR:
+	CALL	TSTIFF##		; preserve interrupt enable state
+	PUSH	AF
+	DI
+	JP_LIL	DF_ADL,EXT_RAM
+DF_ADL:
+	DB	2AH			; LD HL, (SRC24) [24-bit in ADL=1]
+	DW	SRC24
+	DB	EXT_RAM
+	LD	(HL),0E5H		; seed byte 0 of track = 0E5h
+	DB	0EDH,5BH		; LD DE, (SRC24) [24-bit in ADL=1]
+	DW	SRC24
+	DB	EXT_RAM
+	INC	DE			; DE = track + 1 (24-bit)
+	LD24BC	3FFFH,0			; BC = 003FFFh (16384 - 1)
+	LDIR_L				; 5Bh EDh B0h: fill rest of 16 KB track
+	JP_SIS	DF_DON
+DF_DON:
+	POP	AF
+	JR	C,DF_NOE
+	EI
+DF_NOE:
+	RET
+;
+;------------------------------------------------------------------------------
+;  DM_CPY: Transfer LEN24 bytes from SRC24 to DST24 using ADL LDIR.LIL.
+;  Disables interrupts across the ~5 us burst so MADL=1 ISRs only see ADL=0.
+;------------------------------------------------------------------------------
+DM_CPY:
+	CALL	TSTIFF##		; Carry=1 if interrupts disabled
+	PUSH	AF
+	DI
+	JP_LIL	DC_ADL,EXT_RAM
+DC_ADL:
+	DB	2AH			; LD HL, (SRC24) [24-bit in ADL=1]
+	DW	SRC24
+	DB	EXT_RAM
+	DB	0EDH,5BH		; LD DE, (DST24) [24-bit in ADL=1]
+	DW	DST24
+	DB	EXT_RAM
+	DB	0EDH,4BH		; LD BC, (LEN24) [24-bit in ADL=1]
+	DW	LEN24
+	DB	EXT_RAM
+	LDIR_L				; 5Bh EDh B0h: LDIR.LIL
+	JP_SIS	DC_DON			; return to Z80 mode (ADL=0)
+DC_DON:
+	POP	AF
+	JR	C,DC_NOE
+	EI
+DC_NOE:
+	RET
+;
+	END
