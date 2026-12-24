@@ -1,0 +1,198 @@
+;======================================================================
+;  USRSUP - User-defined function support (optional)
+;======================================================================
+;  Implements the entry USRFCN of T-function 41 (User-Defined Function)
+;  for up to eight user modules A to H. Module x supplies
+;
+;    USRINx  init routine, returns A = number of functions it provides
+;            and HL = address of its 8-character name
+;    USRFCx  the function handler
+;
+;  A module that is not linked in resolves to ?UND?, which returns A = 0,
+;  and is skipped. Function numbers are given out from 1 upwards in the
+;  order A to H.
+;
+;  Reconstructed from USRSUP.REL; descriptions are drawn from the TurboDOS 1.4
+;  Implementor's/Programmer's Guides, from USRSUP.A (8086) and from code
+;  reading (inferred where noted).
+;======================================================================
+
+	.Z80
+	TITLE	USRSUP
+	NAME	('USRSUP')
+	PUBLIC	?ORIG?,?UNIT?,USRNIT,USRFCN
+	EXTRN	USRFCA,USRFCB,USRFCC,USRFCD,USRFCE,USRFCF
+	EXTRN	USRFCG,USRFCH,USRINA,USRINB,USRINC,USRIND
+	EXTRN	USRINE,USRINF,USRING,USRINH
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+
+;------------------------------------------------------------
+;  NXTFCN - Next free function number (0 is the name lookup).
+;------------------------------------------------------------
+NXTFCN:	DB	1
+
+;------------------------------------------------------------
+;  MODTAB - Module table, 8 entries of 11 bytes:
+;    +0  first function number (0 = free)
+;    +1  module name, 8 characters
+;    +9  address of the function handler
+;  The byte after the last entry is 0 and ends the table.
+;------------------------------------------------------------
+MODTAB:	DB	0,'        '
+	DW	0
+	DB	0,'        '
+	DW	0
+	DB	0,'        '
+	DW	0
+	DB	0,'        '
+	DW	0
+	DB	0,'        '
+	DW	0
+	DB	0,'        '
+	DW	0
+	DB	0,'        '
+	DW	0
+	DB	0,'        '
+	DW	0
+	DB	0
+
+	COMMON	/?INIT?/
+
+;------------------------------------------------------------
+;  USRNIT - Register the user modules (called at cold start).
+;------------------------------------------------------------
+USRNIT::	CALL	USRINA	; module A: A = functions, HL = name
+	LD	BC,USRFCA	; BC = its function handler
+	CALL	REGMOD
+	CALL	USRINB
+	LD	BC,USRFCB
+	CALL	REGMOD
+	CALL	USRINC
+	LD	BC,USRFCC
+	CALL	REGMOD
+	CALL	USRIND
+	LD	BC,USRFCD
+	CALL	REGMOD
+	CALL	USRINE
+	LD	BC,USRFCE
+	CALL	REGMOD
+	CALL	USRINF
+	LD	BC,USRFCF
+	CALL	REGMOD
+	CALL	USRING
+	LD	BC,USRFCG
+	CALL	REGMOD
+	CALL	USRINH
+	LD	BC,USRFCH
+	CALL	REGMOD
+	RET
+
+;------------------------------------------------------------
+;  REGMOD - Enter a module in MODTAB.
+;    A = number of functions (0 = module not present)
+;    HL = name, BC = function handler
+;------------------------------------------------------------
+REGMOD:	OR	A	; module present?
+	RET	Z
+	PUSH	BC
+	EX	DE,HL	; DE = name
+	LD	HL,MODTAB
+FNDFRE:	INC	(HL)	; free entry?
+	DEC	(HL)
+	JR	Z,GOTFRE
+	LD	BC,11	; no, next entry
+	ADD	HL,BC
+	JR	FNDFRE
+GOTFRE:	PUSH	AF
+	LD	A,(NXTFCN)
+	LD	(HL),A	; first function number of the module
+	POP	AF
+	ADD	A,(HL)
+	LD	(NXTFCN),A	; next free number
+	INC	HL
+	LD	BC,8
+	EX	DE,HL
+	LDIR		; copy the name
+	EX	DE,HL
+	POP	BC
+	LD	(HL),C	; handler address
+	INC	HL
+	LD	(HL),B
+	RET
+
+	CSEG
+
+;------------------------------------------------------------
+;  USRFCN - T-function 41 processor.
+;    L = function number, BC = 128-byte record area
+;    H and DE = user arguments
+;  L = 0 looks up the module name at BC and returns its first
+;  function number in A, or 0. Otherwise the handler of the module
+;  gets control with L = function number within the module (from 0);
+;  A = 0 is returned if no module has the function.
+;------------------------------------------------------------
+USRFCN::	LD	A,L
+	OR	A	; name lookup?
+	JR	Z,BYNAME
+	LD	A,(NXTFCN)
+	DEC	A	; highest number given out
+	CP	L
+	LD	A,0
+	RET	C	; function number too high
+	LD	A,L
+	PUSH	HL
+	PUSH	DE
+	LD	HL,MODTAB
+FNDMOD:	INC	(HL)	; end of the table?
+	DEC	(HL)
+	JR	Z,GOTMOD
+	CP	(HL)	; function before this module?
+	JR	C,GOTMOD
+	LD	DE,11	; no, next entry
+	ADD	HL,DE
+	JR	FNDMOD
+GOTMOD:	DEC	HL	; it is in the previous entry
+	LD	D,(HL)
+	DEC	HL
+	LD	E,(HL)	; DE = handler address
+	PUSH	DE
+	LD	DE,-9
+	ADD	HL,DE
+	SUB	(HL)	; A = number within the module
+	POP	HL	; handler address in place of the saved
+	EX	(SP),HL	;   DE, and restore DE
+	EX	DE,HL
+	POP	HL	; handler address in place of the saved
+	EX	(SP),HL	;   HL, and restore HL
+	LD	L,A
+	RET		; go to the handler
+
+BYNAME:	LD	HL,MODTAB
+CMPMOD:	LD	A,(HL)	; end of the table?
+	OR	A
+	RET	Z	; yes, name not found
+	PUSH	BC
+	PUSH	HL
+	INC	HL
+	LD	E,8
+CMPCHR:	LD	A,(BC)	; compare the names
+	CP	(HL)
+	JR	NZ,NXTMOD
+	INC	BC
+	INC	HL
+	DEC	E
+	JR	NZ,CMPCHR
+	POP	HL
+	POP	BC
+	LD	A,(HL)	; found: first function number
+	RET
+NXTMOD:	POP	HL
+	POP	BC
+	LD	DE,11
+	ADD	HL,DE
+	JR	CMPMOD
+
+	END

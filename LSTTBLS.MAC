@@ -1,0 +1,38 @@
+;============================================================================
+; MODULE LSTTBL
+;============================================================================
+; Table defining printers A-P and queues A-P of a slave (patch points
+; PTRAST, QUEAST, DSPPAT, EOPCHR): all remote. For STDSLAVE and STDSLAVX;
+; the module name in the object is LSTTBL.
+;
+; Segment sizes: DSEG=113 bytes
+; Public symbols:
+;   EOPCHR  end-of-print character
+;   DSPPAT  de-spooler process assignment table
+;   PTRAST  printer assignment table (LSTTBL)
+;   QUEAST  queue assignment table (LSTTBL)
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	LSTTBL
+	NAME	('LSTTBL')
+	PUBLIC	?ORIG?,?UNIT?,EOPCHR,DSPPAT,PTRAST,QUEAST
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; EOPCHR - end-of-print character
+EOPCHR::	DB	00H
+; DSPPAT - de-spooler process assignment table
+DSPPAT::	DB	01H,01H,01H,01H,01H,01H,01H,01H,01H,01H,01H,01H,01H,01H,01H,01H
+; PTRAST - printer assignment table (LSTTBL)
+PTRAST::	DB	80H,00H,00H,81H,00H,00H,82H,00H,00H,83H,00H,00H
+	DB	84H,00H,00H,85H,00H,00H,86H,00H,00H,87H,00H,00H
+	DB	88H,00H,00H,89H,00H,00H,8AH,00H,00H,8BH,00H,00H
+	DB	8CH,00H,00H,8DH,00H,00H,8EH,00H,00H,8FH,00H,00H
+; QUEAST - queue assignment table (LSTTBL)
+QUEAST::	DB	80H,00H,00H,81H,00H,00H,82H,00H,00H,83H,00H,00H
+	DB	84H,00H,00H,85H,00H,00H,86H,00H,00H,87H,00H,00H
+	DB	88H,00H,00H,89H,00H,00H,8AH,00H,00H,8BH,00H,00H
+	DB	8CH,00H,00H,8DH,00H,00H,8EH,00H,00H,8FH,00H,00H
+
+	END

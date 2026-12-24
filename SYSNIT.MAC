@@ -29,6 +29,12 @@
 ?ORIG?	EQU	18H
 ?UNIT?	EQU	406H
 
+; SYSNT0 - start address of the system; GEN takes it from the END statement.
+; It is defined up here, before DSEG, because M80 otherwise writes a garbage
+; common block name in front of the start address.
+	COMMON	/?INIT?/
+SYSNT0:
+
 	DSEG
 ; SYSDSK - system disk drive (set by SYSNIT)
 SYSDSK::	DB	00H
@@ -49,4 +55,4 @@ SYSDSK::	DB	00H
 	EI	
 	JP	RESUME
 
-	END
+	END	SYSNT0

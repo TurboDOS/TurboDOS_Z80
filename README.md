@@ -1,1 +1,46 @@
 # TurboDOS_Z80
+
+The TurboDOS Z80 1.43 operating-system modules as M80 source (`*.MAC`),
+disassembled from the shipped `.REL` files. Every module of the release has
+source here: 61 files, which assemble with Microsoft M80 and match the shipped
+objects in code and data, relocation, external references, public symbols and
+start address.
+
+## Assemble and compare
+
+`build/verify.sh [OUTDIR]` assembles every module and compares it with the
+shipped object of the same name. It prints one line per module and takes about
+10 seconds. It needs files that are not in this repository:
+
+| Variable | Default | Is |
+|---|---|---|
+| `EMU` | `~/src/emu2-cpm86/emu2` | the emulator, from [emu2-cpm86-TurboDOS](https://github.com/TurboDOS/emu2-cpm86-TurboDOS) |
+| `TZ80` | `~/src/turbodos86/TZ80.CMD` | the Z80 emulator of 8086 TurboDOS |
+| `Z80DIR` | `~/src/turbodos_z80` | folder with `M80.COM` and the shipped `.REL` files |
+
+`build/relcmp.py` does the comparison. `build/relcmp.py list FILE.REL` prints
+the modules in a file with their sizes. The serial numbers (`?ORIG?` and
+`?UNIT?`) are not compared, because every distributor stamped its own.
+
+## Rules
+
+* **Line ends.** M80 needs CR LF and reports "No END statement" without it.
+  The files here have LF; `verify.sh` converts its copies.
+* **M80 and common blocks.** M80 can write an external reference or a start
+  address with the wrong common block, with no error message. `LCLUSR.MAC` and
+  `SYSNIT.MAC` work around this; the comments there say how. Run `verify.sh`
+  after any change to a module that uses `COMMON`.
+
+## Table variants
+
+The packages contain different versions of three table modules. A `.GEN` list
+that names modules instead of a package has to use the right file:
+
+| Module | File | Packages |
+|---|---|---|
+| `DSKTBL` | `DSKTBL` | STDMASTR, STDSINGL, STDSPOOL, STDLOADR |
+| | `DSKTBLS` | STDSLAVE, STDSLAVX, STDSLMIN |
+| `LSTTBL` | `LSTTBL` | STDMASTR, STDSINGL, STDSPOOL |
+| | `LSTTBLS` | STDSLAVE, STDSLAVX |
+| `NETTBL` | `NETTBL` | STDMASTR, STDSLAVE, STDSLAVX |
+| | `NETTBLM` | STDSLMIN |

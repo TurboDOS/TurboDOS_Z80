@@ -1,0 +1,26 @@
+;============================================================================
+; MODULE DSKTBL
+;============================================================================
+; Table defining drives A-P of a slave (patch point DSKAST): all remote,
+; drives A-P of the default network address (DEFDID). For STDSLAVE, STDSLAVX
+; and STDSLMIN; the module name in the object is DSKTBL.
+;
+; Segment sizes: DSEG=48 bytes
+; Public symbols:
+;   DSKAST  disk assignment table (DSKTBL)
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	DSKTBL
+	NAME	('DSKTBL')
+	PUBLIC	?ORIG?,?UNIT?,DSKAST
+?ORIG?	EQU	18H
+?UNIT?	EQU	406H
+
+	DSEG
+; DSKAST - disk assignment table (DSKTBL)
+DSKAST::	DB	80H,00H,00H,81H,00H,00H,82H,00H,00H,83H,00H,00H
+	DB	84H,00H,00H,85H,00H,00H,86H,00H,00H,87H,00H,00H
+	DB	88H,00H,00H,89H,00H,00H,8AH,00H,00H,8BH,00H,00H
+	DB	8CH,00H,00H,8DH,00H,00H,8EH,00H,00H,8FH,00H,00H
+
+	END

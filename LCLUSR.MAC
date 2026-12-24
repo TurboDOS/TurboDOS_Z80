@@ -63,7 +63,7 @@
 	NAME	('LCLUSR')
 	PUBLIC	?ORIG?,?UNIT?,MEMRES,DSKSAV,USRSAV,BIOSBT
 	PUBLIC	WBOOTE,LCLNIT,LCNTRY,LTNTRY,CINTRY,LCLERR
-	PUBLIC	WARMST,LCLMET
+	PUBLIC	WARMST,LCLMET,C0INIT
 	EXTRN	ATNCHR,AUTLOG,CIRES,CKBMST,CKDOST,CLBNIT
 	EXTRN	CLSAQP,CMDINT,COLCNT,COLDLD,CONST,CRPROC
 	EXTRN	CURBNK,DSPIFR,GETDDF,LCLDES,LOGUSR,MEMBAS
@@ -228,7 +228,13 @@ LP00C7:	DB	'TurboDOS 1.43, Copyright 1986, Software 2000, Inc. $'
 ; ----------------------------------------------------------------------
 ; LCLNIT - local-user initialization (INIT common): creates the local user process (CRPROC) and continues into CLBNIT
 ; Uses: CLBNIT, CRPROC
+; C0INIT works around M80, and nothing uses it. M80 writes the external
+; symbols in alphabetical order, and does not say in which common block a
+; reference is. It names a block only before a public symbol in it. Without
+; a public of ?INIT? that sorts before CLBNIT, GEN would put the addresses
+; of CLBNIT and CRPROC into ?PAGE? instead.
 ; ----------------------------------------------------------------------
+C0INIT::
 LCLNIT::	LD	DE,LC0168
 	CALL	CRPROC	; create a new process (allocates the process descriptor and stack)
 	LD	(LD000E),HL
