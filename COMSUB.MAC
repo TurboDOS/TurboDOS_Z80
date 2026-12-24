@@ -49,6 +49,8 @@
 INTSP::	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
 	DB	00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H,00H
 	DB	00H,00H
+; INTSTK - top of the auxiliary interrupt stack (the 34 bytes above)
+INTSTK::
 	CSEG
 ; ----------------------------------------------------------------------
 ; DEXLAT - translate a (drive/unit) id through a 16-entry table; A=index or FFH
