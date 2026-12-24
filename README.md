@@ -6,6 +6,15 @@ source here: 61 files, which assemble with Microsoft M80 and match the shipped
 objects in code and data, relocation, external references, public symbols and
 start address.
 
+## Build the distribution
+
+`build/build-dist.sh OUTDIR` assembles every module, builds the seven standard
+packages from the lists in `pkg/` and puts everything in OUTDIR, in a few
+seconds. It needs `EMU` and `TZ80` (see below) and `TOOLSZ80`, a folder with
+`M80.COM` and `PACKAGE.COM`, but no `.REL` file of 1986. GEN and the drivers of
+[RomWBW](https://github.com/TurboDOS/RomWBW) can use OUTDIR as the Z80
+distribution.
+
 ## Assemble and compare
 
 `build/verify.sh [OUTDIR]` assembles every module and compares it with the
@@ -34,7 +43,8 @@ the modules in a file with their sizes. The serial numbers (`?ORIG?` and
 ## Table variants
 
 The packages contain different versions of three table modules. A `.GEN` list
-that names modules instead of a package has to use the right file:
+that names modules instead of a package has to use the right file, as the lists
+in `pkg/` do:
 
 | Module | File | Packages |
 |---|---|---|
