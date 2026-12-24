@@ -1,0 +1,625 @@
+; DATE.MAC - display or set the system date and time.
+;
+;   DATE               display the date and the time
+;   DATE SET           ask for both; RETURN keeps what is shown
+;   DATE 24 DEC 26     set the date, then ask for the time
+;
+; Disassembled from the DATE.COM of release 1.43 (1408 bytes). Assembled with
+; M80 and linked with GEN (DATE.GEN) it is the same program, byte for byte.
+	.Z80
+	TITLE	DATE
+	NAME	('DATE')
+	CSEG
+DATE:	JP	START
+	DB	'COPYRIGHT 1986, SOFTWARE 2000 INC. (VERSION 01/07/86) '
+; ----------------------------------------------------------------------
+; DATE [SET]: display the date and time, or let them be typed over
+; ----------------------------------------------------------------------
+START:	LD	SP,STACK
+	LD	DE,CRLF
+	CALL	PRINT
+	LD	HL,80H
+	LD	A,(HL)
+	OR	A
+	JP	Z,SHOW
+ASKDAT:	CALL	GTDATE
+	LD	DE,MSGDAT
+	CALL	PRINT
+	LD	HL,80H
+	LD	C,(HL)
+	INC	HL
+	EX	DE,HL
+	LD	HL,(JDAY)
+	CALL	TXTJD
+	CALL	CKDATE
+	JR	NZ,GOTDAT
+	CALL	GTDATE
+	CALL	CKDATE
+	JR	NZ,SHOLD
+	LD	DE,UNDERS
+	CALL	PRINT
+	JR	BACKUP
+SHOLD:	LD	DE,DATTXT
+	CALL	JDTXT
+	LD	DE,DATTXT
+	CALL	PRINT
+BACKUP:	LD	DE,BACK9
+	CALL	PRINT
+	LD	A,09H
+	CALL	INPUT
+	JR	NZ,ASKDAT
+	CALL	GTDATE
+	JR	ASKTIM
+GOTDAT:	LD	(JDAY),HL
+	LD	HL,CHANGD
+	SET	0,(HL)
+ASKTIM:	LD	DE,MSGDAT
+	CALL	PRINT
+	LD	DE,DATTXT
+	LD	HL,(JDAY)
+	CALL	JDTXT
+	LD	DE,DATTXT
+	CALL	PRINT
+	LD	DE,CRLF
+	CALL	PRINT
+	CALL	GTTIME
+	LD	DE,MSGTIM
+	CALL	PRINT
+	LD	DE,HOURS
+	LD	HL,CLKTXT
+	CALL	TIMTXT
+	LD	DE,CLKTXT
+	CALL	PRINT
+	LD	DE,BACK8
+	CALL	PRINT
+	LD	A,08H
+	CALL	INPUT
+	JR	NZ,TYPTIM
+	CALL	GTTIME
+	JR	SETCLK
+TYPTIM:	LD	B,03H
+	LD	HL,HOURS
+CLRTIM:	LD	(HL),00H
+	INC	HL
+	DJNZ	CLRTIM
+	LD	HL,80H
+	LD	C,(HL)
+	INC	HL
+	LD	DE,HOURS
+	CALL	TXTTIM
+SETCLK:	LD	DE,HOURS
+	LD	HL,CLKTXT
+	CALL	TIMTXT
+	LD	DE,MSGTIM
+	CALL	PRINT
+	LD	DE,CLKTXT
+	CALL	PRINT
+	LD	HL,CHANGD
+	SET	1,(HL)
+	LD	DE,CRLF
+	CALL	PRINT
+	LD	A,(CHANGD)
+	AND	03H
+	JR	Z,EXIT
+	CALL	RTNDT
+	LD	A,(CHANGD)
+	BIT	0,A
+	JR	NZ,KEEPTM
+	LD	(JDAY),HL
+KEEPTM:	LD	A,(CHANGD)
+	BIT	1,A
+	JR	NZ,SETIT
+	LD	A,B
+	LD	(SECNDS),A
+	LD	A,E
+	LD	(MINUTS),A
+	LD	A,D
+	LD	(HOURS),A
+SETIT:	LD	HL,(JDAY)
+	LD	A,(HOURS)
+	LD	D,A
+	LD	A,(MINUTS)
+	LD	E,A
+	LD	A,(SECNDS)
+	LD	B,A
+	LD	C,09H			; T-function 9: set date and time
+	CALL	50H
+	JR	EXIT
+; ----------------------------------------------------------------------
+; No argument: display date and time
+; ----------------------------------------------------------------------
+SHOW:	CALL	GTDATE
+	LD	DE,MSGDAT
+	CALL	PRINT
+	LD	DE,DATTXT
+	LD	HL,(JDAY)
+	CALL	JDTXT
+	LD	DE,DATTXT
+	CALL	PRINT
+	LD	DE,CRLF
+	CALL	PRINT
+	CALL	GTTIME
+	LD	DE,MSGTIM
+	CALL	PRINT
+	LD	DE,HOURS
+	LD	HL,CLKTXT
+	CALL	TIMTXT
+	LD	DE,CLKTXT
+PRTEXT:	CALL	PRINT
+	LD	DE,CRLF
+	CALL	PRINT
+EXIT:	JP	00H
+; ----------------------------------------------------------------------
+; GTDATE, GTTIME - date and time of the system to JDAY, HOURS,
+; MINUTS and SECNDS. RTNDT is T-function 10: HL = day number, D, E, B =
+; hours, minutes, seconds
+; ----------------------------------------------------------------------
+GTDATE:	CALL	RTNDT
+	LD	(JDAY),HL
+	RET
+GTTIME:	CALL	RTNDT
+	OR	A
+	JR	NZ,NETBAD
+	LD	A,B
+	LD	(SECNDS),A
+	LD	A,E
+	LD	(MINUTS),A
+	LD	A,D
+	LD	(HOURS),A
+	RET
+RTNDT:	LD	C,0AH
+	JP	50H
+; ----------------------------------------------------------------------
+; CKDATE - Z if day number HL is 8001H: the date is not set
+; ----------------------------------------------------------------------
+CKDATE:	PUSH	HL
+	LD	DE,08001H
+	OR	A
+	SBC	HL,DE
+	POP	HL
+	RET
+; ----------------------------------------------------------------------
+; INPUT - read a line of up to A characters to 0080H. Z: nothing typed
+; ----------------------------------------------------------------------
+INPUT:	LD	HL,7FH
+	LD	(HL),A
+	EX	DE,HL
+	LD	C,0AH
+	CALL	05H
+	LD	A,(80H)
+	OR	A
+	RET
+NETBAD:	LD	DE,MSGNET
+	JR	PRTEXT
+PRINT:	LD	C,09H
+	CALL	05H
+	RET
+; ----------------------------------------------------------------------
+; TXTJD - text at DE, C characters, "dd mmm yy", to day number HL.
+; Parts left out are taken from day number HL. 8001H: wrong input
+; ----------------------------------------------------------------------
+TXTJD:	LD	(BASEJD),HL
+	LD	B,C
+	LD	C,0FFH
+	PUSH	DE
+	PUSH	BC
+	LD	HL,MONNAM
+	LD	(HL),00H
+	LD	D,H
+	LD	E,L
+	INC	DE
+	LD	BC,06H
+	LDIR
+	POP	BC
+	POP	DE
+	INC	B
+	DEC	B
+	JP	Z,DEFLTS
+L02EE:	LD	A,(DE)
+	INC	DE
+	CP	30H
+	JR	C,NXTCHR
+	INC	C
+	DEC	C
+	JR	Z,L0313
+	JP	P,L0333
+	LD	HL,MONNAM
+	CP	3AH
+	JR	NC,L0313
+	AND	0FH
+	LD	L,A
+	LD	A,(DAY)
+	ADD	A,A
+	LD	H,A
+	ADD	A,A
+	ADD	A,A
+	ADD	A,H
+	ADD	A,L
+	LD	(DAY),A
+	JR	NXTCHR
+L0313:	LD	C,00H
+	CP	3AH
+	JR	C,L0333
+	CALL	UPPER
+	CP	41H
+	JR	C,NXTCHR
+	CP	5BH
+	JR	NC,NXTCHR
+	PUSH	DE
+	EX	DE,HL
+	LD	HL,MONEND
+	SBC	HL,DE
+	EX	DE,HL
+	POP	DE
+	JR	C,NXTCHR
+	LD	(HL),A
+	INC	HL
+	JR	NXTCHR
+L0333:	LD	C,01H
+	CP	3AH
+	JR	NC,NXTCHR
+	AND	0FH
+	LD	L,A
+	LD	A,(YEAR)
+	ADD	A,A
+	LD	H,A
+	ADD	A,A
+	ADD	A,A
+	ADD	A,H
+	ADD	A,L
+	CP	64H
+	JP	NC,BADDAT
+	LD	(YEAR),A
+NXTCHR:	DJNZ	L02EE
+	LD	A,(MONNAM)
+	OR	A
+	JR	Z,DEFLTS
+	DEC	C
+	PUSH	AF
+	LD	DE,MONTHS
+	LD	BC,0C01H
+L035D:	LD	HL,MONNAM
+	PUSH	DE
+L0361:	XOR	A
+	CP	(HL)
+	JR	Z,GOTMON
+	LD	A,(DE)
+	CALL	UPPER
+	CP	(HL)
+	INC	HL
+	INC	DE
+	JR	Z,L0361
+	POP	DE
+	INC	DE
+	INC	DE
+	INC	DE
+	INC	C
+	DJNZ	L035D
+	POP	AF
+	JP	BADDAT
+GOTMON:	POP	DE
+	LD	A,C
+	LD	(MONTH),A
+	POP	AF
+	JR	Z,TOJD
+DEFLTS:	LD	HL,(BASEJD)
+	CALL	FROMJD
+	LD	A,(MONTH)
+	OR	A
+	JR	NZ,L0393
+	LD	A,(BMONTH)
+	LD	(MONTH),A
+L0393:	LD	A,(DAY)
+	OR	A
+	JR	NZ,TOJD
+	LD	A,(BDAY)
+	LD	(DAY),A
+; ----------------------------------------------------------------------
+; TOJD - DAY, MONTH, YEAR (since 1900) to day number HL
+; ----------------------------------------------------------------------
+TOJD:	LD	A,(DAY)
+	OR	A
+	JR	Z,BADDAT
+	LD	B,1CH
+	LD	A,(YEAR)
+	AND	03H
+	JR	NZ,L03AF
+	INC	B
+L03AF:	LD	A,B
+	LD	(MONLEN+1),A
+	LD	DE,MONLEN-1
+	LD	HL,(MONTH)
+	LD	H,00H
+	ADD	HL,DE
+	LD	A,(DAY)
+	DEC	A
+	CP	(HL)
+	JR	NC,BADDAT
+	LD	A,(MONTH)
+	LD	HL,(DAY)
+	LD	H,00H
+	LD	D,00H
+	LD	IX,MONLEN
+L03D1:	DEC	A
+	JR	Z,YEARS
+	LD	E,(IX+0)
+	ADD	HL,DE
+	INC	IX
+	JR	L03D1
+YEARS:	PUSH	HL
+	LD	DE,00H
+	LD	HL,03H
+	LD	BC,05B5H		; days in four years
+	LD	A,(YEAR)
+YRLOOP:	DEC	A
+	JP	M,L03F3
+	ADD	HL,BC			; YRLOOP: 1461 quarters of a day a year
+	JR	NC,YRLOOP
+	INC	DE
+	JR	YRLOOP
+L03F3:	SRL	E
+	RR	H
+	RR	L
+	SRL	E
+	RR	H
+	RR	L
+	POP	DE
+	ADD	HL,DE
+	LD	DE,0BB84H		; minus the days from 1900 to 1947
+	ADD	HL,DE
+JDRET:	RET
+BADDAT:	LD	HL,08001H
+	JR	JDRET
+; ----------------------------------------------------------------------
+; JDTXT - day number HL as text "dd mmm yy" at DE
+; ----------------------------------------------------------------------
+JDTXT:	PUSH	DE
+	CALL	FROMJD
+	POP	HL
+	LD	A,(BDAY)
+	OR	A
+	JR	Z,NODATE
+	CALL	DIGITS
+	LD	(HL),20H
+	INC	HL
+	PUSH	HL
+	LD	HL,(BMONTH)
+	LD	H,00H
+	DEC	HL
+	LD	D,H
+	LD	E,L
+	ADD	HL,DE
+	ADD	HL,DE
+	LD	DE,MONTHS
+	ADD	HL,DE
+	POP	DE
+	LD	BC,03H
+	LDIR
+	EX	DE,HL
+	LD	(HL),20H
+	INC	HL
+	LD	A,(YEAR)
+	CALL	DIGITS
+	JR	L0444
+NODATE:	LD	B,09H
+L043F:	LD	(HL),2AH
+	INC	HL
+	DJNZ	L043F
+L0444:	RET
+YMDJD:	LD	(DAY),A			; YMDJD and JDYMD: not called
+	LD	A,E
+	LD	(MONTH),A
+	LD	A,D
+	LD	(YEAR),A
+	JP	TOJD
+JDYMD:	CALL	FROMJD
+	LD	A,(YEAR)
+	LD	D,A
+	LD	A,(BMONTH)
+	LD	E,A
+	LD	A,(BDAY)
+	RET
+; ----------------------------------------------------------------------
+; FROMJD - day number HL (1 = 1 Jan 1948) to BDAY, BMONTH and YEAR
+; (since 1900). 447CH is the day number of 31 Dec 1947 counted from 1900
+; ----------------------------------------------------------------------
+FROMJD:	EX	DE,HL
+	LD	HL,08001H
+	OR	A
+	SBC	HL,DE
+	JP	Z,NOTSET
+	LD	HL,0447CH
+	ADD	HL,DE
+	LD	E,00H
+	ADD	HL,HL
+	JR	NC,L0477
+	INC	E
+	INC	E
+L0477:	ADD	HL,HL
+	JR	NC,L047B
+	INC	E
+L047B:	LD	BC,05B5H		; days in four years
+	LD	A,0FFH
+L0480:	INC	A
+	OR	A
+	SBC	HL,BC
+	JR	NC,L0480
+	DEC	E
+	JP	P,L0480
+L048A:	LD	(YEAR),A
+	ADD	HL,BC
+	LD	A,L
+	AND	0FCH
+	OR	H
+	JR	NZ,L049A
+	LD	A,(YEAR)
+	DEC	A
+	JR	L048A
+L049A:	SRL	H
+	RR	L
+	SRL	H
+	RR	L
+	LD	B,1CH
+	LD	A,(YEAR)
+	AND	03H
+	JR	NZ,L04AC
+	INC	B
+L04AC:	LD	A,B
+	LD	(MONLEN+1),A
+	LD	BC,0C00H
+	LD	D,00H
+	LD	IX,MONLEN
+L04B9:	LD	E,(IX+0)
+	OR	A
+	SBC	HL,DE
+	INC	BC
+	INC	IX
+	JR	C,L04D3
+	JR	Z,L04D3
+	DJNZ	L04B9
+NOTSET:	XOR	A
+	LD	(BDAY),A
+	LD	(BMONTH),A
+	LD	(YEAR),A
+	RET
+L04D3:	ADD	HL,DE
+	LD	A,C
+	LD	(BMONTH),A
+	LD	A,L
+	LD	(BDAY),A
+	RET
+; ----------------------------------------------------------------------
+; TXTTIM - text at HL, C characters, "hh:mm:ss", to 3 bytes at DE
+; ----------------------------------------------------------------------
+TXTTIM:	LD	B,03H
+	XOR	A
+	LD	(DIGCNT),A
+L04E3:	LD	A,(DIGCNT)
+	CP	02H
+	JR	Z,L0520
+L04EA:	CALL	GETDIG
+	JR	Z,L0527
+	JR	NC,L04F9
+	LD	A,(DIGCNT)
+	OR	A
+	JR	Z,L04EA
+	JR	L0520
+L04F9:	PUSH	BC
+	LD	C,A
+	LD	A,(DIGCNT)
+	OR	A
+	JR	NZ,L0502
+	LD	(DE),A
+L0502:	INC	A
+	LD	(DIGCNT),A
+	LD	A,(DE)
+	LD	B,A
+	ADD	A,A
+	ADD	A,A
+	ADD	A,B
+	ADD	A,A
+	ADD	A,C
+	POP	BC
+	CP	3CH
+	JR	NC,L0527
+	PUSH	BC
+	DEC	B
+	DEC	B
+	DEC	B
+	POP	BC
+	JR	NZ,L051D
+	CP	18H
+	JR	NC,L0527
+L051D:	LD	(DE),A
+	JR	L04E3
+L0520:	INC	DE
+	XOR	A
+	LD	(DIGCNT),A
+	DJNZ	L04E3
+L0527:	RET
+GETDIG:	INC	C
+	DEC	C
+	RET	Z
+	LD	A,(HL)
+	INC	HL
+	CP	30H
+	JR	C,L0538
+	CP	3AH
+	CCF
+	JR	C,L0538
+	SUB	30H
+L0538:	DEC	C
+	RET	NZ
+	DEC	C
+	LD	C,00H
+	RET
+; ----------------------------------------------------------------------
+; TIMTXT - 3 bytes at DE as text "hh:mm:ss" at HL
+; ----------------------------------------------------------------------
+TIMTXT:	LD	A,(DE)
+	INC	DE
+	CALL	DIGITS
+	LD	(HL),3AH
+	INC	HL
+	LD	A,(DE)
+	INC	DE
+	CALL	DIGITS
+	LD	(HL),3AH
+	INC	HL
+	LD	A,(DE)
+	CALL	DIGITS
+	RET
+; ----------------------------------------------------------------------
+; DIGITS - A as two digits at HL
+; ----------------------------------------------------------------------
+DIGITS:	LD	B,2FH
+L0555:	INC	B
+	SUB	0AH
+	JP	P,L0555
+	LD	(HL),B
+	INC	HL
+	ADD	A,3AH
+	LD	(HL),A
+	INC	HL
+	RET
+; ----------------------------------------------------------------------
+; UPPER - lower case in A to upper case
+; ----------------------------------------------------------------------
+UPPER:	CP	61H
+	RET	C
+	CP	7BH
+	RET	NC
+	SUB	20H
+	RET
+MONLEN:	DB	1FH
+	DB	1CH,1FH,1EH,1FH,1EH,1FH,1FH,1EH,1FH,1EH,1FH
+MSGDAT:	DB	0DH,'Date: $'
+MSGTIM:	DB	0DH,'Time: $'
+MONTHS:	DB	'JanFebMarAprMayJunJulAugSepOctNovDec'
+MSGNET:	DB	'Network error',07H,'$'
+DATTXT:	DB	0,0,0,0,0,0,0,0,0
+	DB	'$'
+CLKTXT:	DB	0,0,0,0,0,0,0,0
+	DB	'$'
+CRLF:	DB	0DH,0AH,'$'
+UNDERS:	DB	'_________$'
+BACK9:	DB	08H
+BACK8:	DB	08H,08H,08H,08H,08H,08H,08H,08H,'$'
+CHANGD:	DB	00H
+HOURS:	DB	00H
+MINUTS:	DB	00H
+SECNDS:	DB	00H
+JDAY:	DW	1F41H
+BASEJD:	DB	00H,00H
+MONNAM:	DB	00H,00H,00H
+MONEND:	DB	00H
+MONTH:	DB	00H
+DAY:	DB	00H
+YEAR:	DB	00H			; since 1900
+BMONTH:	DB	00H			; FROMJD: month
+BDAY:	DB	00H			; FROMJD: day of the month, 0 = no date
+DIGCNT:	DB	00H
+	DS	98
+STACK:
+
+	END	DATE
