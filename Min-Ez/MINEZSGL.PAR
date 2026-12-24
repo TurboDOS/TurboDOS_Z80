@@ -1,0 +1,27 @@
+;==========================================================================
+;	TURBODOS 1.43 FOR MIN-EZ V1.1M SINGLE USER (PHASE 2)
+;==========================================================================
+;
+; Build: GEN MINEZSGL.SYS ;UF8D0
+;
+SRHDRV = 0FF		; Search system disk for command files
+LDCOLD = 0		; Disable cold-start autoload
+LDWARM = 0		; Disable warm-start autoload
+ATNCHR = 01E		; Attention = ^^ (CTRL-SHIFT-6)
+CLPCHR = 03E		; Command prompt = ">"
+;
+DSKAST = 00,DSKDRA	; A: = MDRIVE (2 MB parallel MRAM)
+;
+MEMRES = (0100)		; default 256 B safety margin
+NMBUFS = 1
+BUFSIZ = 1		; 256-byte buffer
+;
+AUTUSR = 080		; Autologon privileged user 0
+;
+;==================================================
+;	TurboDOS 1.43 Patch for Z80 (20-JAN-87)
+;==================================================
+OPNFIL+3D = PATCH
+PATCH     = 0CD,CKSPFN,03E,000,0C2,OCECOM,033,033,0C3,OPNFIL+48
+;
+;	*** END OF MINEZSGL.PAR ***

@@ -1,0 +1,97 @@
+	TITLE	TurboDOS Bank-Select Driver for Min-eZ V1.xM (eZ80F91)
+	SUBTTL	MBASE (04h/05h) + 8 KB Internal GP SRAM Common (E000h-FFFFh)
+;
+;	BNKEZ.MAC
+;	TurboDOS Z80 Bank-Select Driver (SELBNK) for Min-eZ V1.xM SBC
+;
+;	Memory Map:
+;	  Bank 0 (A = 0): MBASE = 04h (04,0000h-04,DFFFh = OS bank)
+;	  Bank 1 (A = 1): MBASE = 05h (05,0000h-05,DFFFh = User TPA bank)
+;	  Common (both):  E000h-FFFFh = 8 KB internal GP SRAM
+;	                  (RAM_ADDR_U follows MBASE; RAM_CTL = 80h)
+;
+	.Z80
+	INCLUDE	MINEZ.INC
+;
+	NAME	('BNKEZ')
+;
+;------------------------------------------------------------------------------
+;  One-Time Initialization (?INIT? Segment)
+;------------------------------------------------------------------------------
+	COMMON	/?INIT?/
+;
+BNKINA::
+	; 1. Map GP SRAM at FF,E000h-FF,FFFFh and copy 04,E000h -> FF,E000h
+	LD	A,GP_U			; 0FFh
+	OUT0	(RAMADU),A
+	LD	A,80H			; GPRM_EN (80h) ONLY (ERAM_EN=0 so C000-DFFF stays ext SRAM)
+	OUT0	(RAMCTL),A
+	JP_LIL	BI_CPY,EXT_RAM		; switch to ADL=1 to copy 8 KB
+;
+BI_CPY:
+	; Copy 8 KB from 04,E000h -> FF,E000h (GP SRAM)
+	LD24HL	GP_RAM,EXT_RAM		; HL = 04,E000h
+	LD24DE	GP_RAM,GP_U		; DE = FF,E000h
+	LD24BC	2000H,0			; BC = 8192 bytes
+	LDIR_L
+	; Mirror 04,E000h -> 05,E000h (Bank 1 shadow for atomic switch window)
+	LD24HL	GP_RAM,EXT_RAM		; HL = 04,E000h
+	LD24DE	GP_RAM,EXT_RAM+1	; DE = 05,E000h
+	LD24BC	2000H,0			; BC = 8192 bytes
+	LDIR_L
+	JP_SIS	BI_Z80			; return to Z80 mode (ADL=0)
+;
+BI_Z80:
+	; 2. Overlay GP SRAM onto active Bank 0 (RAM_ADDR_U = 04h)
+	LD	A,EXT_RAM
+	OUT0	(RAMADU),A
+	LD	A,80H			; GPRM_EN (80h) ONLY (ERAM_EN=0 so C000-DFFF stays ext SRAM)
+	OUT0	(RAMCTL),A
+	RET
+;
+;------------------------------------------------------------------------------
+;  Common Memory (?BANK? Segment) - Unswitched at E000h-FFFFh
+;------------------------------------------------------------------------------
+	COMMON	/?BANK?/
+;
+;  SELBNK:: Select memory bank (A = 0 -> Bank 0 / OS, A = 1 -> Bank 1 / TPA).
+;  Preserves all registers except A (and flags).
+;  Note: LD MB,A requires ADL=1 on eZ80F91, so SELBNK jumps to SB_AD0/SB_AD1
+;  in Bank 0 CSEG (04,xxxxh) in ADL=1 mode and returns via JP.SIS SB_RET.
+;
+SELBNK::
+	OR	A
+	JR	NZ,SB_B1
+	LD	A,I			; P/V = IFF2 (interrupts enabled?)
+	DI
+	LD	A,EXT_RAM		; 04h = Bank 0 (preserves P/V)
+	JP	PE,SB_E0
+	JP_LIL	SB_AD0,EXT_RAM
+SB_E0:
+	JP_LIL	SB_AD1,EXT_RAM
+SB_B1:
+	LD	A,I			; P/V = IFF2
+	DI
+	LD	A,EXT_RAM+1		; 05h = Bank 1 (preserves P/V)
+	JP	PE,SB_E0
+	JP_LIL	SB_AD0,EXT_RAM
+SB_RET:
+	RET
+;
+;------------------------------------------------------------------------------
+;  Bank 0 Code Segment (always at 04,xxxxh in ADL=1)
+;------------------------------------------------------------------------------
+	CSEG
+;
+SB_AD0:					; ADL=1, interrupts stay disabled
+	LD_MB_A				; MBASE = 04h or 05h
+	OUT0	(RAMADU),A		; RAM_ADDR_U = MBASE (GP SRAM at E000-FFFF)
+	JP_SIS	SB_RET
+;
+SB_AD1:					; ADL=1, re-enable interrupts
+	LD_MB_A
+	OUT0	(RAMADU),A
+	EI
+	JP_SIS	SB_RET
+;
+	END

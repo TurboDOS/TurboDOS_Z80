@@ -1,0 +1,22 @@
+	TITLE	TurboDOS Initialization Routines (Min-eZ V1.1M)
+;
+;	NITMEZ.MAC
+;	Hardware init stub for Min-eZ eZ80F91 SBC (STDSINGL / banked)
+;
+	.Z80
+	NAME	('NITMEZ')
+
+USE_NET	EQU	0			; 1 = call CKTIN@ (Phase 3+)
+
+	COMMON	/?INIT?/
+
+HDWNIT::
+	CALL	CONINA##		; initialize UART0 console (A)
+	CALL	RTCNIT##		; MADL=1 IVT, BCD RTC, Timer 1 60 Hz
+	CALL	DSKINA##		; initialize MDRIVE (parallel MRAM, A)
+	IF	USE_NET
+	CALL	CKTINA##		; initialize EMAC/KSZ8081MNX (Phase 3+)
+	ENDIF
+	RET
+
+	END
