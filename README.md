@@ -7,6 +7,34 @@ M80. 57 of them match the shipped objects in code and data, relocation,
 external references, public symbols and start address. The other four are the
 changes of 1.44.
 
+## Release 1.44: ready to run
+
+[`images/turbodos-1.44-z80-simh.zip`](images/turbodos-1.44-z80-simh.zip) is a
+bootable disk with TurboDOS 1.44 for RomWBW, for the SIMH simulator. It needs
+no server and no CP/M. All commands are on it, and all sources with command
+files that rebuild the system on the disk itself.
+
+```
+unzip images/turbodos-1.44-z80-simh.zip && cd turbodos-z80
+altairz80 turbodos.sim
+```
+
+`altairz80` is the AltairZ80 simulator of
+[open-simh](https://github.com/open-simh/simh). `README.TXT` in the zip says
+what is on each drive and how to rebuild. The disk has been tested in SIMH, not
+on a real board. The zip has a ROM with
+[RomWBW](https://github.com/wwarthen/RomWBW) by Wayne Warthen (GNU AGPL,
+version 3).
+
+**RomWBW boards.** TurboDOS also runs on Z80 and Z180 boards with the RomWBW
+firmware, such as the RC2014 and the SC126, with their local disks, and with
+the drives of the Linux server [tdfsd](https://github.com/TurboDOS/tdfsd) over a
+serial line or Ethernet. The drivers, and the script that makes this disk, are
+in [TurboDOS/RomWBW](https://github.com/TurboDOS/RomWBW).
+
+The disk for PCs (8086) is in
+[TurboDOS86](https://github.com/TurboDOS/TurboDOS86).
+
 ## Changes from 1.43
 
 | Module | Change |
