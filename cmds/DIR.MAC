@@ -2,8 +2,11 @@
 ;
 ;   DIR [d:][name.typ] [;L]        ;L prints the list
 ;
-; Disassembled from the DIR.COM of release 1.43 (2432 bytes). Assembled with
-; M80 and linked with GEN (DIR.GEN) it is the same program, byte for byte.
+; Disassembled from the DIR.COM of release 1.43. The commit that added this
+; file gives the same program, byte for byte. Changed since then:
+;
+; 12/24/26  Year 2000. Years from 2000 are shown as two digits; they were
+;           shown as "<6" for 2026.
 	.Z80
 	TITLE	DIR
 	NAME	('DIR')
@@ -623,7 +626,10 @@ L0644:	LD	A,(HL)
 	CALL	PRMSG
 	DB	' '+80H
 	LD	A,(YEAR)
-	CALL	DIGITS
+	CP	100
+	JR	C,SHOWYR
+	SUB	100				; 2000-2099
+SHOWYR:	CALL	DIGITS
 	JR	L0660
 NODATE:	LD	B,09H
 	LD	A,2AH

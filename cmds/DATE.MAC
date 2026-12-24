@@ -4,8 +4,13 @@
 ;   DATE SET           ask for both; RETURN keeps what is shown
 ;   DATE 24 DEC 26     set the date, then ask for the time
 ;
-; Disassembled from the DATE.COM of release 1.43 (1408 bytes). Assembled with
-; M80 and linked with GEN (DATE.GEN) it is the same program, byte for byte.
+; Disassembled from the DATE.COM of release 1.43. The commit that added this
+; file gives the same program, byte for byte. Changed since then:
+;
+; 12/24/26  Year 2000. Typed years 00-77 are 2000-2077, 78-99 are 1978-1999,
+;           as in the 8086 DATE. Years from 2000 are shown as two digits; they
+;           were shown as "<6" for 2026. Years from 2029 can be typed. A date
+;           without a year is wrong input while the clock is not set.
 	.Z80
 	TITLE	DATE
 	NAME	('DATE')
@@ -301,7 +306,13 @@ GOTMON:	POP	DE
 	LD	A,C
 	LD	(MONTH),A
 	POP	AF
-	JR	Z,TOJD
+	JR	NZ,DEFLTS
+	LD	A,(YEAR)			; a year was typed
+	CP	78
+	JR	NC,TOJD
+	ADD	A,100				; 00-77 are 2000-2077
+	LD	(YEAR),A
+	JR	TOJD
 DEFLTS:	LD	HL,(BASEJD)
 	CALL	FROMJD
 	LD	A,(MONTH)
@@ -322,6 +333,8 @@ TOJD:	LD	A,(DAY)
 	JR	Z,BADDAT
 	LD	B,1CH
 	LD	A,(YEAR)
+	OR	A
+	JR	Z,BADDAT			; no year at all
 	AND	03H
 	JR	NZ,L03AF
 	INC	B
@@ -351,8 +364,9 @@ YEARS:	PUSH	HL
 	LD	HL,03H
 	LD	BC,05B5H		; days in four years
 	LD	A,(YEAR)
-YRLOOP:	DEC	A
-	JP	M,L03F3
+YRLOOP:	OR	A				; not the sign: years go to 177
+	JR	Z,L03F3
+	DEC	A
 	ADD	HL,BC			; YRLOOP: 1461 quarters of a day a year
 	JR	NC,YRLOOP
 	INC	DE
@@ -399,7 +413,10 @@ JDTXT:	PUSH	DE
 	LD	(HL),20H
 	INC	HL
 	LD	A,(YEAR)
-	CALL	DIGITS
+	CP	100
+	JR	C,SHOWYR
+	SUB	100				; 2000-2099
+SHOWYR:	CALL	DIGITS
 	JR	L0444
 NODATE:	LD	B,09H
 L043F:	LD	(HL),2AH
