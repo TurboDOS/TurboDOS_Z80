@@ -215,7 +215,7 @@ LP00BD:	INC	BC
 	LD	H,B
 	LD	L,C
 	RET
-LP00C7:	DB	'TurboDOS 1.44, Copyright 1986, Software 2000, Inc. $'
+LP00C7:	DB	'TurboDOS 1.44, (c) 1986 Software 2000, Inc., 2026 Lodden Services, LLC$'
 	COMMON	/?INIT?/
 ; ----------------------------------------------------------------------
 ; LCLNIT - local-user initialization (INIT common): creates the local user process (CRPROC) and continues into CLBNIT

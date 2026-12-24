@@ -40,7 +40,7 @@ The disk for PCs (8086) is in
 | Module | Change |
 |---|---|
 | `FILMGR` | Opening `$.DIR` or `$.DSK` with CR = 0FFH returns 0 for the S1 byte (the Software 2000 patch 1.43-01, now in the source) |
-| `LCLUSR` | The sign-on line says 1.44 and no longer ends with the serial number |
+| `LCLUSR` | New sign-on line, `TurboDOS 1.44, (c) 1986 Software 2000, Inc., 2026 Lodden Services, LLC`, without the serial number |
 | `NONFIL` | T-function 12 returns 0 for the origin and the unit number. The version byte stays 14H |
 | `OSLOAD` | The copyright line of the loader no longer ends with the serial number |
 | all | `?ORIG?` and `?UNIT?` are gone. GEN accepts modules without a serial number, also together with the modules of a serialized 1.43 set |
