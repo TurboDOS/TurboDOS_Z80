@@ -15,10 +15,8 @@
 	.Z80
 	TITLE	INPLN
 	NAME	('INPLN')
-	PUBLIC	?ORIG?,?UNIT?,INPLN
+	PUBLIC	INPLN
 	EXTRN	CONIN,CONOUT,DMS,ECHO
-?ORIG?	EQU	18H
-?UNIT?	EQU	406H
 
 	CSEG
 ; ----------------------------------------------------------------------

@@ -5,7 +5,7 @@
 ; supplies the CP/M BIOS branch table and the CP/M-style (CALL 5 / JP 0)
 ; entry points, and handles the local disk-error and warm-start paths.
 ;
-; Segment sizes: CSEG=892 bytes, DSEG=61 bytes, COMMON /?PAGE?/=251 bytes, COMMON /?INIT?/=12 bytes
+; Segment sizes: CSEG=790 bytes, DSEG=61 bytes, COMMON /?PAGE?/=245 bytes, COMMON /?INIT?/=12 bytes
 ; Public symbols:
 ;   MEMRES  memory reserve: safety margin between base of dynamic memory and top of bank-0 TPA when loading a program (default 0100H)
 ;   DSKSAV
@@ -61,7 +61,7 @@
 	.Z80
 	TITLE	LCLUSR
 	NAME	('LCLUSR')
-	PUBLIC	?ORIG?,?UNIT?,MEMRES,DSKSAV,USRSAV,BIOSBT
+	PUBLIC	MEMRES,DSKSAV,USRSAV,BIOSBT
 	PUBLIC	WBOOTE,LCLNIT,LCNTRY,LTNTRY,CINTRY,LCLERR
 	PUBLIC	WARMST,LCLMET,C0INIT
 	EXTRN	ATNCHR,AUTLOG,CIRES,CKBMST,CKDOST,CLBNIT
@@ -71,8 +71,6 @@
 	EXTRN	SETBDA,SETBMC,SETDR2,SETPPC,SPLDRV,SUBMIT
 	EXTRN	SYSDSK,TSTUND,USRSOM,WARMLD,WSRES,XFRBNK
 	EXTRN	XFRCD
-?ORIG?	EQU	18H
-?UNIT?	EQU	406H
 
 	DSEG
 ; MEMRES - memory reserve: safety margin between base of dynamic memory and top of bank-0 TPA when loading a program (default 0100H)
@@ -217,13 +215,7 @@ LP00BD:	INC	BC
 	LD	H,B
 	LD	L,C
 	RET
-LP00C1:	DB	28H
-	DB	24H
-LP00C3:	DB	2FH
-	DB	24H
-LP00C5:	DB	29H
-	DB	24H
-LP00C7:	DB	'TurboDOS 1.43, Copyright 1986, Software 2000, Inc. $'
+LP00C7:	DB	'TurboDOS 1.44, Copyright 1986, Software 2000, Inc. $'
 	COMMON	/?INIT?/
 ; ----------------------------------------------------------------------
 ; LCLNIT - local-user initialization (INIT common): creates the local user process (CRPROC) and continues into CLBNIT
@@ -465,25 +457,7 @@ LC0177:	LD	SP,(LD0002)
 	CALL	OCNTRY	; kernel entry for C-functions (sets the C-function flag in the process descriptor, then falls into the common dispatch path)
 	LD	DE,LP00C7
 	CALL	LC0377
-	LD	C,0CH
-	CALL	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
-	PUSH	HL
-	CALL	TSTUND	; test DE against the default undefined-symbol routine ?UND? (Z if equal)
-	POP	HL
-	JR	Z,LC01D2
-	PUSH	DE
-	PUSH	HL
-	LD	DE,LP00C1
-	CALL	LC0377
-	POP	HL
-	CALL	LC0339
-	LD	DE,LP00C3
-	CALL	LC0377
-	POP	HL
-	CALL	LC0339
-	LD	DE,LP00C5
-	CALL	LC0377
-LC01D2:	LD	DE,USRSOM	; user sign-on message area
+	LD	DE,USRSOM	; user sign-on message area
 	CALL	TSTUND	; test DE against the default undefined-symbol routine ?UND? (Z if equal)
 	CALL	NZ,LC0377
 	LD	A,(SYSDSK)	; system disk drive (set by SYSNIT)
@@ -653,41 +627,6 @@ LC0329:	LD	DE,0
 	LD	DE,0
 	LD	C,12H
 	JP	OTNTRY	; kernel entry for T-functions (clears the C-function flag, then common dispatch path)
-LC0339:	LD	B,0
-	LD	DE,2710H
-	CALL	LC0357
-	LD	DE,03E8H
-	CALL	LC0357
-	LD	DE,0064H
-	CALL	LC0357
-	LD	DE,000AH
-	CALL	LC0357
-	INC	B
-	LD	DE,1
-LC0357:	LD	C,0FFH
-	OR	A
-LC035A:	INC	C
-	SBC	HL,DE
-	JR	NC,LC035A
-	ADD	HL,DE
-	LD	A,C
-	OR	A
-	JR	NZ,LC0367
-	INC	B
-	DEC	B
-	RET	Z
-LC0367:	ADD	A,30H
-	PUSH	BC
-	PUSH	DE
-	PUSH	HL
-	LD	E,A
-	LD	C,2
-	CALL	OCNTRY	; kernel entry for C-functions (sets the C-function flag in the process descriptor, then falls into the common dispatch path)
-	POP	HL
-	POP	DE
-	POP	BC
-	INC	B
-	RET
 LC0377:	LD	C,9
 	JP	OCNTRY	; kernel entry for C-functions (sets the C-function flag in the process descriptor, then falls into the common dispatch path)
 

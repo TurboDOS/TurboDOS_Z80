@@ -4,7 +4,7 @@
 ; Processes the non-file C-functions (system reset, version, date/time,
 ; return code, ...) and a few T-functions.
 ;
-; Segment sizes: CSEG=226 bytes, DSEG=3 bytes
+; Segment sizes: CSEG=223 bytes, DSEG=3 bytes
 ; Public symbols:
 ;   CPMVER  version number returned by C-function 12 (default 31 decimal)
 ;   CLOFCN  C-function 0: System Reset
@@ -14,11 +14,9 @@
 ;   DT3FCN  C-function 155: Get Date and Time
 ;   SRCFCN  C-function 108: Get/Set Return Code
 ;   ROSFCN  T-function 0: Reset Operating System
-;   ROUFCN  T-function 12: Return Serial Number
+;   ROUFCN  T-function 12: Return Serial Number: version and log-on status; the serial number is 0
 ;   EXTFCN  T-function 41: User-Defined Function
 ; External references:
-;   ?ORIG?  origin number (defined by the other modules)
-;   ?UNIT?  unit number (defined by the other modules)
 ;   CKTAST  circuit assignment table (NETTBL)
 ;   CLSAFP
 ;   COMPAT  default compatibility flags
@@ -37,7 +35,7 @@
 	NAME	('NONFIL')
 	PUBLIC	CPMVER,CLOFCN,RVNFCN,DT1FCN
 	PUBLIC	DT2FCN,DT3FCN,SRCFCN,ROSFCN,ROUFCN,EXTFCN
-	EXTRN	?ORIG?,?UNIT?,CKTAST,CLSAFP,COMPAT,EXITA
+	EXTRN	CKTAST,CLSAFP,COMPAT,EXITA
 	EXTRN	EXITL,FREDRV,GETDER,GETDMA,GETHLR,RETHLR
 	EXTRN	USRFCN,XTNTRY
 
@@ -174,10 +172,9 @@ ROUFCN::	LD	(IX+47),14H	; PD+47: saved C
 	JR	Z,LC00AF
 	SET	7,A
 LC00AF:	LD	(IX+48),A	; PD+48: saved B
-	LD	HL,?UNIT?
+	LD	HL,0	; 1.44 has no serial number: unit and origin are 0
 	LD	(IX+49),L	; PD+49: saved E
 	LD	(IX+50),H	; PD+50: saved D
-	LD	HL,?ORIG?
 	JP	RETHLR	; store HL as the caller's returned HL
 ; ----------------------------------------------------------------------
 ; EXTFCN - T-function 41: User-Defined Function

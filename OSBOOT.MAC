@@ -22,10 +22,8 @@
 	.Z80
 	TITLE	OSBOOT
 	NAME	('OSBOOT')
-	PUBLIC	?ORIG?,?UNIT?,OSBOOT,OSLDFN
+	PUBLIC	OSBOOT,OSLDFN
 	EXTRN	INIT,RAM,READ,SELECT,XFER
-?ORIG?	EQU	18H
-?UNIT?	EQU	406H
 
 ;  Working storage at RAM. The stack is at the top of the 64 bytes.
 ;

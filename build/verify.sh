@@ -8,7 +8,9 @@
 # TZ80    TZ80.CMD, the Z80 emulator of 8086 TurboDOS
 #
 # M80 wants CR LF line ends, so the sources are converted in the copy.
-# Prints one line per module; exits with 1 if a module fails or differs.
+# Prints one line per module, and the differences of the modules that 1.44
+# changes on purpose (build/changed-1.44.txt). Exits with 1 if a module fails
+# or if another one differs.
 set -eu
 src=$(cd "$(dirname "$0")/.." && pwd)
 Z80DIR=${Z80DIR:-$HOME/src/turbodos_z80}
