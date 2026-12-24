@@ -161,7 +161,7 @@ SEARCH:	LD	HL,00H
 	LD	(TOTAL),HL
 	LD	(LARGST),HL
 	LD	HL,(06H)
-	LD	DE,0A24H
+	LD	DE,STACK		; the table starts above the stack
 	LD	(L0978),DE
 	OR	A
 	SBC	HL,DE
