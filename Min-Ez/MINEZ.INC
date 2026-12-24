@@ -394,4 +394,15 @@ ELSE
 ENDIF
         ENDM
 
+; LD24DE val16, [valU] -- 24-bit LD DE, imm24 (for use inside ADL=1 code)
+LD24DE  MACRO   VAL16,VALU
+        DB      11H
+        DW      VAL16
+IFB     <VALU>
+        DB      00H
+ELSE
+        DB      VALU
+ENDIF
+        ENDM
+
 .LIST

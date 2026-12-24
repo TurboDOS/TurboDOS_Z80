@@ -1,0 +1,19 @@
+;=====================================================
+;   TURBODOS 1.43 FOR MIN-EZ V1.1M (BANKED + UART 1)
+;   STDMASTR + BNKMGR + MDRIVE (A:) + tdfsd CKTU1 (B:..E:)
+;=====================================================
+;
+STDMASTR	; Standard network master (full dispatcher)
+BNKMGR		; Banked-memory manager (56 KB TPA in Bank 1)
+NETREQ		; Make requests of other systems (tdfsd)
+MSGFMT		; Message formatter (needed by NETREQ)
+BNKREQ		; Banked NETLOD, NETRDF, NETWRF (tdfsd drives)
+NITBNK		; Min-eZ init (BNKINA, CONINA, RTCNIT, DSKINA, CKTINA)
+RTCEZ		; Timer 1 60 Hz (MADL=1 RETI.L, banked-safe) + BCD RTC
+PATCH		; Patch area for 1.43 OPNFIL fix
+CONEZ		; UART0 console driver (115200 8N1 RTS/CTS)
+DSKMRM		; MDRIVE 2 MB parallel MRAM (D00000H..EFFFFFH)
+CKTU1		; eZ80F91 UART1 (COM1, 460800 8N1) tdfsd link
+BNKEZ		; eZ80F91 MBASE + GP SRAM bank-select driver
+;
+;	*** END OF GEN FILE ***

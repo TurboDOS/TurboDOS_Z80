@@ -31,33 +31,12 @@
 	NAME	('RTCEZ')
 ;
 ;------------------------------------------------------------------------------
-;  Common /?PAGE?/ - 256-byte page aligned by GEN; padded to 512-byte align
-;------------------------------------------------------------------------------
-	COMMON	/?PAGE?/
-;
-;  eZ80F91 IVT lookup uses {I[15:1], IVECT[8:0]}, requiring 512-byte alignment.
-;  Reserving 768 bytes in /?PAGE?/ guarantees a 512-byte aligned 512-byte
-;  table (IVECT 000h..1FFh, 128 x 4-byte entries) starting at +0 or +100h.
-;
-IVTBUF:	DS	768
-;
-;------------------------------------------------------------------------------
 ;  Common /?BANK?/ when BANKED = -1, or CSEG for non-banked STDSINGL
 ;------------------------------------------------------------------------------
-BANKED	EQU	0			; 0 = non-banked STDSINGL, -1 = banked
-	IF	BANKED
-	COMMON	/?BANK?/
-	ELSE
 	CSEG
-	ENDIF
-;
-RTCCNT:	DB	60			; divide-by-60 tick counter -> 1 Hz
-;
-;  Z80-mode Timer 1 ISR body (reached via JP_SIS from TMR1IS after popping the
-;  02h mixed-mode byte off SPL). Mirrors standard TurboDOS clock ISR contract.
 ;
 T1_Z80:
-	LD	(T1SP),SP		; save interrupted Z80 SPS
+	LD	(T1SP),SP		; save interrupted Z80 SPS (now in Bank 0)
 	LD	SP,T1TOP		; switch to private 64-byte Z80 ISR stack
 	CALL	DLYTIC##		; signal one 60 Hz tick
 	LD	HL,RTCCNT
@@ -68,6 +47,11 @@ T1_Z80:
 T1_XIT:
 	LD	SP,(T1SP)		; restore interrupted Z80 SPS
 	JP_LIL	T1_DONE,EXT_RAM		; back to ADL=1 to RETI.L cleanly
+;
+	DSEG
+T1BNK:	DB	EXT_RAM			; saved MBASE on Timer 1 entry
+RTCCNT:	DB	60			; divide-by-60 tick counter -> 1 Hz
+IVTBUF:	DS	1024			; 512-byte aligned IVT buffer (in Bank 0)
 ;
 ;------------------------------------------------------------------------------
 ;  Data Segment
@@ -114,6 +98,16 @@ TMR1IS:
 	PUSH	DE			; SPL -= 3
 	PUSH	HL			; SPL -= 3
 	IN0	A,(T1IIR)		; clear Timer 1 EOC interrupt flag
+	LD_A_MB				; save interrupted MBASE (04h or 05h)
+	DB	32H			; LD (T1BNK in 04:xxxx), A in ADL=1
+	DW	T1BNK
+	DB	EXT_RAM
+	CP	EXT_RAM			; already Bank 0?
+	JR	Z,T1_CHK
+	LD	A,EXT_RAM
+	LD_MB_A				; switch to Bank 0 (OS bank)
+	OUT0	(RAMADU),A		; keep GP SRAM at 04:E000-FFFF
+T1_CHK:
 	LD24HL	12,0			; 4 * 3 bytes pushed above entry SPL
 	ADD	HL,SP			; HL = SPL on entry (points to mode byte)
 	LD	A,(HL)
@@ -122,6 +116,14 @@ TMR1IS:
 	JP_SIS	T1_Z80			; run Z80 body; returns via JP_LIL T1_DONE
 ;
 T1_DONE:
+	DB	3AH			; LD A, (T1BNK in 04:xxxx) in ADL=1
+	DW	T1BNK
+	DB	EXT_RAM
+	CP	EXT_RAM
+	JR	Z,T1_POP
+	LD_MB_A				; restore interrupted MBASE
+	OUT0	(RAMADU),A
+T1_POP:
 	POP	HL
 	POP	DE
 	POP	BC
@@ -156,12 +158,10 @@ RN_SPL:					; running in ADL=1
 RN_Z80:					; back in Z80 mode (ADL=0)
 	STMIX				; set MADL=1 for mixed-mode interrupts
 ;
-	; 2. Locate 512-byte-aligned IVT inside IVTBUF (advance +256 if H is odd)
-	LD	HL,IVTBUF
-	LD	A,H
-	AND	01H
-	JR	Z,RN_ALN
-	INC	H			; now HL is 512-byte aligned (L=00h, H even)
+	; 2. Locate 512-byte-aligned IVT inside IVTBUF (1024 bytes in DSEG)
+	LD	HL,IVTBUF+511
+	RES	0,H
+	LD	L,0			; HL is 512-byte aligned (L=00h, H even)
 RN_ALN:
 	PUSH	HL			; save aligned IVT base (16-bit)
 	; Fill 128 x 4-byte vectors (512 bytes) with {OSBNK, DUMISR, 00h}
