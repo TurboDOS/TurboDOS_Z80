@@ -176,8 +176,8 @@ OFFCN::	CALL	OSMCOM
 	JP	EXITL	; return A in the caller's L register
 ; ----------------------------------------------------------------------
 ; OPNFIL
-; Uses: DAFCBP, FNDDE, GETCRA, GETFA, GETS1A, OCECOM, OMFXIT, OPNEXT,
-;   OPNFFO, VALOPN
+; Uses: CKSPFN, DAFCBP, FNDDE, GETCRA, GETFA, GETS1A, OCECOM, OMFXIT,
+;   OPNEXT, OPNFFO, VALOPN
 ; ----------------------------------------------------------------------
 OPNFIL::	LD	(IX+76),A
 	CALL	VALOPN
@@ -208,13 +208,16 @@ LC0038:	CALL	OMFXIT
 	LD	A,(HL)
 	INC	A
 	JR	NZ,LC0058
+	CALL	CKSPFN			;$.DIR / $.DSK (privileged)?
+	LD	A,000H			;synthetic S1 byte = 0 (preserves Z)
+	JR	Z,OPNS1			;skip directory lookup
 	CALL	OCECOM
 	CALL	FNDDE
 	OR	A
 	RET	NZ
 	CALL	LC0827
 	LD	A,(HL)
-	CALL	GETCRA
+OPNS1:	CALL	GETCRA
 	LD	(HL),A
 LC0058:	XOR	A
 	RET
