@@ -10,7 +10,7 @@ LDWARM = 0		; Disable warm-start autoload
 ATNCHR = 01E		; Attention = ^^ (CTRL-SHIFT-6)
 CLPCHR = 03E		; Command prompt = ">"
 ;
-DSKAST = 00,DSKDRA	; A: = MDRIVE (2 MB parallel MRAM)
+DSKAST = 00,DSKDRA,0FF,(0000)	; A: = MDRIVE (2 MB parallel MRAM), no B:
 ;
 MEMRES = (0100)		; default 256 B safety margin
 NMBUFS = 1

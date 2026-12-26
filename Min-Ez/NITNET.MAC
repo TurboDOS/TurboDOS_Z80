@@ -9,8 +9,8 @@
 	COMMON	/?INIT?/
 
 HDWNIT::
-	CALL	CONINA##		; initialize UART0 console (A)
 	CALL	RTCNIT##		; MADL=1 IVT, BCD RTC, Timer 1 60 Hz
+	CALL	CONINA##		; UART0 console (A); needs the IVT of RTCNIT
 	CALL	DSKINA##		; initialize MDRIVE (parallel MRAM, A)
 	CALL	CKTINA##		; initialize UART1 network link (Phase 3)
 	RET
