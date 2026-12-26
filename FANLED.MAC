@@ -1,0 +1,451 @@
+;============================================================================
+; MODULE FANLED
+;============================================================================
+; FANcy Line EDitor: console input line editor with recall of the last command
+; line, used by CMDINT and C-function 10 in the place of INPLN. A system has
+; one of the two.
+;
+; After FANLED 1.40 by S. Kluger (Eskay Software, 1985), with the same name,
+; keys and patch points. This is the FANLED of TurboDOS86 (pcsmp/FANLED.A) for
+; the Z80; both work the same.
+;
+;   ^A Home    to the beginning of the line
+;   ^E End     to the end
+;   ^B left    one character back
+;   ^F right   one character forward
+;   ^H DEL     delete the character left of the cursor
+;   ^D Del     delete the character at the cursor
+;   ^K         kill from the cursor to the end
+;   ^X         kill from the beginning to the cursor
+;   ^U         kill the whole line
+;   ^Y         insert what was killed last
+;   ^R up      last command line, on an empty line only
+;   ^Q         insert the next key as it is
+;   Return     ends the line, wherever the cursor is
+;
+; What is different from FANLED 1.40:
+;   - The cursor goes forward by writing the character again. FORSPC, ^L in
+;     1.40, clears an ANSI screen.
+;   - The cursor and editing keys of an ANSI terminal (ESC [ x, ESC O x,
+;     ESC [ n ~) work too. Others that send such a sequence do nothing.
+;   - ^U stays in the line, as with INPLN. 1.40 ended it, so a program got an
+;     empty line.
+;   - Only command lines are kept for ^R. An answer to a program, such as Y to
+;     DELETE, does not replace them, nor does an empty line.
+;   - Lines up to 255 characters (C-function 10). 1.40 wrote past its buffers
+;     after 162, and past a full buffer of the caller.
+;   - The buffers are allocated at the first use: 512 bytes.
+;
+; The cursor goes back with backspaces, so a line that is longer than the
+; screen is wide can look wrong on a terminal that stops them at the left
+; edge. The line itself is right.
+;
+; Public symbols:
+;   INPLN   HL = buffer: (HL) = most characters, (HL+1) receives the number,
+;           the text follows. Returns HL = address of the number, A = number
+;   FANxx   the keys, for the .PAR file
+; External references:
+;   ALLOC   allocate a memory segment from the dynamic pool (MEMMGR)
+;   CLBPTR  address of the command line buffer (CMDINT)
+;   CONIN   console input of one character to A
+;   CONOUT  console output of the character in C
+;   ECHO
+;----------------------------------------------------------------------------
+	.Z80
+	TITLE	FANLED
+	NAME	('FANLED')
+	PUBLIC	INPLN
+	PUBLIC	FANBG,FANEL,FANBK,FANFC,FANDB,FANDF
+	PUBLIC	FANKF,FANKB,FANAB,FANYA,FANRC,FANQU
+	EXTRN	ALLOC,CLBPTR,CONIN,CONOUT,ECHO
+
+CR	EQU	0DH
+ESC	EQU	1BH
+
+	DSEG
+; Tables: number of keys, key and routine for each, routine for other keys.
+; The keys can be patched in the .PAR file.
+CMDTBL:	DB	15
+FANBG::	DB	'A'-40H
+	DW	CHOME
+FANEL::	DB	'E'-40H
+	DW	CEND
+FANBK::	DB	'B'-40H
+	DW	CLEFT
+FANFC::	DB	'F'-40H
+	DW	CRIGHT
+FANDB::	DB	'H'-40H
+	DW	CDELB
+FANDF::	DB	'D'-40H
+	DW	CDELF
+FANKF::	DB	'K'-40H
+	DW	CKILF
+FANKB::	DB	'X'-40H
+	DW	CKILB
+FANAB::	DB	'U'-40H
+	DW	CKILA
+FANYA::	DB	'Y'-40H
+	DW	CYANK
+FANRC::	DB	'R'-40H
+	DW	CRECAL
+FANQU::	DB	'Q'-40H
+	DW	CQUOTE
+	DB	7FH
+	DW	CDELB
+	DB	ESC
+	DW	CESC
+	DB	CR
+	DW	CDONE
+	DW	INSCH
+;
+; last character of ESC [ x, or the number in ESC [ n ~
+ESCTBL:	DB	8
+	DB	'A'
+	DW	CRECAL
+	DB	'C'
+	DW	CRIGHT
+	DB	'D'
+	DW	CLEFT
+	DB	'H'
+	DW	CHOME
+	DB	'F'
+	DW	CEND
+	DB	'1'
+	DW	CHOME
+	DB	'4'
+	DW	CEND
+	DB	'3'
+	DW	CDELF
+	DW	NOKEY
+;
+BUFS:	DW	0		; 256 bytes for the killed text, 256 for the
+				;   last command line: length, text
+CLEN:	DB	0		; most characters in this line
+
+	CSEG
+; ----------------------------------------------------------------------
+; INPLN
+; Uses: ALLOC, ECHO
+; ----------------------------------------------------------------------
+; HL = the character at the cursor, C = its number, B = characters in the
+; line. The routines for the keys keep to this. DE counts the columns that
+; PUTCH writes.
+INPLN::	LD	A,(HL)
+	LD	(CLEN),A
+	INC	HL
+	LD	(HL),0
+	PUSH	HL		; address of the number of characters
+	LD	HL,(BUFS)
+	LD	A,H
+	OR	L
+	JR	NZ,INPLN1
+	LD	HL,512
+	CALL	ALLOC		; allocate a memory segment from the dynamic pool (MEMMGR)
+	OR	A
+	JR	NZ,INPLN1	; no memory: no ^R and ^Y
+	LD	(BUFS),HL
+	LD	(HL),A		; both empty
+	INC	H
+	LD	(HL),A
+INPLN1:	POP	HL
+	PUSH	HL
+	INC	HL
+	LD	BC,0
+GETNXT:	LD	DE,GETNXT	; the routines return to it
+	PUSH	DE
+	CALL	GETCH
+DOKEY:	LD	DE,CMDTBL
+; go to the routine for key A in table DE
+LOOKUP:	EX	DE,HL
+	PUSH	BC
+	LD	B,(HL)
+	INC	HL
+LOOK1:	CP	(HL)
+	INC	HL
+	JR	Z,LOOK2
+	INC	HL
+	INC	HL
+	DJNZ	LOOK1
+LOOK2:	LD	C,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,C
+	POP	BC
+	EX	DE,HL
+	PUSH	DE
+NOKEY:	RET
+;
+; Return
+CDONE:	CALL	CEND
+	POP	DE		; not back to GETNXT
+	PUSH	BC
+	LD	A,CR
+	CALL	ECHO
+	POP	BC
+	POP	HL
+	LD	(HL),B
+	LD	A,B
+	OR	A
+	RET	Z
+	LD	DE,(CLBPTR)	; is it a command line?
+	INC	DE
+	PUSH	HL
+	SBC	HL,DE
+	POP	HL
+	RET	NZ
+	LD	DE,(BUFS)
+	LD	A,D
+	OR	E
+	LD	A,B
+	RET	Z
+	INC	D
+	LD	C,B
+	LD	B,0
+	INC	BC		; with its length
+	PUSH	HL
+	LDIR
+	POP	HL
+	RET
+;
+; ESC: a cursor key, or itself
+CESC:	CALL	GETCH
+	CP	'['
+	JR	Z,CESC1
+	CP	'O'
+	JR	Z,CESC1
+	PUSH	AF
+	LD	A,ESC
+	CALL	INSCH
+	POP	AF
+	JR	DOKEY		; do the key after it as usual
+CESC1:	LD	D,0
+CESC2:	CALL	GETCH
+	CP	' '
+	JR	C,DOKEY		; broken off
+	CP	'@'
+	JR	NC,CESC3
+	LD	D,A
+	JR	CESC2
+CESC3:	CP	'~'
+	JR	NZ,CESC4
+	LD	A,D
+CESC4:	LD	DE,ESCTBL
+	JR	LOOKUP
+;
+CQUOTE:	CALL	GETCH
+	CP	CR
+	JR	Z,CDONE		; cannot be in a line
+; insert A at the cursor
+INSCH:	CALL	PUTIN
+TAIL0:	LD	DE,0
+; write the line again from the cursor on, then DE blanks, and go back
+TAIL:	PUSH	HL
+	PUSH	BC
+	PUSH	DE
+	LD	DE,0
+	CALL	CEND
+	POP	BC
+TAIL1:	LD	A,B
+	OR	C
+	JR	Z,TAIL2
+	LD	A,' '
+	CALL	PUTCH
+	DEC	BC
+	JR	TAIL1
+TAIL2:	LD	A,D
+	OR	E
+	JR	Z,TAIL3
+	CALL	BKSPC
+	DEC	DE		; BKSPC counted too
+	DEC	DE
+	JR	TAIL2
+TAIL3:	POP	BC
+	POP	HL
+	RET
+;
+; put A into the line and on the screen, without writing the rest again
+PUTIN:	LD	D,A
+	LD	A,(CLEN)
+	CP	B
+	JR	Z,BEEP
+	PUSH	HL
+	PUSH	BC
+	LD	A,B
+	SUB	C
+	INC	A
+	LD	B,A
+PUTIN1:	LD	A,(HL)		; everything behind it one up
+	LD	(HL),D
+	LD	D,A
+	INC	HL
+	DJNZ	PUTIN1
+	POP	BC
+	POP	HL
+	INC	B
+;
+CRIGHT:	LD	A,C
+	CP	B
+	RET	Z
+	LD	A,(HL)
+	INC	HL
+	INC	C
+	CP	' '		; a control character is ^ and a letter
+	JR	NC,PUTCH
+	PUSH	AF
+	LD	A,'^'
+	CALL	PUTCH
+	POP	AF
+	ADD	A,40H
+	JR	PUTCH
+;
+CEND:	CALL	CRIGHT
+	LD	A,C
+	CP	B
+	JR	NZ,CEND
+	RET
+;
+CHOME:	CALL	CLEFT
+	LD	A,C
+	OR	A
+	JR	NZ,CHOME
+	RET
+;
+CLEFT:	LD	A,C
+	OR	A
+	RET	Z
+	DEC	C
+	DEC	HL
+	LD	A,(HL)
+	CP	' '
+	CALL	C,BKSPC
+BKSPC:	LD	A,8
+	JR	PUTCH
+BEEP:	LD	A,7
+; write A. All registers but A are kept, DE counts
+PUTCH:	INC	DE
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	C,A
+	CALL	CONOUT		; console output of the character in C
+	JR	POPR
+;
+; read a key into A
+GETCH:	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	CALL	CONIN		; console input of one character to A
+POPR:	POP	HL
+	POP	DE
+	POP	BC
+	RET
+;
+CDELB:	LD	A,C
+	OR	A
+	RET	Z
+	CALL	CLEFT
+CDELF:	LD	A,C
+	CP	B
+	RET	Z
+	LD	DE,0
+	CALL	DELCH
+	JP	TAIL
+;
+; take the character at the cursor out of the line, DE = DE + its columns
+DELCH:	INC	DE
+	LD	A,(HL)
+	CP	' '
+	JR	NC,DELCH1
+	INC	DE
+DELCH1:	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	LD	A,B
+	SUB	C
+	DEC	A
+	JR	Z,DELCH2
+	LD	C,A
+	LD	B,0
+	LD	D,H
+	LD	E,L
+	INC	HL
+	LDIR
+DELCH2:	POP	BC
+	POP	DE
+	POP	HL
+	DEC	B
+	RET
+;
+CKILB:	LD	A,C		; characters left of the cursor
+	PUSH	AF
+	CALL	CHOME
+	POP	AF
+	JR	KILL
+CKILA:	CALL	CHOME
+CKILF:	LD	A,B
+	SUB	C
+; kill A characters at the cursor
+KILL:	OR	A
+	RET	Z
+	PUSH	HL
+	PUSH	BC
+	PUSH	AF
+	LD	C,A
+	LD	B,0
+	LD	DE,(BUFS)
+	LD	A,D
+	OR	E
+	JR	Z,KILL1
+	LD	A,C
+	LD	(DE),A
+	INC	DE
+	LDIR
+KILL1:	POP	AF
+	POP	BC
+	POP	HL
+	LD	DE,0
+KILL2:	PUSH	AF
+	CALL	DELCH
+	POP	AF
+	DEC	A
+	JR	NZ,KILL2
+	JP	TAIL
+;
+CRECAL:	LD	A,B		; in an empty line only
+	OR	A
+	RET	NZ
+	LD	DE,(BUFS)
+	LD	A,D
+	OR	E
+	RET	Z
+	INC	D
+	JR	INSSTR
+CYANK:	LD	DE,(BUFS)
+	LD	A,D
+	OR	E
+	RET	Z
+; insert the text at DE: length, characters
+INSSTR:	LD	A,(DE)
+	OR	A
+	RET	Z
+	ADD	A,B
+	JP	C,BEEP
+	PUSH	HL
+	LD	HL,CLEN
+	CP	(HL)
+	POP	HL
+	JR	Z,INSST1
+	JP	NC,BEEP		; all or nothing
+INSST1:	LD	A,(DE)
+INSST2:	PUSH	AF
+	INC	DE
+	PUSH	DE
+	LD	A,(DE)
+	CALL	PUTIN
+	POP	DE
+	POP	AF
+	DEC	A
+	JR	NZ,INSST2
+	JP	TAIL0
+
+	END

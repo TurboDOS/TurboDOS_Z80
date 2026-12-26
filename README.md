@@ -3,9 +3,9 @@
 The TurboDOS Z80 1.44 operating-system modules as M80 source (`*.MAC`). They
 were disassembled from the shipped `.REL` files of release 1.43, and every
 module of that release has source here: 61 files, which assemble with Microsoft
-M80. 57 of them match the shipped objects in code and data, relocation,
-external references, public symbols and start address. The other four are the
-changes of 1.44.
+M80. 56 of them match the shipped objects in code and data, relocation,
+external references, public symbols and start address. The other five are the
+changes of 1.44, which also has one new module, `FANLED`.
 
 ## Release 1.44: ready to run
 
@@ -39,6 +39,8 @@ The disk for PCs (8086) is in
 
 | Module | Change |
 |---|---|
+| `CMDINT` | The address of the command line buffer is public, as `CLBPTR`, for `FANLED` |
+| `FANLED` | New: line editor with recall of the last command, in the place of `INPLN` (see below) |
 | `FILMGR` | Opening `$.DIR` or `$.DSK` with CR = 0FFH returns 0 for the S1 byte (the Software 2000 patch 1.43-01, now in the source) |
 | `LCLUSR` | New sign-on line, `TurboDOS 1.44, (c) 1986 Software 2000, Inc., 2026 Lodden Services, LLC`, without the serial number |
 | `NONFIL` | T-function 12 returns 0 for the origin and the unit number. The version byte stays 14H |
@@ -58,6 +60,32 @@ They are still needed with the `.REL` files of 1986. In the `.PAR` files in
 `Min-Ez/` they are comments now, for packages from `build/build-dist.sh`.
 
 The last state that is all 1.43 has the tag `v1.43-last`.
+
+### Command line editing
+
+`FANLED` takes the place of `INPLN` in all packages but `STDSLMIN` (and
+`STDLOADR`, which has neither). It works at the prompt and in every program that
+reads a line with C-function 10, with the keys of S. Kluger's FANLED 1.40 (1985)
+and the cursor keys of ANSI terminals. It is the FANLED of TurboDOS86.
+
+| Key | Does |
+|---|---|
+| `^R`, up | last command line, only while the line is empty |
+| `^B` `^F`, left, right | one character back or forward |
+| `^A` `^E`, Home, End | beginning or end of the line |
+| `^H`, Backspace, `^D`, Del | delete the character before or at the cursor |
+| `^K`, `^X`, `^U` | kill from the cursor to the end, from the beginning to the cursor, or the whole line |
+| `^Y` | insert what was killed last |
+| `^Q` | insert the next key as it is |
+
+The keys can be patched in the `.PAR` file, for example `FANRC = 17` (all symbols
+are in `FANLED.MAC`). It is 393 bytes larger than `INPLN` and allocates 512 bytes
+at the first prompt. In a banked system that comes out of bank 0; in a system
+without banks, programs have 905 bytes less. To go back, write `INPLN` for
+`FANLED` in the list in `pkg/` and build the package again. A system has only one
+of the two.
+
+The disk image in `images/` was made before `FANLED` and still has `INPLN`.
 
 ## Build the distribution
 
@@ -79,7 +107,7 @@ of each file). `cmds/build.sh OUTDIR` builds them. It needs `M80.COM` and
 
 `build/verify.sh [OUTDIR]` assembles every module and compares it with the
 shipped 1.43 object of the same name. It prints one line per module, and the
-differences of the four modules that 1.44 changes on purpose, which are listed
+differences of the modules that 1.44 changes on purpose, which are listed
 in `build/changed-1.44.txt`. It takes about 10 seconds and needs files that are
 not in this repository:
 
