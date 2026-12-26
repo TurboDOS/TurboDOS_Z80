@@ -12,6 +12,7 @@ HDWNIT::
 	CALL	RTCNIT##		; MADL=1 IVT, BCD RTC, Timer 1 60 Hz
 	CALL	CONINA##		; UART0 console (A); needs the IVT of RTCNIT
 	CALL	DSKINA##		; initialize MDRIVE (parallel MRAM, A)
+	CALL	DSKINB##		; RAM, ROM and serial flash disks (DSKAUX, B)
 	CALL	CKTINA##		; initialize UART1 network link (Phase 3)
 	RET
 

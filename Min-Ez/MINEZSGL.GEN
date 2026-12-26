@@ -9,5 +9,6 @@ RTCEZ		; Timer 1 60 Hz + BCD RTC
 PATCH		; Patch area for 1.43 OPNFIL fix
 CONEZ		; UART0 console driver (115200 8N1 RTS/CTS)
 DSKMRM		; MDRIVE 2 MB parallel MRAM (D00000H..EFFFFFH)
+DSKAUX		; CP/M's other disks: RAM, ROM, serial flash (after DSKMRM)
 ;
 ;	*** END OF GEN FILE ***
