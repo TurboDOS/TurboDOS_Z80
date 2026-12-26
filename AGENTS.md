@@ -178,7 +178,7 @@ disagree, tell John before you pick one.
 | `build/changed-1.44.txt` | the modules that differ from 1.43 on purpose |
 | `cmds/` | DATE and DIR sources, `cmds/build.sh OUTDIR` |
 | `Min-Ez/` | Min-eZ drivers (`.MAC`, CRLF), `.GEN`/`.PAR` for TDSGL, TDBPI and the loader TDLOAD; its README has the memory map, the drives and the differences from the guide |
-| `Agon/` | AgonLight2 (eZ80F92, MOS) drivers (`.MAC`, CRLF), `.GEN`/`.PAR` for AGSGL, AGNET (serial), AGETH (Ethernet) and the loader AGLOAD, `build.sh`, `test/gate.py`; see its README |
+| `Agon/` | AgonLight2 (eZ80F92, MOS) drivers (`.MAC`, CRLF), `.GEN`/`.PAR` for AGSGL, AGNET (serial), AGETH (Ethernet; AGATT is the same with ATTACH) and the loader AGLOAD, `build.sh`, `test/gate.py`; see its README |
 | `images/` | the bootable 1.44 SIMH release image (zip) |
 
 ## Build and test
