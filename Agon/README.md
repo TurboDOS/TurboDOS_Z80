@@ -5,8 +5,8 @@ programs, the CP/M disk images on the SD card, a RAM disk, and in `AGNET` the
 drives of a Linux server ([tdfsd](https://github.com/TurboDOS/tdfsd)) over a
 serial line.
 
-**State:** `AGSGL` runs on an AgonLight2 (John, 2026-12-26). `AGNET` is tested in
-the Agon emulator (MOS 3.0.2) only, not yet with a cable on the board.
+**State:** `AGSGL` and `AGNET` run on an AgonLight2, `AGNET` with a USB serial
+cable to `tdfsd` (John, 2026-12-26).
 
 ## Install and start
 
@@ -71,7 +71,8 @@ tty = /dev/serial/by-id/usb-... 115200
 0x0102`, `local_node = 0x0301`): its serial lines are network circuit 3, and
 `FWDTBL` sends the messages for circuit 1 there. For a cable straight to the
 controller (node `0101h`, circuit 1), use `CKTAST = (0100),CKTDRA`, leave out the
-`FWDTBL` line and give `O:` and `P:` drives of `0101h`. A wrong setting gives "Network error" at once, without a message to `tdfsd`.
+`FWDTBL` line and give `O:` and `P:` drives of `0101h`. A wrong setting gives
+"Network error" at once, without a message to `tdfsd`.
 
 `tdfsd` gives the Agon its node number. `CKTBRG` in `AGNET.PAR` sets another
 speed; only 115200 is tested.
