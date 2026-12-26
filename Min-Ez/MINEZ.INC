@@ -36,6 +36,24 @@ DEBUG   EQU     FALSE
 ; Must equal EXT_RAM# of the board's BIOS, which places the SRAM at cold boot:
 ;   20H = BIOS from the V0.4 beta on, so all V1.x;  04H = betas V0.9 to V0.5
 EXT_RAM EQU     20H             ; MBASE / upper byte of external SRAM (200000H)
+;
+; Hand-over from TDLOAD: NITLDR puts the values of CP/M's RAM disk (A:) here in
+; bank 0, from the disk parameter block of the BIOS; DSKAUX uses them.
+CPMDPB  EQU     50H             ; "TD", BSH, DSM (2 bytes), DRM (2 bytes)
+;
+; Interrupt vector table: 512 bytes on a 512-byte boundary. It is not in bank 0
+; but in RAM that only CP/M's BIOS uses, 210600H, which the 24-bit addresses of
+; the vectors allow. 210000H holds the BIOS's restart marker (without it the BIOS
+; clears all RAM at a reset), and the work area of DSKAUX starts at 210800H.
+IVTU    EQU     EXT_RAM+1
+IVTPAG  EQU     06H
+;
+; Chip selects 0 and 1: the BIOS sets them to the external RAM chips it finds
+CS0UBR  EQU     0A9H            ; upper bound (address bits 23-16)
+CS0CTL  EQU     0AAH            ; bit 3 = enabled
+CS1LBR  EQU     0ABH            ; lower bound
+CS1UBR  EQU     0ACH
+CS1CTL  EQU     0ADH
 EXT_LO  EQU     0000H           ; Low 16 bits of external SRAM base
 
 MRAM_U  EQU     0D0H            ; Upper byte of MRAM_BASE (0D00000H)
@@ -405,6 +423,28 @@ IFB     <VALU>
 ELSE
         DB      VALU
 ENDIF
+        ENDM
+;
+; RAMTOP: A = address bits 23-16 of the last 64 KB of external RAM. It holds the
+; program bank of a banked system. Uses L.
+RAMTOP  MACRO
+        LOCAL   RT1,RT2
+        IN0     A,(CS0CTL)
+        AND     8
+        LD      A,EXT_RAM-1
+        JR      Z,RT1
+        IN0     A,(CS0UBR)
+RT1:    LD      L,A
+        IN0     A,(CS1CTL)      ; second chip, if it follows the first
+        AND     8
+        JR      Z,RT2
+        IN0     A,(CS1LBR)
+        DEC     A
+        CP      L
+        JR      NZ,RT2
+        IN0     A,(CS1UBR)
+        LD      L,A
+RT2:    LD      A,L
         ENDM
 
 .LIST

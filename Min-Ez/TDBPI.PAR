@@ -1,0 +1,43 @@
+;==========================================================================
+;	TDBPI.SYS: MIN-EZ BANKED + NETWORK OVER UART1
+;==========================================================================
+;
+; Build: GEN TDBPI.SYS ;KE000;UF8D0
+;
+SRHDRV = 0FF		; Search system disk (the one it was loaded from) for commands
+LDCOLD = 0		; Disable cold-start autoload
+LDWARM = 0		; Disable warm-start autoload
+ATNCHR = 01E		; Attention = ^^ (CTRL-SHIFT-6)
+CLPCHR = 03E		; Command prompt = ">"
+AUTUSR = 080		; Autologon privileged user 0
+;
+;	Network: 1 circuit via CKTU1 (UART1 460800 8N1 -> tdfsd member 0102h on
+;	circuit 3, which forwards to the tdfsd 0101h on circuit 1)
+NMBCKT = 1
+CKTAST = (0329),CKTDRA	; Min-eZ node 0329h (overridden by HELNOD)
+DEFDID = (0101)		; Default master: tdfsd (node 0101h)
+FWDTBL = 01,03,0FF	; Circuit 1 is reached over circuit 3
+;
+;	A:, B:, C:, M:, O:, P: as in CP/M
+DSKAST = 00,DSKDRB,01,DSKDRB,00,DSKDRC	; A: RAM disk, B: ROM disk, C: SD card
+DSKAST+09 = 80,(0101),81,(0101),82,(0101),83,(0101) ; D:-G: = A:-D: of 0101h
+DSKAST+15 = 80,(0102),81,(0102)	; H:, I: = A:, B: of 0102h
+DSKAST+1B = 01,DSKDRC,02,DSKDRC,03,DSKDRC ; J:, K:, L: = SD card, hd1k slices 0-2
+DSKAST+24 = 00,DSKDRA,04,DSKDRC	; M: parallel MRAM; N: = SD card, hd1k slice 3
+DSKAST+2A = 03,DSKDRB,02,DSKDRB	; O:, P: serial flash
+;
+MEMRES = (0100)		; 256 B safety margin
+NMBUFS = 2		; 2 local disk buffers
+BUFSIZ = 2		; 512-byte buffer (not smaller: SD card sectors)
+NMBMBS = 4		; 4 message buffers for tdfsd
+;
+;==================================================
+;	TurboDOS 1.43 Patch for Z80 (20-JAN-87)
+;==================================================
+;  TurboDOS 1.44 has this correction in its FILMGR and must not be
+;  patched. Remove the ";" of the next two lines only for the
+;  STDxxxx.REL files of 1.43:
+;OPNFIL+3D = PATCH
+;PATCH     = 0CD,CKSPFN,03E,000,0C2,OCECOM,033,033,0C3,OPNFIL+48
+;
+;	*** END OF PAR FILE ***

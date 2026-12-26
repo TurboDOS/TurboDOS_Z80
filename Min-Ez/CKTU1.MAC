@@ -703,12 +703,15 @@ SN.N:	INC	HL
 	LD	(NODEOK),A
 	RET
 ;
-;	TIMERS: HELLO until answered, PING after silence, peer loss
+;	TIMERS: HELLO until answered and until we have a node, PING after silence, peer loss
 ;
 TIMERS:	LD	A,(PEERUP)
 	OR	A
+	JR	Z,TM.HI
+	LD	A,(NODEOK)		; the HELLO that gives us our node may
+	OR	A			; get lost: ask until we have it
 	JR	NZ,TM.UP
-	LD	DE,(HELLOT)
+TM.HI:	LD	DE,(HELLOT)
 	LD	BC,THELLO
 	CALL	ELAPSD
 	RET	C

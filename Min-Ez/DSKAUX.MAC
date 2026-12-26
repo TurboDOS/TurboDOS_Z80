@@ -1,0 +1,1269 @@
+	TITLE	TurboDOS Disk Driver for the Min-eZ's other CP/M disks
+	SUBTTL	RAM disk, ROM disk and two serial flash disks
+;
+;	DSKAUX.MAC
+;	TurboDOS Z80 Disk Driver (DSKDR@) for the disks that the board's CP/M
+;	BIOS V1.4 offers besides the parallel MRAM (DSKMRM)
+;
+;	Unit  CP/M  Disk
+;	 0     A:   RAM disk in external SRAM (contents are lost at power-off)
+;	 1     B:   ROM disk, 224 KB of the internal flash at 008000H, read-only
+;	 2     P:   serial flash: lower 4 MB of both chips, or all of a single one
+;	 3     O:   serial flash: upper 4 MB of both chips
+;
+;	All use the CP/M disk layouts, so both systems can use the same files.
+;
+;	RAM disk: the same one as CP/M's, with any RAM size. It ends where the
+;	RAM ends, and BIOS V1.4 places its start above its disk buffers, whose
+;	size depends on the serial flash chips. TDLOAD asks the BIOS for the
+;	disk's parameters and leaves them at CPMDPB (see NITLDR.MAC). Without
+;	them, units 0, 2 and 3 are not ready. The last 64 KB of the RAM hold the
+;	programs of a banked system, so the disk is that much smaller here. If
+;	a file is in this part already, the disk is not ready.
+;
+;	ROM disk: TurboDOS writes a label and an allocation map to the directory
+;	of a disk that has none. Directory writes go to a copy in RAM; the flash
+;	never changes. Writing file data gives a disk error.
+;
+;	Serial flash: two SST26VF064B side by side, wired to port A (data) and
+;	PC5/PC6 (chip enable / clock). They must be in SQI mode and unlocked,
+;	as the BIOS leaves them. A 4 KB sector is erased in both chips at once,
+;	so 8 KB is the smallest unit that can be rewritten; it equals one CP/M
+;	allocation block. If only the first chip answers, the disk P: is on that
+;	chip alone, 4 bits wide, as in CP/M; a block is then two 4 KB sectors.
+;	Writes collect in three 8 KB buffers. A buffer is
+;	written when another block needs it, or SFDLY ticks after the last write
+;	(poll routine). Each write is read back and compared.
+;
+	.Z80
+	INCLUDE	MINEZ.INC
+;
+	NAME	('DSKAUX')
+;
+PADR	EQU	96H			; port A data: serial flash data, both chips
+PADDR	EQU	97H			; port A direction: 0FFH = input
+PCDR	EQU	9EH			; port C data: serial flash control
+SFCEN	EQU	20H			; PC5: chip enable, active low
+SFCLK	EQU	40H			; PC6: clock
+;
+NBUF	EQU	3			; number of 8 KB buffers
+BVALID	EQU	80H			; buffer state: same as the flash
+BDIRTY	EQU	0FFH			; buffer state: must be written; 0 = free
+;
+	DSEG
+;
+;	Patch points (addresses are the upper 16 bits of 24-bit addresses)
+;
+BUFBAS::DW	2108H			; 26 KB work area: ROM directory, buffers (the
+					; BIOS's restart marker is at 210000H)
+SFDLY::	DW	30			; ticks from last write to writing the flash
+;
+;	Disk specification tables
+;
+DSTRAM:	DB	80H			; fixed; + 4, 5, 6 for 2, 4, 8 KB blocks
+RAMBLK:	DW	0			; blocks on the RAM disk
+RAMDIR:	DB	1			; directory blocks
+	DB	0			; 128-byte sectors
+	DW	128			; sectors per track (16 KB)
+RAMTRK:	DW	0			; tracks
+	DW	0			; reserved tracks
+DSTROM:	DB	84H			; fixed, 2 KB blocks
+	DW	112
+	DB	1
+	DB	0
+	DW	128
+	DW	14
+	DW	0
+DSTSF:	DB	86H			; fixed, 8 KB blocks
+	DW	1024
+	DB	3
+	DB	0
+	DW	128
+	DW	512
+	DW	0
+;
+MXSPH:	DW	1			; one request at a time
+	DW	MXSPH+2
+	DW	MXSPH+2
+ACTIVE:	DB	0			; 0FFH = a request is being served
+OKTAB:	DB	0,0FFH,0,0		; 0FFH = unit usable
+SFWIDE:	DB	0			; 0FFH = two serial flash chips, 0 = one
+RAMBAS:	DW	0			; start of the RAM disk
+RAMBSH:	DB	0			; records per block = 2 ** RAMBSH
+RAMBIG:	DB	0			; 0FFH = its block numbers have 16 bits
+;
+UNIT:	DB	0			; the current request
+WRFLG:	DB	0			; 0 = read, 1 = write
+REC:	DW	0			; 128-byte record on the disk
+DMA:	DW	0			; its memory address
+CNT:	DB	0			; records left
+;
+SRC24:	DB	0,0,0			; parameters of the ADL=1 routines
+DST24:	DB	0,0,0
+LEN24:	DB	0,0,0
+RESULT:	DB	0
+;
+BSTAT:	DS	NBUF			; buffer states
+BBLK:	DS	NBUF*2			; blocks in them, 0-2047
+BAGE:	DS	NBUF			; requests since last use
+CURBUF:	DB	0			; buffer found or being written
+CURBLK:	DW	0			; block wanted
+SFADR:	DB	0,0,0			; chip address: low, middle, high
+SFPTR:	DW	0			; upper 16 bits of a memory address
+PAGES:	DB	0
+TRIES:	DB	0
+LASTW:	DW	0			; tick of the last write to a buffer
+YLDOK:	DB	0			; 0FFH = waiting may dispatch
+;
+;------------------------------------------------------------------------------
+;  Cold start
+;------------------------------------------------------------------------------
+	COMMON	/?INIT?/
+;
+DSKIN@::
+	XOR	A			; copy the ROM disk's directory to RAM
+	LD	(SRC24),A
+	LD	(DST24),A
+	LD	(LEN24),A
+	LD	(LEN24+2),A
+	LD	HL,0080H
+	LD	(SRC24+1),HL
+	LD	HL,(BUFBAS)
+	LD	(DST24+1),HL
+	LD	A,8			; 2 KB
+	LD	(LEN24+1),A
+	CALL	MOVE24
+	CALL	RAMSET			; RAM disk as CP/M has it
+	LD	A,(RAMCHK)
+	OR	A
+	JP	Z,IN.END		; unknown: no RAM and serial flash disks
+	LD	B,A
+	XOR	A
+	CALL	DIRCHK
+	LD	A,(BIOSSF)
+	OR	A
+	JR	Z,IN.END		; no room for the buffers
+	LD	B,8			; a chip may answer only at a second try
+IN.SF:	PUSH	BC
+	XOR	A			; read the ID of the chips, with the data
+	LD	(IDERR),A		; lines left low and high before it: a chip
+	LD	D,A			; that does not answer cannot pass both
+	CALL	SFID
+	LD	D,0FFH
+	CALL	SFID
+	POP	BC
+	LD	A,(IDERR)		; as many chips as the BIOS found?
+	LD	E,A
+	AND	0FH
+	JR	NZ,IN.SFN
+	LD	A,E
+	CP	1			; carry = two chips
+	LD	A,1
+	ADC	A,0
+	LD	HL,BIOSSF
+	CP	(HL)
+	JR	Z,IN.SF0
+IN.SFN:	DJNZ	IN.SF
+	JR	IN.END
+IN.SF0:	DEC	A
+	LD	A,2
+	JR	Z,IN.SF1		; only one: only unit 2
+	LD	A,0FFH
+	LD	(SFWIDE),A
+	LD	A,3
+	LD	B,192			; 768 directory entries
+	CALL	DIRCHK
+	LD	A,2
+IN.SF1:	LD	B,192
+	CALL	DIRCHK
+IN.END:	LD	DE,POLND
+	CALL	LNKPOL##
+	RET
+;
+;	RAMSET: set up the RAM disk from the values that TDLOAD left at CPMDPB.
+;	RAMCHK stays 0 if there are none, or if they are not possible.
+;
+RAMSET:	LD	HL,(CPMDPB)
+	LD	DE,4454H		; "TD"
+	OR	A
+	SBC	HL,DE
+	RET	NZ
+	LD	A,(CPMDPB+2)		; blocks of 2, 4 or 8 KB?
+	LD	(RAMBSH),A
+	LD	C,A
+	SUB	4
+	CP	3
+	RET	NC
+	LD	A,C
+	OR	80H
+	LD	(DSTRAM),A
+	LD	HL,(CPMDPB+3)		; blocks in CP/M
+	LD	A,H
+	OR	A
+	JR	Z,RS.8
+	LD	A,0FFH
+	LD	(RAMBIG),A
+RS.8:	INC	HL
+	PUSH	HL
+	LD	B,C			; their size in units of 256 bytes
+	DEC	B
+RS.SZ:	ADD	HL,HL
+	DJNZ	RS.SZ
+	EX	DE,HL
+	RAMTOP				; start = end of the RAM - size
+	LD	H,A
+	INC	H
+	LD	L,0
+	OR	A
+	SBC	HL,DE
+	LD	(RAMBAS),HL
+	POP	DE
+	LD	A,H			; it is 213A63H + 3 buffers of 0, 4 or 8 KB,
+	CP	21H			; rounded up to a block
+	RET	NZ
+	LD	A,L
+	CP	3BH
+	RET	C
+	LD	B,0
+	CP	6BH
+	JR	C,RS.SF
+	INC	B
+	CP	9BH
+	JR	C,RS.SF
+	INC	B
+RS.SF:	LD	A,B
+	LD	(BIOSSF),A
+	LD	HL,512			; blocks in the last 64 KB
+	LD	B,C
+RS.TP:	SRL	H
+	RR	L
+	DJNZ	RS.TP
+	EX	DE,HL
+	SBC	HL,DE			; carry is clear
+	LD	(RAMBLK),HL
+	LD	B,C			; tracks = records / 128, rounded up
+RS.TR:	ADD	HL,HL
+	DJNZ	RS.TR
+	LD	DE,127
+	ADD	HL,DE
+	ADD	HL,HL
+	LD	L,H
+	LD	H,0
+	LD	(RAMTRK),HL
+	LD	HL,(CPMDPB+5)		; directory records = entries / 4
+	INC	HL
+	SRL	H
+	RR	L
+	SRL	H
+	RR	L
+	LD	A,L
+	LD	(RAMCHK),A
+	LD	B,C			; directory blocks
+RS.DR:	SRL	H
+	RR	L
+	DJNZ	RS.DR
+	LD	A,L
+	LD	(RAMDIR),A
+	RET
+;
+;	DIRCHK: unit A becomes usable if its first B records look like a CP/M
+;	directory. This keeps an unformatted disk, or one that was formatted in
+;	another layout, from being used (and written).
+;
+DIRCHK:	LD	(UNIT),A
+	LD	A,B
+	LD	(CHKCNT),A
+	XOR	A
+	LD	(WRFLG),A
+	LD	HL,0
+	LD	(REC),HL
+	LD	HL,SECBUF
+	LD	(DMA),HL
+DC.LP:	LD	A,(UNIT)
+	OR	A
+	JR	NZ,DC.SF
+	CALL	RAMXFR
+	JR	DC.TST
+DC.SF:	CALL	SFXFR
+DC.TST:	LD	HL,SECBUF
+	LD	DE,32
+	LD	B,4
+DC.ENT:	LD	A,(HL)			; user 0-31 or a free entry
+	CP	0E5H
+	JR	Z,DC.OK
+	CP	20H
+	RET	NC
+	LD	A,(UNIT)
+	OR	A
+	CALL	Z,DCBLK			; RAM disk: are its blocks there?
+	RET	C
+DC.OK:	ADD	HL,DE
+	DJNZ	DC.ENT
+	LD	HL,(REC)
+	INC	HL
+	LD	(REC),HL
+	LD	HL,CHKCNT
+	DEC	(HL)
+	JR	NZ,DC.LP
+	LD	A,(UNIT)
+	LD	HL,OKTAB
+	CALL	ADDHLA
+	LD	(HL),0FFH
+	RET
+;
+;	DCBLK: carry if the directory entry at HL has a block beyond the end
+;	of the RAM disk. Skips TurboDOS's label and map (no name).
+;
+DCBLK:	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	INC	HL
+	LD	A,(HL)
+	AND	7FH
+	CP	21H
+	JR	C,DB.OK
+	LD	BC,15
+	ADD	HL,BC
+	LD	DE,(RAMBLK)
+	LD	B,16
+DB.LP:	LD	C,(HL)			; block number, low byte
+	INC	HL
+	LD	A,(RAMBIG)
+	OR	A
+	JR	Z,DB.CMP
+	LD	A,(HL)			; high byte
+	INC	HL
+	DEC	B
+DB.CMP:	PUSH	HL
+	LD	H,A
+	LD	L,C
+	OR	A
+	SBC	HL,DE
+	POP	HL
+	JR	NC,DB.BAD
+	DJNZ	DB.LP
+DB.OK:	OR	A
+	JR	DB.X
+DB.BAD:	SCF
+DB.X:	POP	BC
+	POP	DE
+	POP	HL
+	RET
+;
+;	SFID: read the JEDEC ID in SQI mode; add the wrong bits to IDERR
+;
+SFID:	LD	A,0AFH
+	CALL	SFBEG
+	OUT0	(PADR),D
+	LD	E,2			; one dummy byte
+	CALL	SFTURN
+	LD	HL,IDTAB
+	LD	DE,(IDERR)
+	LD	B,6
+ID.LP:	IN0	A,(PADR)
+	XOR	(HL)
+	OR	E
+	LD	E,A
+	INC	HL
+	CALL	SFCK
+	DJNZ	ID.LP
+	LD	A,E
+	LD	(IDERR),A
+	JP	SFEND
+IDTAB:	DB	0BBH,0FFH,22H,66H,44H,33H ; BFH 26H 43H from both, by nibbles
+;
+;	Data that only the initialization needs
+;
+RAMCHK:	DB	0			; records in its directory
+BIOSSF:	DB	0			; serial flash chips the BIOS found: 0-2
+CHKCNT:	DB	0			; records left to check
+IDERR:	DB	0			; wrong ID bits: 0-3 first chip, 4-7 second
+SECBUF:	DS	128
+;
+;------------------------------------------------------------------------------
+;  Driver entry: IX = PDR packet. Preserves IX, IY.
+;------------------------------------------------------------------------------
+	CSEG
+;
+DSKDR@::
+	LD	HL,MXSPH
+	CALL	WAIT##
+	LD	A,0FFH
+	LD	(ACTIVE),A
+	LD	(YLDOK),A
+	CALL	REQUST
+	PUSH	AF
+	XOR	A
+	LD	(ACTIVE),A
+	LD	HL,MXSPH
+	CALL	SIGNAL##
+	POP	AF
+	RET
+;
+REQUST:	LD	A,(IX+PDRDRV)
+	LD	(UNIT),A
+	LD	A,(IX+PDRFCN)
+	CP	2
+	JR	C,RDWR			; 0 = read, 1 = write
+	JR	Z,GETDST
+	CP	3
+	JR	Z,READY
+FAIL:	LD	A,0FFH			; formatting is left to CP/M's @FMT
+	RET
+;
+;	READY: A = 0FFH if the unit can be used, else 0
+;
+READY:	LD	A,(UNIT)
+	CP	4
+	JR	NC,RY.NO
+	LD	HL,OKTAB
+	CALL	ADDHLA
+	LD	A,(HL)
+	RET
+RY.NO:	XOR	A
+	RET
+;
+GETDST:	CALL	READY
+	OR	A
+	RET	Z
+	CALL	DSTPTR
+	LD	(IX+PDRDST),L
+	LD	(IX+PDRDST+1),H
+	LD	A,0FFH
+	RET
+;
+DSTPTR:	LD	A,(UNIT)		; HL = DST of the unit
+	LD	HL,DSTRAM
+	OR	A
+	RET	Z
+	LD	HL,DSTROM
+	DEC	A
+	RET	Z
+	LD	HL,DSTSF
+	RET
+;
+;	Read or write, one 128-byte record at a time
+;
+RDWR:	LD	(WRFLG),A
+	CALL	READY
+	OR	A
+	JR	Z,FAIL
+	LD	A,(IX+PDRSEC+1)		; sector 0-127
+	OR	A
+	JR	NZ,FAIL
+	LD	A,(IX+PDRSEC)
+	CP	128
+	JR	NC,FAIL
+	ADD	A,A
+	LD	E,A
+	CALL	DSTPTR			; track below the number of tracks?
+	LD	BC,7
+	ADD	HL,BC
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	L,(IX+PDRTRK)
+	LD	H,(IX+PDRTRK+1)
+	PUSH	HL
+	OR	A
+	SBC	HL,BC
+	POP	HL
+	JR	NC,FAIL
+	LD	D,L			; D,E = track * 256 + sector * 2
+	LD	A,H			; record = (H,D,E) / 2
+	RRA
+	RR	D
+	RR	E
+	LD	(REC),DE
+	LD	L,(IX+PDRDMA)
+	LD	H,(IX+PDRDMA+1)
+	LD	(DMA),HL
+	LD	A,(IX+PDRSC)
+	LD	(CNT),A
+RW.LP:	LD	A,(CNT)
+	OR	A
+	RET	Z			; all done: A = 0
+	DEC	A
+	LD	(CNT),A
+	LD	A,(UNIT)
+	OR	A
+	JR	Z,RW.RAM
+	DEC	A
+	JR	Z,RW.ROM
+	CALL	SFXFR
+	JR	RW.NX
+RW.RAM:	LD	DE,(RAMBLK)		; beyond the last block?
+	LD	A,(RAMBSH)
+	LD	B,A
+RW.R1:	SLA	E			; blocks * records per block
+	RL	D
+	DJNZ	RW.R1
+	LD	HL,(REC)
+	OR	A
+	SBC	HL,DE
+	JP	NC,FAIL
+	CALL	RAMXFR
+	XOR	A
+	JR	RW.NX
+RW.ROM:	CALL	ROMXFR
+RW.NX:	OR	A
+	RET	NZ
+	LD	HL,(REC)
+	INC	HL
+	LD	(REC),HL
+	LD	HL,(DMA)
+	LD	DE,128
+	ADD	HL,DE
+	LD	(DMA),HL
+	JR	RW.LP
+;
+;	OFFSET: A,H,L = REC * 128 with A = low byte, HL = upper 16 bits
+;
+OFFSET:	LD	HL,(REC)
+	SRL	H
+	RR	L
+	LD	A,0
+	RRA
+	RET
+;
+RAMXFR:	CALL	OFFSET
+	LD	DE,(RAMBAS)
+	ADD	HL,DE
+	JR	XFER
+;
+ROMXFR:	CALL	OFFSET
+	PUSH	AF
+	LD	A,H			; the first 2 KB are the directory
+	OR	A
+	JR	NZ,RX.DAT
+	LD	A,L
+	CP	8
+	JR	NC,RX.DAT
+	POP	AF
+	LD	DE,(BUFBAS)
+	ADD	HL,DE
+	CALL	XFER
+	XOR	A
+	RET
+RX.DAT:	POP	AF
+	LD	DE,0080H		; flash 008000H
+	ADD	HL,DE
+	LD	B,A
+	LD	A,(WRFLG)
+	OR	A
+	LD	A,B
+	JP	NZ,FAIL			; read-only
+	CALL	XFER
+	XOR	A
+	RET
+;
+;	XFER: move the record between DMA and the 24-bit address (HL,A)
+;
+XFER:	LD	(SRC24),A
+	LD	(SRC24+1),HL
+	LD	HL,(DMA)
+	LD	(DST24),HL
+	LD_A_MB
+	LD	(DST24+2),A
+	LD	HL,128
+	LD	(LEN24),HL
+	XOR	A
+	LD	(LEN24+2),A
+	LD	A,(WRFLG)
+	OR	A
+	JR	Z,MOVE24
+	LD	HL,SRC24		; a write: exchange the addresses
+	LD	DE,DST24
+	LD	B,3
+XF.SW:	LD	C,(HL)
+	LD	A,(DE)
+	LD	(HL),A
+	LD	A,C
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	XF.SW
+;
+;------------------------------------------------------------------------------
+;  ADL=1 routines. Each runs with interrupts off, for at most 0.3 ms with
+;  the serial flash.
+;------------------------------------------------------------------------------
+;
+;	MOVE24: copy LEN24 bytes from SRC24 to DST24, lowest address first
+;
+MOVE24:	CALL	TSTIFF##
+	PUSH	AF
+	DI
+	JP_LIL	MV.ADL
+MV.ADL:	DB	2AH			; LD HL,(SRC24)
+	DW	SRC24
+	DB	EXT_RAM
+	DB	0EDH,5BH		; LD DE,(DST24)
+	DW	DST24
+	DB	EXT_RAM
+	DB	0EDH,4BH		; LD BC,(LEN24)
+	DW	LEN24
+	DB	EXT_RAM
+	LDIR_L
+	JP_SIS	ADLX
+ADLX:	POP	AF
+	RET	C
+	EI
+	RET
+;
+;	SFGET: read B*2 bytes (0 = 512) from the chips to SRC24
+;	SFCMP: compare them with memory instead; RESULT = 0 if equal
+;	SFPUT: write B*2 bytes from SRC24 to the chips
+;	Entry: C = control port with clock low and chips enabled
+;	With one chip: B bytes (0 = 256), each as two nibbles
+;
+SFGET:	LD	A,(SFWIDE)
+	LD	E,A
+	LD	A,C
+	OR	SFCLK
+	LD	D,A			; D = the same with clock high
+	CALL	TSTIFF##
+	PUSH	AF
+	DI
+	JP_LIL	GT.ADL
+GT.ADL:	DB	2AH			; LD HL,(SRC24)
+	DW	SRC24
+	DB	EXT_RAM
+	LD	A,E
+	OR	A
+	JR	Z,GT.NIB
+GT.LP:	IN0	A,(PADR)
+	LD	(HL),A
+	INC	HL
+	OUT0	(PCDR),D
+	OUT0	(PCDR),C
+	IN0	A,(PADR)
+	LD	(HL),A
+	INC	HL
+	OUT0	(PCDR),D
+	OUT0	(PCDR),C
+	DJNZ	GT.LP
+	JP_SIS	ADLX
+GT.NIB:	IN0	A,(PADR)
+	RLCA
+	RLCA
+	RLCA
+	RLCA
+	AND	0F0H
+	LD	E,A
+	OUT0	(PCDR),D
+	OUT0	(PCDR),C
+	IN0	A,(PADR)
+	AND	0FH
+	OR	E
+	LD	(HL),A
+	INC	HL
+	OUT0	(PCDR),D
+	OUT0	(PCDR),C
+	DJNZ	GT.NIB
+	JP_SIS	ADLX
+;
+SFCMP:	LD	A,(SFWIDE)
+	LD	L,A
+	LD	A,C
+	OR	SFCLK
+	LD	D,A
+	LD	E,0			; collects differences
+	CALL	TSTIFF##
+	PUSH	AF
+	DI
+	JP_LIL	CM.ADL
+CM.ADL:	LD	A,L
+	OR	A
+	DB	2AH			; LD HL,(SRC24)
+	DW	SRC24
+	DB	EXT_RAM
+	JR	Z,CM.NIB
+CM.LP:	IN0	A,(PADR)
+	XOR	(HL)
+	OR	E
+	LD	E,A
+	INC	HL
+	OUT0	(PCDR),D
+	OUT0	(PCDR),C
+	IN0	A,(PADR)
+	XOR	(HL)
+	OR	E
+	LD	E,A
+	INC	HL
+	OUT0	(PCDR),D
+	OUT0	(PCDR),C
+	DJNZ	CM.LP
+	JP_SIS	CM.X
+CM.NIB:	IN0	A,(PADR)
+	RLCA
+	RLCA
+	RLCA
+	RLCA
+	XOR	(HL)
+	AND	0F0H
+	OR	E
+	LD	E,A
+	OUT0	(PCDR),D
+	OUT0	(PCDR),C
+	IN0	A,(PADR)
+	XOR	(HL)
+	AND	0FH
+	OR	E
+	LD	E,A
+	INC	HL
+	OUT0	(PCDR),D
+	OUT0	(PCDR),C
+	DJNZ	CM.NIB
+	JP_SIS	CM.X
+CM.X:	LD	A,E
+	LD	(RESULT),A
+	JP	ADLX
+;
+SFPUT:	LD	A,(SFWIDE)
+	LD	E,A
+	LD	A,C
+	OR	SFCLK
+	LD	D,A
+	CALL	TSTIFF##
+	PUSH	AF
+	DI
+	JP_LIL	PT.ADL
+PT.ADL:	DB	2AH			; LD HL,(SRC24)
+	DW	SRC24
+	DB	EXT_RAM
+	LD	A,E
+	OR	A
+	JR	Z,PT.NIB
+PT.LP:	LD	A,(HL)
+	INC	HL
+	OUT0	(PADR),A
+	OUT0	(PCDR),D
+	OUT0	(PCDR),C
+	LD	A,(HL)
+	INC	HL
+	OUT0	(PADR),A
+	OUT0	(PCDR),D
+	OUT0	(PCDR),C
+	DJNZ	PT.LP
+	JP_SIS	ADLX
+PT.NIB:	LD	A,(HL)
+	RRCA
+	RRCA
+	RRCA
+	RRCA
+	OUT0	(PADR),A
+	OUT0	(PCDR),D
+	OUT0	(PCDR),C
+	LD	A,(HL)
+	INC	HL
+	OUT0	(PADR),A
+	OUT0	(PCDR),D
+	OUT0	(PCDR),C
+	DJNZ	PT.NIB
+	JP_SIS	ADLX
+;
+;	BLANK: RESULT = 0 if the page at SRC24 is all 0FFH
+;
+BLANK:	LD	E,0
+	LD	B,E			; 512 bytes
+	LD	A,(SFWIDE)
+	OR	A
+	JR	NZ,BL.GO
+	LD	B,128			; 256 bytes
+BL.GO:
+	CALL	TSTIFF##
+	PUSH	AF
+	DI
+	JP_LIL	BL.ADL
+BL.ADL:	DB	2AH			; LD HL,(SRC24)
+	DW	SRC24
+	DB	EXT_RAM
+BL.LP:	LD	A,(HL)
+	INC	HL
+	CPL
+	OR	E
+	LD	E,A
+	LD	A,(HL)
+	INC	HL
+	CPL
+	OR	E
+	LD	E,A
+	DJNZ	BL.LP
+	JP_SIS	CM.X
+;
+;------------------------------------------------------------------------------
+;  Serial flash commands. Clock low between them; C = control port.
+;------------------------------------------------------------------------------
+;
+;	SFBEG: enable the chips and send command A
+;
+SFBEG:	LD	B,A
+	XOR	A
+	OUT0	(PADDR),A		; port A = output
+	IN0	A,(PCDR)
+	AND	0FFH-SFCEN-SFCLK
+	LD	C,A
+	OUT0	(PCDR),A
+	LD	A,B
+;
+;	SFBYT: send byte A to both chips, high nibble first
+;
+SFBYT:	LD	B,A
+	AND	0F0H			; the chips take bits 3-0 and 7-4
+	LD	L,A
+	RRCA
+	RRCA
+	RRCA
+	RRCA
+	OR	L
+	OUT0	(PADR),A
+	CALL	SFCK
+	LD	A,B
+	AND	0FH
+	LD	L,A
+	RLCA
+	RLCA
+	RLCA
+	RLCA
+	OR	L
+	OUT0	(PADR),A
+;
+;	SFCK: one clock pulse
+;
+SFCK:	LD	A,C
+	OR	SFCLK
+	OUT0	(PCDR),A
+	OUT0	(PCDR),C
+	RET
+;
+;	SFBEGA: enable the chips, send command A and address SFADR
+;
+SFBEGA:	CALL	SFBEG
+	LD	A,(SFADR+2)
+	CALL	SFBYT
+	LD	A,(SFADR+1)
+	CALL	SFBYT
+	LD	A,(SFADR)
+	JR	SFBYT
+;
+;	SFTURN: E dummy clocks, port A turned to input during the last one
+;
+SFTURN:	DEC	E
+	JR	Z,TU.LST
+	CALL	SFCK
+	JR	SFTURN
+TU.LST:	LD	A,C
+	OR	SFCLK
+	OUT0	(PCDR),A
+	LD	A,0FFH
+	OUT0	(PADDR),A
+	OUT0	(PCDR),C		; the chips put out the first nibbles
+	RET
+;
+;	SFEND: disable the chips
+;
+SFEND:	LD	A,C
+	OR	SFCEN
+	OUT0	(PCDR),A
+	XOR	A
+	OUT0	(PADDR),A
+	RET
+;
+;	SFRD: start reading at SFADR
+;
+SFRD:	LD	A,0BH			; high-speed read, three dummy bytes
+	CALL	SFBEGA
+	LD	E,6
+	JR	SFTURN
+;
+SFWREN:	LD	A,06H			; write enable
+	CALL	SFBEG
+	JR	SFEND
+;
+;	SFWAIT: wait until both chips are ready; carry set = they never are
+;
+SFWAIT:	LD	DE,0
+WT.LP:	PUSH	DE
+	LD	A,05H			; read status, one dummy byte
+	CALL	SFBEG
+	LD	E,2
+	CALL	SFTURN
+	CALL	SFCK			; skip the high nibbles
+	IN0	B,(PADR)
+	CALL	SFEND
+	POP	DE
+	LD	A,(SFWIDE)		; the busy bits: 11H, or 01H with one chip
+	AND	10H
+	INC	A
+	AND	B
+	RET	Z
+	DEC	DE
+	LD	A,D
+	OR	E
+	SCF
+	RET	Z
+	LD	A,(YLDOK)		; let others run, unless in the poll routine
+	OR	A
+	JR	Z,WT.LP
+	PUSH	DE
+	LD	HL,0
+	CALL	DELAY##
+	POP	DE
+	JR	WT.LP
+;
+;------------------------------------------------------------------------------
+;  Serial flash disks
+;------------------------------------------------------------------------------
+;
+;	SFXFR: read or write record REC of unit 2 or 3. A = 0 if good.
+;
+SFXFR:	LD	HL,(REC)		; block = record / 64
+	LD	B,6
+SX.DIV:	SRL	H
+	RR	L
+	DJNZ	SX.DIV
+	LD	A,(UNIT)
+	CP	3
+	JR	NZ,SX.BLK
+	SET	2,H			; unit 3: + 1024
+SX.BLK:	LD	(CURBLK),HL
+	CALL	FIND
+	JR	Z,SX.BUF
+	LD	A,(WRFLG)
+	OR	A
+	JR	Z,SX.DIR		; not in a buffer: read it from the chips
+	CALL	LOAD			; a write needs the whole block
+	RET	NZ
+SX.BUF:	CALL	TOUCH
+	CALL	BUFADR			; HL = upper 16 bits of the buffer's address
+	PUSH	HL
+	LD	A,(REC)			; + (record mod 64) * 128
+	AND	3FH
+	RRA
+	LD	E,A
+	LD	D,0
+	LD	A,D
+	RRA
+	POP	HL
+	PUSH	AF
+	ADD	HL,DE
+	POP	AF
+	CALL	XFER
+	LD	A,(WRFLG)
+	OR	A
+	RET	Z
+	CALL	STATE
+	LD	(HL),BDIRTY
+	LD	HL,(TICCNT##)
+	LD	(LASTW),HL
+	XOR	A
+	RET
+;
+SX.DIR:	LD	A,(SFWIDE)
+	OR	A
+	JR	NZ,SX.WID
+	CALL	OFFSET			; one chip: address = record * 128
+	LD	(SFADR),A
+	LD	B,128
+	JR	SX.LOW
+SX.WID:	LD	HL,(REC)		; chip address = record * 64
+	XOR	A
+	SRL	H
+	RR	L
+	RRA
+	SRL	H
+	RR	L
+	RRA
+	LD	(SFADR),A
+	LD	B,64
+	LD	A,(UNIT)
+	CP	3
+	JR	NZ,SX.LOW
+	SET	6,H			; unit 3: + 400000H
+SX.LOW:	LD	(SFADR+1),HL
+	LD	HL,(DMA)
+	LD	(SRC24),HL
+	LD_A_MB
+	LD	(SRC24+2),A
+	PUSH	BC
+	CALL	SFRD
+	POP	AF			; A = count
+	LD	B,A
+	CALL	SFGET
+	CALL	SFEND
+	XOR	A
+	RET
+;
+;	STATE: HL = state of buffer CURBUF.  BLKPTR: HL = its block number.
+;	BUFADR: HL = upper 16 bits of its address.
+;
+STATE:	LD	HL,BSTAT
+	JR	ST.IDX
+BLKPTR:	LD	HL,BBLK
+	CALL	ST.IDX
+ST.IDX:	LD	A,(CURBUF)
+ADDHLA:	ADD	A,L			; HL = HL + A
+	LD	L,A
+	RET	NC
+	INC	H
+	RET
+BUFADR:	LD	A,(CURBUF)		; BUFBAS + 2 KB + 8 KB * CURBUF
+	RRCA
+	RRCA
+	RRCA
+	ADD	A,8
+	LD	E,A
+	LD	D,0
+	LD	HL,(BUFBAS)
+	ADD	HL,DE
+	RET
+;
+;	FIND: Z and CURBUF set if a buffer holds block CURBLK
+;
+FIND:	XOR	A
+FD.LP:	LD	(CURBUF),A
+	CALL	STATE
+	LD	A,(HL)
+	OR	A
+	JR	Z,FD.NX
+	CALL	BLKPTR
+	LD	DE,(CURBLK)
+	LD	A,(HL)
+	INC	HL
+	CP	E
+	JR	NZ,FD.NX
+	LD	A,(HL)
+	CP	D
+	RET	Z
+FD.NX:	LD	A,(CURBUF)
+	INC	A
+	CP	NBUF
+	JR	C,FD.LP
+	OR	A			; NZ: none
+	RET
+;
+;	TOUCH: CURBUF becomes the most recently used buffer
+;
+TOUCH:	LD	HL,BAGE
+	LD	B,NBUF
+TC.LP:	INC	(HL)
+	JR	NZ,TC.NX
+	DEC	(HL)			; stay at 255
+TC.NX:	INC	HL
+	DJNZ	TC.LP
+	LD	HL,BAGE
+	CALL	ST.IDX
+	LD	(HL),0
+	RET
+;
+;	LOAD: put block CURBLK in the least recently used buffer. Z = good.
+;
+LOAD:	LD	HL,BAGE			; the oldest buffer, or a free one
+	LD	DE,BSTAT
+	LD	BC,NBUF*256		; C = its age so far
+	XOR	A
+	LD	(CURBUF),A
+LD.LP:	LD	A,(DE)
+	OR	A
+	JR	Z,LD.FRE
+	LD	A,(HL)
+	CP	C
+	JR	C,LD.NX
+	LD	C,A
+	LD	A,NBUF
+	SUB	B
+	LD	(CURBUF),A
+LD.NX:	INC	HL
+	INC	DE
+	DJNZ	LD.LP
+	JR	LD.OLD
+LD.FRE:	LD	A,NBUF
+	SUB	B
+	LD	(CURBUF),A
+LD.OLD:	CALL	STATE
+	LD	A,(HL)
+	CP	BDIRTY
+	JR	NZ,LD.RD
+	LD	HL,(CURBLK)
+	PUSH	HL
+	CALL	FLUSH			; write what it holds
+	POP	HL
+	LD	(CURBLK),HL
+	OR	A
+	RET	NZ			; failed: the buffer keeps its data
+LD.RD:	CALL	STATE
+	LD	(HL),0
+	CALL	BLKPTR
+	LD	DE,(CURBLK)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	CALL	BLKADR
+LD.PG:	LD	(PAGES),A
+	CALL	SFRD
+	LD	B,0
+	CALL	SFGET
+	CALL	SFEND
+	CALL	NXTPAG
+	JR	NZ,LD.PG
+	CALL	STATE
+	LD	(HL),BVALID
+	XOR	A
+	RET
+;
+;	BLKADR: SFADR = chip address of the block in CURBUF, SRC24 = the buffer,
+;	A = pages in a block
+;
+BLKADR:	CALL	BLKPTR
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	EX	DE,HL
+	ADD	HL,HL			; block * 4096
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	LD	A,(SFWIDE)
+	OR	A
+	LD	A,16			; pages of 512 bytes
+	JR	NZ,BA.WID
+	ADD	HL,HL			; one chip: block * 8192,
+	LD	A,32			; pages of 256 bytes
+BA.WID:	LD	(SFADR+1),HL
+	PUSH	AF
+	CALL	BUFADR
+	LD	(SRC24+1),HL
+	XOR	A
+	LD	(SFADR),A
+	LD	(SRC24),A
+	POP	AF
+	RET
+;
+;	NXTPAG: advance both by one page (256 bytes per chip). A = pages left, Z
+;
+NXTPAG:	LD	HL,(SFADR+1)
+	INC	HL
+	LD	(SFADR+1),HL
+	LD	HL,(SRC24+1)
+	INC	HL
+	LD	A,(SFWIDE)
+	OR	A
+	JR	Z,NP.ONE
+	INC	HL
+NP.ONE:	LD	(SRC24+1),HL
+	LD	A,(PAGES)
+	DEC	A
+	RET
+;
+;	FLUSH: write buffer CURBUF to the chips and verify it. A = 0 if good.
+;
+FLUSH:	LD	A,2
+	LD	(TRIES),A
+FL.TRY:	CALL	FLWR
+	JR	C,FL.BAD
+	CALL	STATE
+	LD	(HL),BVALID
+	XOR	A
+	RET
+FL.BAD:	LD	HL,TRIES
+	DEC	(HL)
+	JR	NZ,FL.TRY
+	LD	A,0FFH
+	RET
+;
+FLWR:	CALL	BLKADR
+	CALL	ERASE
+	RET	C
+	LD	A,(SFWIDE)
+	OR	A
+	JR	NZ,FW.PRG
+	LD	HL,SFADR+1		; one chip: also the second 4 KB
+	SET	4,(HL)
+	CALL	ERASE
+	RET	C
+FW.PRG:	CALL	BLKADR
+FW.PG:	LD	(PAGES),A
+	CALL	BLANK			; nothing to write in this page?
+	LD	A,(RESULT)
+	OR	A
+	JR	Z,FW.NX
+	CALL	SFWREN
+	LD	A,02H			; program a page
+	CALL	SFBEGA
+	LD	B,0
+	CALL	SFPUT
+	CALL	SFEND
+	CALL	SFWAIT
+	RET	C
+FW.NX:	CALL	NXTPAG
+	JR	NZ,FW.PG
+	CALL	BLKADR			; read it all back
+FW.VR:	LD	(PAGES),A
+	CALL	SFRD
+	LD	B,0
+	CALL	SFCMP
+	CALL	SFEND
+	LD	A,(RESULT)
+	OR	A
+	SCF
+	RET	NZ
+	CALL	NXTPAG
+	JR	NZ,FW.VR
+	OR	A			; carry clear = good
+	RET
+;
+;	ERASE: erase the 4 KB sector at SFADR. Carry set = timeout.
+;
+ERASE:	CALL	SFWAIT
+	RET	C
+	CALL	SFWREN
+	LD	A,20H
+	CALL	SFBEGA
+	CALL	SFEND
+	JP	SFWAIT
+;
+;	Poll routine: write one buffer when no write has come for SFDLY ticks
+;
+POLND:	DW	0,0			; poll routine linkage
+POLL:	LD	A,(ACTIVE)
+	OR	A
+	RET	NZ
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	HL,(TICCNT##)
+	LD	DE,(LASTW)
+	OR	A
+	SBC	HL,DE
+	LD	DE,(SFDLY)
+	SBC	HL,DE
+	JR	C,PO.X
+	XOR	A
+PO.LP:	LD	(CURBUF),A
+	CALL	STATE
+	LD	A,(HL)
+	CP	BDIRTY
+	JR	Z,PO.FL
+	LD	A,(CURBUF)
+	INC	A
+	CP	NBUF
+	JR	C,PO.LP
+	JR	PO.X
+PO.FL:	DEC	A			; ACTIVE = 0FEH: we never dispatch, but
+	LD	(ACTIVE),A		; be safe
+	XOR	A
+	LD	(YLDOK),A
+	CALL	FLUSH
+	OR	A
+	JR	Z,PO.OK
+	LD	HL,(TICCNT##)		; failed: try again later
+	LD	(LASTW),HL
+PO.OK:	XOR	A
+	LD	(ACTIVE),A
+PO.X:	POP	HL
+	POP	DE
+	POP	BC
+	RET
+;
+	END

@@ -1,12 +1,13 @@
 	TITLE	TurboDOS Bank-Select Driver for Min-eZ V1.xM (eZ80F91)
-	SUBTTL	MBASE (20h/21h) + 8 KB Internal GP SRAM Common (E000h-FFFFh)
+	SUBTTL	MBASE + 8 KB Internal GP SRAM Common (E000h-FFFFh)
 ;
 ;	BNKEZ.MAC
 ;	TurboDOS Z80 Bank-Select Driver (SELBNK) for Min-eZ V1.xM SBC
 ;
 ;	Memory Map:
 ;	  Bank 0 (A = 0): MBASE = 20h (20,0000h-20,DFFFh = OS bank)
-;	  Bank 1 (A = 1): MBASE = 21h (21,0000h-21,DFFFh = User TPA bank)
+;	  Bank 1 (A = 1): MBASE = last 64 KB of the external RAM (User TPA bank):
+;	                  3Fh with 2 MB (3F,0000h-3F,DFFFh); see RAMTOP in MINEZ.INC
 ;	  Common (both):  E000h-FFFFh = 8 KB internal GP SRAM
 ;	                  (RAM_ADDR_U follows MBASE; RAM_CTL = 80h)
 ;
@@ -26,6 +27,9 @@ BNKINA::
 	OUT0	(RAMADU),A
 	LD	A,80H			; GPRM_EN (80h) ONLY (ERAM_EN=0 so C000-DFFF stays ext SRAM)
 	OUT0	(RAMCTL),A
+	RAMTOP				; program bank: put it into the code, which
+	LD	(SB_BNK+1),A		; is in the external SRAM until the copy
+	LD	(BI_DST+3),A
 	JP_LIL	BI_CPY,EXT_RAM		; switch to ADL=1 to copy 8 KB
 ;
 BI_CPY:
@@ -34,9 +38,9 @@ BI_CPY:
 	LD24DE	GP_RAM,GP_U		; DE = FF,E000h
 	LD24BC	2000H,0			; BC = 8192 bytes
 	LDIR_L
-	; Mirror 20,E000h -> 21,E000h (Bank 1 shadow for atomic switch window)
+	; Mirror 20,E000h -> bank 1,E000h (Bank 1 shadow for atomic switch window)
 	LD24HL	GP_RAM,EXT_RAM		; HL = 20,E000h
-	LD24DE	GP_RAM,EXT_RAM+1	; DE = 21,E000h
+BI_DST:	LD24DE	GP_RAM,0		; DE = bank 1,E000h (patched above)
 	LD24BC	2000H,0			; BC = 8192 bytes
 	LDIR_L
 	JP_SIS	BI_Z80			; return to Z80 mode (ADL=0)
@@ -72,7 +76,7 @@ SB_E0:
 SB_B1:
 	LD	A,I			; P/V = IFF2
 	DI
-	LD	A,EXT_RAM+1		; 21h = Bank 1 (preserves P/V)
+SB_BNK:	LD	A,0			; Bank 1 (patched by BNKINA; preserves P/V)
 	JP	PE,SB_E0
 	JP_LIL	SB_AD0,EXT_RAM
 SB_RET:
@@ -84,7 +88,7 @@ SB_RET:
 	CSEG
 ;
 SB_AD0:					; ADL=1, interrupts stay disabled
-	LD_MB_A				; MBASE = 20h or 21h
+	LD_MB_A				; MBASE = 20h or bank 1
 	OUT0	(RAMADU),A		; RAM_ADDR_U = MBASE (GP SRAM at E000-FFFF)
 	JP_SIS	SB_RET
 ;

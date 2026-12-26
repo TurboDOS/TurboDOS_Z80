@@ -51,14 +51,11 @@ T1_XIT:
 	DSEG
 T1BNK:	DB	EXT_RAM			; saved MBASE on Timer 1 entry
 RTCCNT:	DB	60			; divide-by-60 tick counter -> 1 Hz
-IVTBUF:	DS	1024			; 512-byte aligned IVT buffer (in Bank 0)
 ;
 ;------------------------------------------------------------------------------
 ;  Data Segment
 ;------------------------------------------------------------------------------
 	DSEG
-;
-OSBNK:	DB	EXT_RAM			; captured MBASE of OS bank at init
 ;
 ;  Dedicated 64-byte Z80 stack for Timer 1 ISR (avoids overflowing COMSUB's
 ;  small INTSTK) and 64-byte ADL stack (SPL) for MADL=1 interrupt frames.
@@ -68,18 +65,6 @@ T1STK:	DS	64
 T1TOP	EQU	$
 ADLSTK:	DS	64
 ADLTOP	EQU	$
-;
-;  Scratchpad for BCD hardware RTC -> TurboDOS JDATE conversion
-;
-RT_SEC:	DB	0
-RT_MIN:	DB	0
-RT_HRS:	DB	0
-RT_DOM:	DB	0
-RT_MON:	DB	0
-RT_YR:	DB	0
-RT_CEN:	DB	0
-;
-MONTAB:	DW	0,31,59,90,120,151,181,212,243,273,304,334
 ;
 ;------------------------------------------------------------------------------
 ;  Code Segment
@@ -98,7 +83,7 @@ TMR1IS:
 	PUSH	DE			; SPL -= 3
 	PUSH	HL			; SPL -= 3
 	IN0	A,(T1IIR)		; clear Timer 1 EOC interrupt flag
-	LD_A_MB				; save interrupted MBASE (20h or 21h)
+	LD_A_MB				; save interrupted MBASE (20h or bank 1)
 	DB	32H			; LD (T1BNK in 20:xxxx), A in ADL=1
 	DW	T1BNK
 	DB	EXT_RAM
@@ -144,9 +129,6 @@ DUMISR:
 ;  RTCNIT:: Cold-start initialization (called by HDWNIT with interrupts off)
 ;
 RTCNIT::
-	LD_A_MB				; capture active OS MBASE (usually 20h)
-	LD	(OSBNK),A
-;
 	; 1. Initialize SPL to {EXT_RAM, ADLTOP} in ADL mode, then enable MADL=1
 	JP_LIL	RN_SPL,EXT_RAM
 ;
@@ -158,48 +140,37 @@ RN_SPL:					; running in ADL=1
 RN_Z80:					; back in Z80 mode (ADL=0)
 	STMIX				; set MADL=1 for mixed-mode interrupts
 ;
-	; 2. Locate 512-byte-aligned IVT inside IVTBUF (1024 bytes in DSEG)
-	LD	HL,IVTBUF+511
-	RES	0,H
-	LD	L,0			; HL is 512-byte aligned (L=00h, H even)
-RN_ALN:
-	PUSH	HL			; save aligned IVT base (16-bit)
-	; Fill 128 x 4-byte vectors (512 bytes) with {OSBNK, DUMISR, 00h}
-	LD	B,128
+	; 2. Fill the interrupt vector table, all 128 entries, with DUMISR
+	LD	L,0
 	LD	DE,DUMISR
-	LD	A,(OSBNK)
-	LD	C,A
 RN_FIL:
-	LD	(HL),E
-	INC	HL
-	LD	(HL),D
-	INC	HL
-	LD	(HL),C
-	INC	HL
-	LD	(HL),0
-	INC	HL
-	DJNZ	RN_FIL
+	CALL	SETVEC			; first half: offsets 000h-0FCh
+	INC	L
+	INC	L
+	INC	L
+	INC	L
+	JR	NZ,RN_FIL
+	LD	A,IVTPAG+1		; second half: offsets 100h-1FCh
+	LD	(SV_ADR+2),A
+RN_FI2:
+	CALL	SETVEC
+	INC	L
+	INC	L
+	INC	L
+	INC	L
+	JR	NZ,RN_FI2
+	LD	A,IVTPAG
+	LD	(SV_ADR+2),A
 ;
 	; 3. Install Timer 1 ISR at vector offset T1VEC (058h)
-	POP	HL			; HL = aligned IVT base
-	PUSH	HL
-	LD	DE,T1VEC
-	ADD	HL,DE
+	LD	L,T1VEC
 	LD	DE,TMR1IS
-	LD	(HL),E
-	INC	HL
-	LD	(HL),D
-	INC	HL
-	LD	(HL),C			; C = OSBNK
-	INC	HL
-	LD	(HL),0
+	CALL	SETVEC
 ;
-	; 4. Load 16-bit I register: H = OSBNK (addr[23:16]), L = page (addr[15:8])
-	POP	DE			; D = aligned IVT high byte, E = 0
-	LD	A,(OSBNK)
-	LD	H,A
-	LD	L,D
-	LD_IHL				; ED C7: I = {OSBNK, IVT_page}
+	; 4. Load 16-bit I register: H = addr[23:16], L = page (addr[15:8])
+	LD	H,IVTU
+	LD	L,IVTPAG
+	LD_IHL				; ED C7: I = {IVTU, IVT page}
 ;
 	; 5. Seed TurboDOS date/time from Min-eZ BCD RTC (errata UP0139 safe)
 	CALL	RD_RTC
@@ -387,5 +358,41 @@ BCDBIN:
 	ADD	A,C
 	POP	BC
 	RET
+;
+;  SETVEC:: Set interrupt vector L (offset 000h-0FCh) to the service routine
+;  at DE in Bank 0. For the initialization of drivers; preserves all registers
+;  except A.
+;
+SETVEC::
+	LD	A,L
+	LD	(SV_ADR+1),A
+	PUSH	HL
+	JP_LIL	SV_ADL,EXT_RAM		; ADL=1: the table is outside Bank 0
+SV_ADL:
+SV_ADR:	LD24HL	IVTPAG*256,IVTU		; low byte (and page) set above
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	(HL),EXT_RAM
+	INC	HL
+	LD	(HL),0
+	JP_SIS	SV_Z80
+SV_Z80:	POP	HL
+	RET
+;
+;  Data that only the initialization needs
+;
+;  Scratchpad for BCD hardware RTC -> TurboDOS JDATE conversion
+;
+RT_SEC:	DB	0
+RT_MIN:	DB	0
+RT_HRS:	DB	0
+RT_DOM:	DB	0
+RT_MON:	DB	0
+RT_YR:	DB	0
+RT_CEN:	DB	0
+;
+MONTAB:	DW	0,31,59,90,120,151,181,212,243,273,304,334
 ;
 	END

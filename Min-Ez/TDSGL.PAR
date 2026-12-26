@@ -1,29 +1,26 @@
 ;==========================================================================
-;	TURBODOS 1.43 FOR MIN-EZ V1.1M + UART1 TDFSD (PHASE 3)
+;	TDSGL.SYS: MIN-EZ SINGLE USER, BANKED
 ;==========================================================================
 ;
-; Build: GEN MINEZNET.SYS ;UF8D0
+; Build: GEN TDSGL.SYS ;KE000;UF8D0
 ;
-SRHDRV = 0FF		; Search system disk for command files
+SRHDRV = 0FF		; Search system disk (the one it was loaded from) for commands
 LDCOLD = 0		; Disable cold-start autoload
 LDWARM = 0		; Disable warm-start autoload
 ATNCHR = 01E		; Attention = ^^ (CTRL-SHIFT-6)
 CLPCHR = 03E		; Command prompt = ">"
+AUTUSR = 080		; Autologon privileged user 0
 ;
-;	Network: 1 circuit via CKTU1 (UART1 115200 8N1 -> tdfsd)
-NMBCKT = 1
-CKTAST = (0129),CKTDRA	; Min-eZ node 0129h (overridden by HELNOD=0100h)
-DEFDID = (0101)		; Default master: tdfsd (node 0101h)
-;
-;	Drives: A: = local 2 MB MDRIVE, B:-E: = tdfsd A:-D:
-DSKAST = 00,DSKDRA,80,(0101),81,(0101),82,(0101),83,(0101)
+;	A:, B:, C:, M:, O:, P: as in CP/M
+DSKAST = 00,DSKDRB,01,DSKDRB,00,DSKDRC	; A: RAM disk, B: ROM disk, C: SD card
+DSKAST+09 = 0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000) ; D:-I:
+DSKAST+1B = 01,DSKDRC,02,DSKDRC,03,DSKDRC ; J:, K:, L: = SD card, hd1k slices 0-2
+DSKAST+24 = 00,DSKDRA,04,DSKDRC	; M: parallel MRAM; N: = SD card, hd1k slice 3
+DSKAST+2A = 03,DSKDRB,02,DSKDRB	; O:, P: serial flash
 ;
 MEMRES = (0100)		; 256 B safety margin
 NMBUFS = 2		; 2 local disk buffers
-BUFSIZ = 1		; 256-byte buffer
-NMBMBS = 4		; 4 message buffers for tdfsd
-;
-AUTUSR = 080		; Autologon privileged user 0
+BUFSIZ = 2		; 512-byte buffer (not smaller: SD card sectors)
 ;
 ;==================================================
 ;	TurboDOS 1.43 Patch for Z80 (20-JAN-87)
@@ -34,4 +31,4 @@ AUTUSR = 080		; Autologon privileged user 0
 ;OPNFIL+3D = PATCH
 ;PATCH     = 0CD,CKSPFN,03E,000,0C2,OCECOM,033,033,0C3,OPNFIL+48
 ;
-;	*** END OF MINEZNET.PAR ***
+;	*** END OF PAR FILE ***

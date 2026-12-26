@@ -1,0 +1,24 @@
+;==========================================================================
+;	TDLOAD.COM: TURBODOS LOADER FOR MIN-EZ, RUN FROM CP/M
+;==========================================================================
+;
+; Build: GEN TDLOAD.COM
+;
+;	TDLOAD			loads M:TDSGL.SYS
+;	TDLOAD d:name		loads name.SYS from drive d:, which becomes the
+;				system disk; without d: it tries all drives
+;
+LOADFN = 0D,"TDSGL   ","SYS"	; Default file: M:TDSGL.SYS
+MEMTOP = (0000)		; No memory test
+;
+;	Local disks only, letters as in the systems it loads
+DSKAST = 00,DSKDRB,01,DSKDRB,00,DSKDRC	; A: RAM disk, B: ROM disk, C: SD card
+DSKAST+09 = 0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000) ; D:-I:
+DSKAST+1B = 01,DSKDRC,02,DSKDRC,03,DSKDRC ; J:, K:, L: = SD card, hd1k slices 0-2
+DSKAST+24 = 00,DSKDRA,04,DSKDRC	; M: parallel MRAM; N: = SD card, hd1k slice 3
+DSKAST+2A = 0FF,(0000),0FF,(0000)	; no O:, P:
+;
+NMBUFS = 2
+BUFSIZ = 2		; 512-byte buffer (not smaller: SD card sectors)
+;
+;	*** END OF PAR FILE ***

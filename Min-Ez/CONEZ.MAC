@@ -53,17 +53,9 @@ U0VEC	EQU	70H			; eZ80F91 IVT offset for UART0 (PS0192)
 	COMMON	/?INIT?/
 ;
 CONIN@::
-	LD_HLI				; L = page of the vector table in bank 0
-	LD	H,L
-	LD	L,U0VEC
+	LD	L,U0VEC			; vector table entry of UART0
 	LD	DE,CONISR
-	LD	(HL),E			; vector = {EXT_RAM, CONISR}
-	INC	HL
-	LD	(HL),D
-	INC	HL
-	LD	(HL),EXT_RAM
-	INC	HL
-	LD	(HL),0
+	CALL	SETVEC##		; in RTCEZ
 	LD	C,0			; C=0 -> default 115200 baud (BRG=27)
 	JP	CONNIT			; initialize UART0 and return
 ;

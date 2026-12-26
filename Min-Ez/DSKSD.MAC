@@ -1,0 +1,670 @@
+	TITLE	TurboDOS Disk Driver for the Min-eZ's microSD card
+	SUBTTL	CP/M partition of the BIOS and RomWBW hd1k slices
+;
+;	DSKSD.MAC
+;	TurboDOS Z80 Disk Driver (DSKDR@) for the microSD socket (SPI port)
+;
+;	Unit 0	  the 8 MB partition of type 52H that CP/M's @FMT makes (C: under
+;		  CP/M with BIOS V1.4): 8 KB blocks, 768 directory entries
+;	Unit 1-n  slice 0 to n-1 of the partition of type 2EH, RomWBW's hd1k
+;		  layout: 8 MB each, 4 KB blocks, 1024 directory entries,
+;		  2 reserved tracks of 16 sectors
+;
+;	Both partitions must be primary ones in the card's master boot record.
+;	Each program looks only for its own type, so one card can serve CP/M,
+;	TurboDOS and RomWBW.
+;
+;	The card is set up at the first access and after each change of card.
+;	Use the CHANGE command before removing it. A unit whose directory does
+;	not look like a CP/M directory is not ready.
+;
+;	Port B pin 4 = card select (low), port D pin 6 = card detect (low =
+;	card present). The pins are left set up by the BIOS.
+;
+	.Z80
+	INCLUDE	MINEZ.INC
+;
+	NAME	('DSKSD')
+;
+PBDR	EQU	9AH			; port B data
+PDDR	EQU	0A2H			; port D data
+SDCS	EQU	10H			; PB4
+SDCD	EQU	40H			; PD6
+SPIBL	EQU	0B8H			; SPI baud rate, low
+SPIBH	EQU	0B9H			; SPI baud rate, high
+SPICTL	EQU	0BAH			; SPI control
+SPISR	EQU	0BBH			; SPI status, bit 7 = byte done
+SPIDAT	EQU	0BCH			; SPI data
+SLOW	EQU	63			; 50 MHz / (2 * 63) = 397 kHz
+FAST	EQU	3			; 8.3 MHz
+MAXUNT	EQU	9			; units: partition 52H and 8 slices
+;
+	DSEG
+;
+DSTPAR:	DB	06H			; removable, 8 KB blocks
+	DW	1024
+	DB	3			; directory blocks
+	DB	2			; 512-byte sectors
+	DW	16			; sectors per track
+	DW	1024			; tracks
+	DW	0			; reserved tracks
+DSTSLC:	DB	05H			; removable, 4 KB blocks
+	DW	2044
+	DB	8
+	DB	2
+	DW	16
+	DW	1024
+	DW	2
+;
+MXSPH:	DW	1			; one request at a time
+	DW	MXSPH+2
+	DW	MXSPH+2
+CARDOK:	DB	0			; 0FFH = card set up
+HICAP:	DB	0			; 0FFH = card is addressed by sector
+UNITOK:	DS	MAXUNT			; 0FFH = unit usable
+PARLBA:	DS	4			; first sector of partition 52H
+SLCLBA:	DS	4			; first sector of partition 2EH
+SLCCNT:	DB	0			; its slices, at most MAXUNT-1
+UNIT:	DB	0
+WRFLG:	DB	0
+CNT:	DB	0
+TRIES:	DB	0
+SECTOR:	DW	0			; sector on the disk, 0-16383
+DMA:	DW	0
+LBA:	DS	4			; sector on the card
+CMDBUF:	DS	6
+RESP:	DS	4
+SECBUF:	DS	512
+;
+	COMMON	/?INIT?/
+;
+;	There is nothing to do at cold start: the card is set up on first use,
+;	and again when it has been changed
+;
+DSKIN@::RET
+;
+	CSEG
+;
+;------------------------------------------------------------------------------
+;  Driver entry: IX = PDR packet. Preserves IX, IY.
+;------------------------------------------------------------------------------
+;
+DSKDR@::
+	LD	HL,MXSPH
+	CALL	WAIT##
+	CALL	REQUST
+	PUSH	AF
+	LD	HL,MXSPH
+	CALL	SIGNAL##
+	POP	AF
+	RET
+;
+REQUST:	LD	A,(IX+PDRDRV)
+	LD	(UNIT),A
+	LD	A,(IX+PDRFCN)
+	CP	2
+	JR	C,RDWR
+	JR	Z,GETDST
+	CP	3
+	JR	Z,READY
+FAIL:	LD	A,0FFH
+	RET
+;
+;	READY: A = 0FFH if the unit can be used, else 0
+;
+READY:	IN0	A,(PDDR)
+	AND	SDCD
+	JR	NZ,RY.OUT
+	LD	A,(CARDOK)
+	OR	A
+	CALL	Z,MOUNT
+	LD	A,(CARDOK)
+	OR	A
+	RET	Z
+	LD	A,(UNIT)
+	CP	MAXUNT
+	JR	NC,RY.NO
+	LD	HL,UNITOK
+	ADD	A,L
+	LD	L,A
+	JR	NC,RY.1
+	INC	H
+RY.1:	LD	A,(HL)
+	RET
+RY.OUT:	XOR	A			; no card
+	LD	(CARDOK),A
+	RET
+RY.NO:	XOR	A
+	RET
+;
+GETDST:	CALL	READY
+	OR	A
+	RET	Z
+	CALL	DSTPTR
+	LD	(IX+PDRDST),L
+	LD	(IX+PDRDST+1),H
+	LD	A,0FFH
+	RET
+;
+DSTPTR:	LD	A,(UNIT)
+	OR	A
+	LD	HL,DSTPAR
+	RET	Z
+	LD	HL,DSTSLC
+	RET
+;
+RDWR:	LD	(WRFLG),A
+	CALL	READY
+	OR	A
+	JP	Z,FAIL
+	LD	A,(IX+PDRSEC+1)		; sector 0-15
+	OR	A
+	JP	NZ,FAIL
+	LD	A,(IX+PDRSEC)
+	CP	16
+	JP	NC,FAIL
+	LD	C,A
+	LD	L,(IX+PDRTRK)		; track 0-1023
+	LD	H,(IX+PDRTRK+1)
+	LD	A,H
+	CP	4
+	JP	NC,FAIL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	LD	B,0
+	ADD	HL,BC
+	LD	(SECTOR),HL
+	LD	L,(IX+PDRDMA)
+	LD	H,(IX+PDRDMA+1)
+	LD	(DMA),HL
+	LD	A,(IX+PDRSC)
+	LD	(CNT),A
+RW.LP:	LD	A,(CNT)
+	OR	A
+	RET	Z
+	DEC	A
+	LD	(CNT),A
+	LD	A,(SECTOR+1)		; past the end of the disk?
+	CP	40H
+	JP	NC,FAIL
+	LD	A,3
+	LD	(TRIES),A
+RW.TRY:	CALL	UNTLBA
+	LD	A,(WRFLG)
+	OR	A
+	JR	NZ,RW.WR
+	CALL	SDREAD
+	JR	RW.CHK
+RW.WR:	CALL	SDWRIT
+RW.CHK:	OR	A
+	JR	Z,RW.OK
+	LD	HL,TRIES
+	DEC	(HL)
+	JR	NZ,RW.TRY
+	XOR	A			; set the card up again next time: it may
+	LD	(CARDOK),A		; be another one
+	JP	FAIL
+RW.OK:	LD	HL,(SECTOR)
+	INC	HL
+	LD	(SECTOR),HL
+	LD	HL,(DMA)
+	INC	H
+	INC	H
+	LD	(DMA),HL
+	JR	RW.LP
+;
+;	UNTLBA: LBA = start of the unit + SECTOR
+;
+UNTLBA:	LD	HL,(SECTOR)
+	LD	A,(UNIT)
+	OR	A
+	LD	DE,PARLBA
+	LD	BC,0			; upper 16 bits to add
+	JR	Z,UL.ADD
+	DEC	A			; slice * 4000H sectors
+	LD	C,A
+	SRL	C
+	SRL	C
+	RRCA
+	RRCA
+	AND	0C0H
+	ADD	A,H			; SECTOR is below 4000H: no carry
+	LD	H,A
+	LD	DE,SLCLBA
+UL.ADD:	EX	DE,HL
+	LD	A,(HL)
+	INC	HL
+	ADD	A,E
+	LD	(LBA),A
+	LD	A,(HL)
+	INC	HL
+	ADC	A,D
+	LD	(LBA+1),A
+	LD	A,(HL)
+	INC	HL
+	ADC	A,C
+	LD	(LBA+2),A
+	LD	A,(HL)
+	ADC	A,B
+	LD	(LBA+3),A
+	RET
+;
+;------------------------------------------------------------------------------
+;  Card set-up. CARDOK = 0FFH if it worked.
+;------------------------------------------------------------------------------
+;
+MOUNT:	LD	HL,UNITOK
+	LD	B,MAXUNT
+	XOR	A
+	LD	(SLCCNT),A
+MT.CLR:	LD	(HL),A
+	INC	HL
+	DJNZ	MT.CLR
+	CALL	SDINIT
+	OR	A
+	RET	NZ
+	LD	HL,0			; read the master boot record
+	LD	(LBA),HL
+	LD	(LBA+2),HL
+	LD	HL,SECBUF
+	LD	(DMA),HL
+	CALL	SDREAD
+	OR	A
+	RET	NZ
+	LD	HL,(SECBUF+510)
+	LD	DE,0AA55H
+	OR	A
+	SBC	HL,DE
+	RET	NZ
+	LD	A,0FFH
+	LD	(CARDOK),A
+	LD	A,(UNIT)		; look at all units, keep the caller's
+	PUSH	AF
+	LD	HL,SECBUF+1BEH
+	LD	B,4
+MT.PT:	PUSH	BC
+	PUSH	HL
+	LD	DE,4
+	ADD	HL,DE
+	LD	A,(HL)			; partition type
+	ADD	HL,DE			; HL -> first sector, then size
+	CP	52H
+	JR	Z,MT.PAR
+	CP	2EH
+	JR	NZ,MT.NX
+	LD	A,(SLCCNT)		; only the first one counts
+	OR	A
+	JR	NZ,MT.NX
+	LD	DE,SLCLBA
+	LD	BC,4
+	LDIR
+	INC	HL			; slices = size / 4000H
+	LD	A,(HL)
+	RLCA
+	RLCA
+	AND	3
+	LD	C,A
+	INC	HL
+	LD	A,(HL)
+	INC	HL
+	OR	(HL)			; any size of 400000H or more is enough
+	CP	2
+	JR	NC,MT.MAX
+	DEC	HL
+	LD	A,(HL)
+	ADD	A,A
+	ADD	A,A
+	ADD	A,C
+	CP	MAXUNT-1
+	JR	C,MT.CNT
+MT.MAX:	LD	A,MAXUNT-1
+MT.CNT:	LD	(SLCCNT),A
+	JR	MT.NX
+MT.PAR:	LD	A,(UNITOK)
+	OR	A
+	JR	NZ,MT.NX
+	LD	DE,PARLBA
+	LD	BC,4
+	LDIR
+	LD	A,(HL)			; the size must be exactly 4000H, as the
+	INC	HL			; BIOS demands
+	LD	C,(HL)
+	INC	HL
+	OR	(HL)
+	INC	HL
+	OR	(HL)
+	JR	NZ,MT.NX
+	LD	A,C
+	CP	40H
+	JR	NZ,MT.NX
+	DEC	A
+	LD	(UNITOK),A		; not 0: to be checked
+MT.NX:	POP	HL
+	LD	DE,16
+	ADD	HL,DE
+	POP	BC
+	DJNZ	MT.PT
+;
+	LD	A,(UNITOK)		; check the directories
+	OR	A
+	JR	Z,MT.SLC
+	XOR	A
+	LD	(UNITOK),A
+	LD	HL,0
+	CALL	DIRCHK
+MT.SLC:	LD	A,(SLCCNT)
+	OR	A
+	JR	Z,MT.X
+	LD	B,A
+MT.SL1:	PUSH	BC
+	LD	A,B
+	LD	HL,32			; after the 2 reserved tracks
+	CALL	DIRCHK
+	POP	BC
+	DJNZ	MT.SL1
+MT.X:	POP	AF
+	LD	(UNIT),A
+	RET
+;
+;	DIRCHK: unit A is usable if sector HL looks like a CP/M directory
+;
+DIRCHK:	LD	(UNIT),A
+	LD	(SECTOR),HL
+	CALL	UNTLBA
+	LD	HL,SECBUF
+	LD	(DMA),HL
+	CALL	SDREAD
+	OR	A
+	RET	NZ
+	LD	HL,SECBUF
+	LD	DE,32
+	LD	B,16
+DC.LP:	LD	A,(HL)			; user 0-31 or a free entry
+	CP	0E5H
+	JR	Z,DC.OK
+	CP	20H
+	RET	NC
+DC.OK:	ADD	HL,DE
+	DJNZ	DC.LP
+	LD	A,(UNIT)
+	LD	E,A
+	LD	D,0
+	LD	HL,UNITOK
+	ADD	HL,DE
+	LD	(HL),0FFH
+	RET
+;
+;------------------------------------------------------------------------------
+;  SD card in SPI mode
+;------------------------------------------------------------------------------
+;
+;	SPI: send A, return the byte received in A. Keeps the other registers.
+;	SPIRD: the same, sends 0FFH
+;
+SPIRD:	LD	A,0FFH
+SPI:	OUT0	(SPIDAT),A
+	PUSH	BC
+	LD	B,0			; limit, in case the port is not running:
+SP.W:	IN0	A,(SPISR)		; a byte takes at most 20 us
+	RLA
+	JR	C,SP.OK
+	DJNZ	SP.W
+SP.OK:	LD	A,(SLOWF)		; "done" comes half a clock early: at the
+	OR	A			; slow speed wait 1.3 us or more, or the
+	JR	Z,SP.RD			; next byte is lost
+	LD	B,24
+SP.DLY:	DJNZ	SP.DLY
+SP.RD:	POP	BC
+	IN0	A,(SPIDAT)
+	RET
+SLOWF:	DB	1			; not 0 = slow speed
+;
+SELECT:	IN0	A,(PBDR)
+	AND	0FFH-SDCS
+	OUT0	(PBDR),A
+	RET
+;
+;	DESEL: deselect the card and give it 8 clocks to let go of the line
+;
+DESEL:	PUSH	AF
+	IN0	A,(PBDR)
+	OR	SDCS
+	OUT0	(PBDR),A
+	CALL	SPIRD
+	POP	AF
+	RET
+;
+;	SDINIT: A = 0 if a card answers and is ready
+;
+SDINIT:	LD	A,SLOW
+	OUT0	(SPIBL),A
+	LD	(SLOWF),A
+	XOR	A
+	OUT0	(SPIBH),A
+	LD	A,30H			; SPI on, master, mode 0
+	OUT0	(SPICTL),A
+	CALL	DESEL
+	LD	B,80			; 640 clocks = 1.6 ms, at least 74 needed
+SI.CLK:	CALL	SPIRD
+	DJNZ	SI.CLK
+	LD	HL,C.0			; CMD0: reset, SPI mode
+	CALL	SDCMD
+	CALL	DESEL
+	AND	0F7H			; (some cards complain about the CRC)
+	CP	1
+	JR	NZ,SI.BAD
+	LD	HL,C.8			; CMD8: 3.3 V, version 2 card?
+	CALL	SDCMD
+	CALL	RESP4
+	AND	4			; illegal command = version 1 card
+	LD	A,0
+	JR	NZ,SI.V1
+	LD	HL,(RESP+2)
+	LD	DE,0AA01H
+	OR	A
+	SBC	HL,DE
+	JR	NZ,SI.BAD
+	LD	A,40H			; we can do high capacity
+SI.V1:	LD	(HICAP),A
+	LD	BC,4000			; ACMD41 until ready, 1 to 2 seconds
+SI.41:	PUSH	BC
+	LD	HL,C.55
+	CALL	SDCMD
+	CALL	DESEL
+	LD	HL,C.41
+	LD	A,(HICAP)
+	OR	A
+	JR	NZ,SI.HC
+	LD	HL,C.41L
+SI.HC:	CALL	SDCMD
+	CALL	DESEL
+	POP	BC
+	AND	0F7H
+	JR	Z,SI.RDY
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,SI.41
+SI.BAD:	LD	A,0FFH
+	RET
+SI.RDY:	LD	HL,C.59			; CMD59: no CRC
+	CALL	SDCMD
+	CALL	DESEL
+	LD	HL,C.58			; CMD58: addressed by sector or by byte?
+	CALL	SDCMD
+	CALL	RESP4
+	AND	0F7H
+	JR	NZ,SI.BAD
+	LD	A,(HICAP)
+	LD	HL,RESP
+	AND	(HL)
+	LD	(HICAP),A
+	JR	NZ,SI.FST
+	LD	HL,C.16			; CMD16: 512-byte sectors
+	CALL	SDCMD
+	CALL	DESEL
+	OR	A
+	JR	NZ,SI.BAD
+SI.FST:	LD	A,FAST
+	OUT0	(SPIBL),A
+	XOR	A
+	LD	(SLOWF),A
+	RET
+;
+C.0:	DB	40H,0,0,0,0,95H
+C.8:	DB	48H,0,0,1,0AAH,87H
+C.16:	DB	50H,0,0,2,0,1
+C.41:	DB	69H,40H,0,0,0,77H
+C.41L:	DB	69H,0,0,0,0,0E5H
+C.55:	DB	77H,0,0,0,0,65H
+C.58:	DB	7AH,0,0,0,0,0FDH
+C.59:	DB	7BH,0,0,0,0,91H
+;
+;	RESP4: read four more response bytes, deselect. Keeps A.
+;
+RESP4:	PUSH	AF
+	LD	HL,RESP
+	LD	B,4
+R4.LP:	CALL	SPIRD
+	LD	(HL),A
+	INC	HL
+	DJNZ	R4.LP
+	POP	AF
+	JP	DESEL
+;
+;	SDCMD: select the card, send the 6 bytes at HL, A = R1 response
+;	(0FFH = none). The card stays selected.
+;
+SDCMD:	CALL	SELECT
+	CALL	SPIRD
+	LD	B,6
+CM.LP:	LD	A,(HL)
+	INC	HL
+	CALL	SPI
+	DJNZ	CM.LP
+	LD	B,10
+CM.RSP:	CALL	SPIRD
+	OR	A
+	RET	P
+	DJNZ	CM.RSP
+	RET
+;
+;	SDADR: send command A with address LBA. A = R1 response.
+;
+SDADR:	LD	HL,CMDBUF
+	LD	(HL),A
+	LD	A,(HICAP)
+	OR	A
+	JR	NZ,AD.SEC
+	LD	A,(LBA)			; byte address = sector * 512
+	ADD	A,A
+	LD	(CMDBUF+3),A
+	LD	HL,(LBA+1)
+	ADC	HL,HL
+	LD	A,L
+	LD	(CMDBUF+2),A
+	LD	A,H
+	LD	(CMDBUF+1),A
+	XOR	A
+	LD	(CMDBUF+4),A
+	JR	AD.SND
+AD.SEC:	LD	HL,(LBA)
+	LD	A,L
+	LD	(CMDBUF+4),A
+	LD	A,H
+	LD	(CMDBUF+3),A
+	LD	HL,(LBA+2)
+	LD	A,L
+	LD	(CMDBUF+2),A
+	LD	A,H
+	LD	(CMDBUF+1),A
+AD.SND:	LD	A,1
+	LD	(CMDBUF+5),A
+	LD	HL,CMDBUF
+	JR	SDCMD
+;
+;	SDREAD: read sector LBA to DMA. A = 0 if good.
+;
+SDREAD:	LD	A,51H			; CMD17
+	CALL	SDADR
+	OR	A
+	JR	NZ,SDBAD
+	LD	DE,0			; wait for the data token, 0.2 s or more
+RD.TOK:	CALL	SPIRD
+	CP	0FFH
+	JR	NZ,RD.GOT
+	DEC	DE
+	LD	A,D
+	OR	E
+	JR	NZ,RD.TOK
+	JR	SDBAD
+RD.GOT:	CP	0FEH
+	JR	NZ,SDBAD		; an error token
+	LD	HL,(DMA)
+	LD	B,0
+RD.LP:	CALL	SPIRD			; 2 * 256 bytes
+	LD	(HL),A
+	INC	HL
+	CALL	SPIRD
+	LD	(HL),A
+	INC	HL
+	DJNZ	RD.LP
+	CALL	SPIRD			; CRC, not checked
+	CALL	SPIRD
+	XOR	A
+	JP	DESEL
+SDBAD:	LD	A,0FFH
+	JP	DESEL
+;
+;	SDWRIT: write DMA to sector LBA. A = 0 if good.
+;
+SDWRIT:	LD	A,58H			; CMD24
+	CALL	SDADR
+	OR	A
+	JR	NZ,SDBAD
+	CALL	SPIRD
+	LD	A,0FEH			; data token
+	CALL	SPI
+	LD	HL,(DMA)
+	LD	B,0
+WR.LP:	LD	A,(HL)
+	INC	HL
+	CALL	SPI
+	LD	A,(HL)
+	INC	HL
+	CALL	SPI
+	DJNZ	WR.LP
+	CALL	SPIRD			; CRC, not checked
+	CALL	SPIRD
+	CALL	SPIRD			; data response
+	AND	1FH
+	CP	5
+	JR	NZ,SDBAD
+	LD	DE,0			; wait while the card is busy
+WR.BSY:	CALL	SPIRD
+	INC	A
+	JR	Z,WR.OK
+	PUSH	DE
+	LD	HL,0			; let others run
+	CALL	DELAY##
+	POP	DE
+	DEC	DE
+	LD	A,D
+	OR	E
+	JR	NZ,WR.BSY
+	JR	SDBAD
+WR.OK:	CALL	DESEL
+	LD	HL,C.13			; CMD13: did the write succeed?
+	CALL	SDCMD
+	PUSH	AF
+	CALL	SPIRD			; second status byte
+	LD	E,A
+	POP	AF
+	OR	E
+	JR	NZ,SDBAD
+	JP	DESEL
+C.13:	DB	4DH,0,0,0,0,0DH
+;
+	END
