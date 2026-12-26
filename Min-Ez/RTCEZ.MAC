@@ -98,15 +98,15 @@ TMR1IS:
 	PUSH	DE			; SPL -= 3
 	PUSH	HL			; SPL -= 3
 	IN0	A,(T1IIR)		; clear Timer 1 EOC interrupt flag
-	LD_A_MB				; save interrupted MBASE (04h or 05h)
-	DB	32H			; LD (T1BNK in 04:xxxx), A in ADL=1
+	LD_A_MB				; save interrupted MBASE (20h or 21h)
+	DB	32H			; LD (T1BNK in 20:xxxx), A in ADL=1
 	DW	T1BNK
 	DB	EXT_RAM
 	CP	EXT_RAM			; already Bank 0?
 	JR	Z,T1_CHK
 	LD	A,EXT_RAM
 	LD_MB_A				; switch to Bank 0 (OS bank)
-	OUT0	(RAMADU),A		; keep GP SRAM at 04:E000-FFFF
+	OUT0	(RAMADU),A		; keep GP SRAM at 20:E000-FFFF
 T1_CHK:
 	LD24HL	12,0			; 4 * 3 bytes pushed above entry SPL
 	ADD	HL,SP			; HL = SPL on entry (points to mode byte)
@@ -116,7 +116,7 @@ T1_CHK:
 	JP_SIS	T1_Z80			; run Z80 body; returns via JP_LIL T1_DONE
 ;
 T1_DONE:
-	DB	3AH			; LD A, (T1BNK in 04:xxxx) in ADL=1
+	DB	3AH			; LD A, (T1BNK in 20:xxxx) in ADL=1
 	DW	T1BNK
 	DB	EXT_RAM
 	CP	EXT_RAM
@@ -144,7 +144,7 @@ DUMISR:
 ;  RTCNIT:: Cold-start initialization (called by HDWNIT with interrupts off)
 ;
 RTCNIT::
-	LD_A_MB				; capture active OS MBASE (usually 04h)
+	LD_A_MB				; capture active OS MBASE (usually 20h)
 	LD	(OSBNK),A
 ;
 	; 1. Initialize SPL to {EXT_RAM, ADLTOP} in ADL mode, then enable MADL=1

@@ -28,12 +28,14 @@ DEBUG   EQU     FALSE
 ;------------------------------------------------------------------------------
 ;  00,0000 - 00,7FFF : WP-protected eZ_RESET + embedded CP/M 2.2 (32 KB)
 ;  00,8000 - 03,FFFF : Internal flash ROMdisk (224 KB)
-;  04,0000 - 23,FFFF : External zero-wait SRAM (512 KB: 04-0B,FFFF; 2 MB: 04-23,FFFF)
+;  20,0000 - 3F,FFFF : External zero-wait SRAM (512 KB: 20-27,FFFF; 2 MB: 20-3F,FFFF)
 ;  D0,0000 - EF,FFFF : Parallel MRAM "MDRIVE" on CS2 (512 KB: D0-D7; 2 MB: D0-EF)
 ;  FF,C000 - FF,DFFF : 8 KB internal EMAC SRAM
 ;  FF,E000 - FF,FFFF : 8 KB internal GP SRAM (Common E000h-FFFFh via RAM_ADDR_U)
 ;------------------------------------------------------------------------------
-EXT_RAM EQU     04H             ; MBASE / upper byte of external SRAM (040000H)
+; Must equal EXT_RAM# of the board's BIOS, which places the SRAM at cold boot:
+;   20H = BIOS from the V0.4 beta on, so all V1.x;  04H = betas V0.9 to V0.5
+EXT_RAM EQU     20H             ; MBASE / upper byte of external SRAM (200000H)
 EXT_LO  EQU     0000H           ; Low 16 bits of external SRAM base
 
 MRAM_U  EQU     0D0H            ; Upper byte of MRAM_BASE (0D00000H)
