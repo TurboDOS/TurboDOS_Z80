@@ -14,18 +14,23 @@
 ;	full. Text is lost only if the sender ignores RTS and the ring fills.
 ;	CONIN@ must be called after RTCNIT, which builds the vector table.
 ;
+;	TurboDOS looks for the attention character only at the front of the
+;	buffer. So when it arrives, the ISR throws away the text typed ahead of
+;	it, or an attention request would wait until a program reads that text.
+;
+;	The ISR runs in ADL mode on the ADL stack and cannot call SIGNAL#. A
+;	process that waits for input waits for a semaphore, which a poll routine
+;	signals when the ring is no longer empty.
+;
 ;	Supported CONDR@ function codes (E-register):
 ;	  E = 0  : Return input status in A (0=none, FFh=ready) and char in C
 ;	           without consuming char or dispatching.
-;	  E = 1  : Read input character in A (waits via DELAY#, optional HALT).
+;	  E = 1  : Read input character in A (waits for a semaphore).
 ;	  E = 2  : Write character in C (waits on CTS & THRE via DELAY#).
-;	  E = 3  : Initialize UART0 (C=0 -> 115200 default; C!=0 -> BRG low byte).
 ;	  E = 8  : Enter error-message mode (outputs CR/LF).
 ;	  E = 9  : Exit error-message mode (outputs CR/LF).
 ;	  E = 10 : Conditional non-blocking output of C (returns A=FFh if sent,
 ;	           A=0 if busy/CTS inactive, without dispatching).
-;
-;	Note: Guarded by IF DEBUG so idle HALT is skipped under ZDI debugging.
 ;
 	.Z80
 	INCLUDE	MINEZ.INC
@@ -41,6 +46,13 @@ RXHEAD:	DB	0			; ring index of the next character stored (ISR)
 RXTAIL:	DB	0			; ring index of the next character read
 RXBUF:	DS	256			; ring buffer; empty when RXHEAD = RXTAIL
 ;
+MXSPH:	DW	1			; mutual exclusion of waiting processes
+	DW	MXSPH+2
+	DW	MXSPH+2
+CISPH:	DW	0			; input available
+	DW	CISPH+2
+	DW	CISPH+2
+;
 RXOFF	EQU	192			; drop RTS at this many characters
 RXON	EQU	64			; raise RTS again below this many
 LSR_BD	EQU	1CH			; LSR errors of the character itself (PE FE BI)
@@ -48,7 +60,7 @@ IER_RX	EQU	01H			; IER receive interrupt enable (bit 0)
 U0VEC	EQU	70H			; eZ80F91 IVT offset for UART0 (PS0192)
 ;
 ;------------------------------------------------------------------------------
-;  One-Time Initialization (?INIT? Segment)
+;  One-Time Initialization (?INIT? Segment): UART0 8N1, FIFOs, RTS/DTR
 ;------------------------------------------------------------------------------
 	COMMON	/?INIT?/
 ;
@@ -56,8 +68,23 @@ CONIN@::
 	LD	L,U0VEC			; vector table entry of UART0
 	LD	DE,CONISR
 	CALL	SETVEC##		; in EZRTC
-	LD	C,0			; C=0 -> default 115200 baud (BRG=27)
-	JP	CONNIT			; initialize UART0 and return
+	XOR	A
+	OUT0	(U0IER),A		; no UART0 interrupts during set-up
+	LD	A,LCTL_D		; DLAB=1 to access BRG_L / BRG_H
+	OUT0	(U0LCTL),A
+	LD	A,BRG115		; 115200 baud @ 50 MHz
+	OUT0	(U0BRGL),A		; UART0_BRG_L (0C0h)
+	XOR	A
+	OUT0	(U0BRGH),A		; UART0_BRG_H (0C1h) = 0
+	LD	A,LCTL_8		; 8N1, DLAB=0
+	OUT0	(U0LCTL),A		; UART0_LCTL (0C3h)
+	LD	A,FCTL_E		; enable 16-byte FIFO + reset Rx/Tx FIFOs
+	OUT0	(U0FCTL),A		; UART0_FCTL (0C2h)
+	LD	A,MCTL_D OR MCTL_R	; assert DTR & RTS (03h) for CP2105
+	OUT0	(U0MCTL),A		; UART0_MCTL (0C4h)
+	LD	A,IER_RX		; interrupt on each received character
+	OUT0	(U0IER),A		; (polled output)
+	RET
 ;
 ;------------------------------------------------------------------------------
 ;  Code Segment
@@ -65,7 +92,7 @@ CONIN@::
 	CSEG
 ;
 ;  CONDR@:: Main Console Driver Entry Point (GEN maps @ -> A, B, C, ...)
-;  Entry: B = console unit, E = function code, C = char (for E=2, 3, 10)
+;  Entry: B = console unit, E = function code, C = char (for E=2, 10)
 ;  Must preserve SP, IX, IY.
 ;
 CONDR@::
@@ -78,8 +105,6 @@ CONDR@::
 	JP	Z,CN_OPT		; E=10: conditional non-blocking output
 	DEC	A
 	JR	Z,CN_IN			; E=1 : read input char into A
-	CP	2			; E=3 (was 3, DEC -> 2)
-	JP	Z,CONNIT		; E=3 : init / baud setup
 	CP	7			; E=8 (was 8, DEC -> 7)
 	JP	Z,CN_ERR		; E=8 : enter error-message mode
 	CP	8			; E=9 (was 9, DEC -> 8)
@@ -93,48 +118,40 @@ CONDR@::
 ;------------------------------------------------------------------------------
 CN_ST:
 	LD	A,(RXTAIL)		; ring empty?
-	PUSH	HL
 	LD	HL,RXHEAD
 	CP	(HL)
 	JR	Z,CS_NO
-	PUSH	DE
 	LD	HL,RXBUF		; HL = next character
 	LD	E,A
 	LD	D,0
 	ADD	HL,DE
 	LD	C,(HL)			; return char in C (not consumed!)
-	POP	DE
-	POP	HL
 	LD	A,0FFH
 	RET
-CS_NO:
-	POP	HL
-	XOR	A			; A = 0 (no character available)
+CS_NO:	XOR	A			; A = 0 (no character available)
 	RET
 ;
 ;------------------------------------------------------------------------------
-;  E = 1: Console input (returns character in A; yields/halts while waiting)
+;  E = 1: Console input (returns character in A; waits if necessary)
 ;------------------------------------------------------------------------------
 CN_IN:
+	DI				; the ISR may change RXTAIL too
 	LD	HL,RXHEAD
 	LD	A,(RXTAIL)
 	CP	(HL)
 	JR	NZ,CI_GOT
-	LD	HL,0			; courtesy dispatch so other tasks &
-	CALL	DELAY##			; network poll routines run
-	LD	HL,RXHEAD		; re-check after dispatch
-	LD	A,(RXTAIL)
-	CP	(HL)
-	JR	NZ,CI_GOT
-	IFE	DEBUG			; skip HALT under ZDI (breaks ZDI comms)
-	CALL	TSTIFF##		; Carry=1 if interrupts are disabled
-	JR	C,CN_IN			; never HALT with interrupts off
-	HALT				; wait for next interrupt (input or tick)
-	ENDIF
+	EI				; need interrupts enabled
+	LD	HL,MXSPH		; one process at a time: there is only
+	CALL	WAIT##			; one poll routine to link
+	LD	DE,CIPOLL
+	CALL	LNKPOL##		; activate the poll routine
+	CALL	CIPRTN			; pretest
+	LD	HL,CISPH
+	CALL	WAIT##			; wait for input
+	LD	HL,MXSPH
+	CALL	SIGNAL##
 	JR	CN_IN
 CI_GOT:
-	PUSH	BC
-	PUSH	DE
 	LD	HL,RXBUF		; HL = next character
 	LD	E,A
 	LD	D,0
@@ -142,6 +159,7 @@ CI_GOT:
 	LD	B,(HL)			; B = character
 	INC	A
 	LD	(RXTAIL),A		; consume it
+	EI
 	LD	C,A
 	LD	A,(RXHEAD)
 	SUB	C			; characters left
@@ -151,9 +169,20 @@ CI_GOT:
 	OUT0	(U0MCTL),A
 CI_RET:
 	LD	A,B			; return character in A
-	POP	DE
-	POP	BC
 	RET
+;
+;  Poll routine, linked only while a process waits for input
+;
+CIPOLL:	DW	0,0			; poll list linkage
+CIPRTN:
+	LD	HL,RXHEAD
+	LD	A,(RXTAIL)
+	CP	(HL)
+	RET	Z			; still no input
+	LD	HL,CISPH
+	CALL	SIGNAL##		; wake the process, once
+	LD	HL,CIPOLL
+	JP	UNLINK##
 ;
 ;------------------------------------------------------------------------------
 ;  CONISR: UART0 receive ISR, entered in ADL=1 through the EZRTC vector table
@@ -176,6 +205,18 @@ CR_LP:
 	LD	A,C
 	OR	A
 	JR	NZ,CR_LP		; yes: discard it
+	DB	3AH			; LD A,(ATNCHR) in ADL=1
+	DW	ATNCHR##
+	DB	EXT_RAM
+	CP	B			; attention character?
+	JR	NZ,CR_STO
+	DB	3AH			; yes: discard the text typed ahead
+	DW	RXHEAD			; LD A,(RXHEAD) in ADL=1
+	DB	EXT_RAM
+	DB	32H			; LD (RXTAIL),A in ADL=1
+	DW	RXTAIL
+	DB	EXT_RAM
+CR_STO:
 	LD24DE	0,0
 	DB	3AH			; LD A,(RXHEAD) in ADL=1
 	DW	RXHEAD
@@ -255,35 +296,5 @@ CN_ERR:
 	CALL	CN_OUT
 	LD	C,0AH			; LF
 	JP	CN_OUT
-;
-;------------------------------------------------------------------------------
-;  E = 3 (and cold-start CONIN@): Initialize UART0 (8N1, FIFOs, RTS/DTR)
-;  Entry: C = 0 for default 115200 baud (BRG=27 @ 50 MHz), or 8-bit BRG divisor.
-;------------------------------------------------------------------------------
-CONNIT:
-	XOR	A
-	OUT0	(U0IER),A		; no UART0 interrupts during set-up
-	LD	(RXHEAD),A		; empty the ring buffer
-	LD	(RXTAIL),A
-	LD	A,LCTL_D		; DLAB=1 to access BRG_L / BRG_H
-	OUT0	(U0LCTL),A
-	LD	A,C			; optional BRG divisor in C?
-	OR	A
-	JR	NZ,CI_BRG
-	LD	A,BRG115		; default 115200 baud @ 50 MHz
-CI_BRG:
-	OUT0	(U0BRGL),A		; UART0_BRG_L (0C0h)
-	XOR	A
-	OUT0	(U0BRGH),A		; UART0_BRG_H (0C1h) = 0
-	LD	A,LCTL_8		; 8N1, DLAB=0
-	OUT0	(U0LCTL),A		; UART0_LCTL (0C3h)
-	LD	A,FCTL_E		; enable 16-byte FIFO + reset Rx/Tx FIFOs
-	OUT0	(U0FCTL),A		; UART0_FCTL (0C2h)
-	LD	A,MCTL_D OR MCTL_R	; assert DTR & RTS (03h) for CP2105
-	OUT0	(U0MCTL),A		; UART0_MCTL (0C4h)
-	LD	A,IER_RX		; interrupt on each received character
-	OUT0	(U0IER),A		; (polled output)
-	XOR	A			; return A=0 (success)
-	RET
 ;
 	END
