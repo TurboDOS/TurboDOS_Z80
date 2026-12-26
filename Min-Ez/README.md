@@ -26,7 +26,7 @@ The BIOS places the external SRAM at cold boot, so the drivers must match it. Th
 | `CONEZ.MAC` | `UART0` console driver (`115200` 8N1, RTS/CTS, interrupt-driven input with a 256-byte buffer) |
 | `RTCEZ.MAC` | `STMIX` (`MADL=1`) 512-byte-aligned IVT, 60 Hz Timer 1 ISR, and BCD RTC cold-start seeding (avoids UP0139 binary-mode errata) |
 | `DSKMRM.MAC` | `MDRIVE` (`A:`) 2 MB parallel MRAM disk driver using ADL `LDIR.LIL` (CP/M 2.2-compatible 2 KB blocks) |
-| `DSKAUX.MAC` | The other CP/M disks: RAM disk (`K:`), ROM disk (`L:`, read-only) and two serial flash disks (`O:`, `P:`) |
+| `DSKAUX.MAC` | The other CP/M disks: RAM disk (`K:`), ROM disk (`L:`, read-only) and serial flash (`P:`, and `O:` with a second chip) |
 | `NITMEZ.MAC` | Hardware init (`HDWNIT`) for `STDSINGL` (`USE_NET = 0`) |
 | `NITNET.MAC` | Hardware init (`HDWNIT`) for non-banked `STDMASTR` (`CKTINA##` enabled) |
 | `NITBNK.MAC` | Hardware init (`HDWNIT`) for banked `STDMASTR` (calls `BNKINA##` before `RTCNIT##`) |
@@ -79,14 +79,15 @@ CP/M 2.2 leaves the 8 KB internal GP SRAM mapped at `20,E000h–20,FFFFh`. Befor
 
 | TurboDOS | CP/M | Disk |
 | :--- | :--- | :--- |
-| `K:` | `A:` | RAM disk, 1944 KB. In the banked system it is 1888 KB, separate from CP/M's, and starts empty each time |
+| `K:` | `A:` | RAM disk, 1952 KB with one serial flash chip, 1944 KB with two. In the banked system it is 1888 KB, separate from CP/M's, and starts empty each time |
 | `L:` | `B:` | ROM disk, 224 KB of the internal flash. Read-only: writing a file gives a disk error |
 | `P:` | `P:` | Serial flash, first 8 MB |
-| `O:` | `O:` | Serial flash, second 8 MB |
+| `O:` | `O:` | Serial flash, second 8 MB; only with two chips |
 
-- The driver reads the ID of both serial flash chips at start. If either answers wrongly, `O:` and `P:` are not ready.
+- The driver reads the ID of the serial flash chips at start. With two chips, each disk is spread over both. If only the first chip answers, `P:` is on that chip alone and `O:` is not ready. The BIOS does the same, and the two layouts differ, so a disk formatted with two chips must be formatted again to use it with one.
+- A disk whose directory does not look like a CP/M directory is not ready. Format it with `@FMT` under CP/M, then start TurboDOS again.
 - Serial flash writes collect in RAM and reach the chips about half a second after the last write. Wait a moment before pressing RESET.
-- If there is no CP/M directory at the RAM disk's address (another BIOS version may have it elsewhere), `K:` is not ready. Set `RAMBAS` and `RAMBLK` in the `.PAR` file.
+- `K:` is found where BIOS V1.4 puts its RAM disk. For another BIOS version, set `RAMBAS` and `RAMBLK` in the `.PAR` file.
 
 ## Connecting to `tdfsd` over `UART1`
 
