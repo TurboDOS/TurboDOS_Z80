@@ -17,12 +17,14 @@ DEFDID = (0101)		; Default master: tdfsd (node 0101h)
 ;
 ;	Drives: A: = local 2 MB MDRIVE, B:-E: = tdfsd A:-D:
 DSKAST = 00,DSKDRA,80,(0101),81,(0101),82,(0101),83,(0101)
+DSKAST+15 = 01,DSKDRC,02,DSKDRC,03,DSKDRC ; H:, I:, J: = SD card, hd1k slices 0-2
 DSKAST+1E = 00,DSKDRB,01,DSKDRB	; K: = RAM disk, L: = ROM disk (CP/M's A:, B:)
+DSKAST+24 = 00,DSKDRC,04,DSKDRC	; M: = SD card, CP/M's C:; N: = hd1k slice 3
 DSKAST+2A = 03,DSKDRB,02,DSKDRB	; O:, P: = serial flash, as in CP/M
 ;
 MEMRES = (0100)		; 256 B safety margin
 NMBUFS = 2		; 2 local disk buffers
-BUFSIZ = 1		; 256-byte buffer
+BUFSIZ = 2		; 512-byte buffer (not smaller: SD card sectors)
 NMBMBS = 4		; 4 message buffers for tdfsd
 ;
 AUTUSR = 080		; Autologon privileged user 0

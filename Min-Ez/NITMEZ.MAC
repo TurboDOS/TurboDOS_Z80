@@ -15,6 +15,7 @@ HDWNIT::
 	CALL	CONINA##		; UART0 console (A); needs the IVT of RTCNIT
 	CALL	DSKINA##		; initialize MDRIVE (parallel MRAM, A)
 	CALL	DSKINB##		; RAM, ROM and serial flash disks (DSKAUX, B)
+	CALL	DSKINC##		; SD card (DSKSD, C)
 	IF	USE_NET
 	CALL	CKTINA##		; initialize EMAC/KSZ8081MNX (Phase 3+)
 	ENDIF
