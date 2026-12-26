@@ -36,7 +36,8 @@ The letters follow CP/M 3:
 | :--- | :--- |
 | `C:` to `J:` | `cpmc.dsk` to `cpmj.dsk`, 8 MB each. Without its image a drive is not ready |
 | `M:` | RAM disk, 304 KB. Empty at each start, because MOS clears the RAM at a reset |
-| `K:`, `L:`, `N:`, `O:`, `P:` | `A:` to `E:` of `tdfsd` (`AGNET` only) |
+| `K:`, `L:`, `N:` | `A:` to `C:` of `tdfsd` node `0101h` (`AGNET` only) |
+| `O:`, `P:` | `A:`, `B:` of `tdfsd` node `0102h` (`AGNET` only) |
 | `A:`, `B:` | not assigned (floppy disks in CP/M 3) |
 
 An image must have its full 8 MB. Don't use one image under two systems at the
@@ -65,6 +66,12 @@ eZ80. In the configuration of `tdfsd` (the name of the port differs per cable):
 ```text
 tty = /dev/serial/by-id/usb-... 115200
 ```
+
+`AGNET.PAR` is set for a `tdfsd` that is a *member* (`controller = no`, `node =
+0x0102`, `local_node = 0x0301`): its serial lines are network circuit 3, and
+`FWDTBL` sends the messages for circuit 1 there. For a cable straight to the
+controller (node `0101h`, circuit 1), use `CKTAST = (0100),CKTDRA`, leave out the
+`FWDTBL` line and give `O:` and `P:` drives of `0101h`. A wrong setting gives "Network error" at once, without a message to `tdfsd`.
 
 `tdfsd` gives the Agon its node number. `CKTBRG` in `AGNET.PAR` sets another
 speed; only 115200 is tested.

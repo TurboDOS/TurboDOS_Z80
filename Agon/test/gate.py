@@ -6,7 +6,8 @@
 OUTDIR   output of Agon/build.sh
 COMDIR   folder with the TurboDOS commands (COPY.COM, DATE.COM, DIR.COM, ...)
 sgl      AGSGL: disks, clock, console
-net      AGNET with tdfsd over UART1 (a TCP connection)
+net      AGNET over UART1 (a TCP connection) with a tdfsd that is a member
+         (node 0102h, circuit 3), and through it the controller (node 0101h)
 card     AGSGL from a FAT32 card image, so with MOS's own SD card code
          (needs the Python package pyfatfs)
 
@@ -147,32 +148,45 @@ def sgl(check, tmp):
 
 def net(check, tmp):
     images(f'{tmp}/sd/td')
-    os.makedirs(f'{tmp}/srv')
-    open(f'{tmp}/srv/DOWN.BIN', 'wb').write(RAND)
-    with socket.socket() as s:
+    for n in ('ctrl', 'memb'):
+        os.makedirs(f'{tmp}/{n}')
+        open(f'{tmp}/{n}/DOWN.BIN', 'wb').write(RAND)
+    with socket.socket() as s, socket.socket(type=socket.SOCK_DGRAM) as u:
         s.bind(('127.0.0.1', 0))
-        port = s.getsockname()[1]
-    open(f'{tmp}/tdfsd.conf', 'w').write(f'listen = 127.0.0.1:{port}\ndrive A = {tmp}/srv\n')
-    log = open(f'{tmp}/tdfsd.log', 'wb')
-    srv = subprocess.Popen([os.environ['TDFSD'], '-c', f'{tmp}/tdfsd.conf', '-v'], stdout=log, stderr=log)
+        u.bind(('127.0.0.1', 0))
+        port, uport = s.getsockname()[1], u.getsockname()[1]
+    servers = []
+    for n, conf in (('ctrl', 'listen = none\nnode = 0x0101\nmac = 02:00:54:44:01:01\nprobe = 1\n'),
+                    ('memb', f'listen = 127.0.0.1:{port}\ncontroller = no\nnode = 0x0102\n'
+                             'local_node = 0x0301\nmac = 02:00:54:44:01:02\n')):
+        open(f'{tmp}/{n}.conf', 'w').write(f'{conf}ether = mcast:230.0.0.1:{uport}\nsysdir = {tmp}/{n}\ndrive A = {tmp}/{n}\n')
+        log = open(f'{tmp}/{n}.log', 'wb')
+        servers.append(subprocess.Popen([os.environ['TDFSD'], '-c', f'{tmp}/{n}.conf', '-v', '-v'], stdout=log, stderr=log))
+        time.sleep(1)
     time.sleep(1)
     a = Agon(f'{tmp}/sd', f'{tmp}/console.log', env={'UART1_TCP': f'127.0.0.1:{port}', 'AGON_RTC': '2028,12,31,9,5,0'}.items())
     try:
         check('boots AGNET', 'TurboDOS 1.44' in a.start('tdos c:agnet'))
         check('last day of a leap year', '31 Dec 28' in a.cmd('date'))
-        check('DIR of the tdfsd drive', 'DOWN' in a.cmd('dir k:'))
-        t = time.time()
-        a.cmd('copy k:down.bin c:', 90)
-        check('copy from tdfsd', True, f'{len(RAND) / (time.time() - t) / 1000:.1f} KB/s')
-        a.cmd('copy rand.bin k:up.bin', 90)
-        a.cmd('copy ugly.bin k:', 60)
+        check('DIR of the controller', 'DOWN' in a.cmd('dir k:'))
+        check('DIR of the member', 'DOWN' in a.cmd('dir o:'))
+        for x, to in (('k', 'c'), ('o', 'd')):
+            t = time.time()
+            a.cmd(f'copy {x}:down.bin {to}:', 90)
+            check(f'copy from {x.upper()}:', True, f'{len(RAND) / (time.time() - t) / 1000:.1f} KB/s')
+            a.cmd(f'copy rand.bin {x}:up.bin', 90)
+            a.cmd(f'copy ugly.bin {x}:', 60)
     finally:
         a.stop()
-        srv.kill()
-    srvfile = lambda n: open(next(f for f in glob.glob(f'{tmp}/srv/*') if f.upper().endswith('/' + n)), 'rb').read()
-    check('K: > C: same bytes', image_file(f'{tmp}/sd/td', 'c', 'DOWN.BIN') == RAND)
-    check('C: > K: same bytes', srvfile('UP.BIN') == RAND and srvfile('UGLY.BIN') == UGLY)
-    bad = re.search(r'(\d+) bad', open(f'{tmp}/tdfsd.log').read())
+        for s in servers:
+            s.kill()
+    srvfile = lambda n, f: open(next(p for p in glob.glob(f'{tmp}/{n}/*') if p.upper().endswith('/' + f)), 'rb').read()
+    for x, to, n in (('K', 'c', 'ctrl'), ('O', 'd', 'memb')):
+        check(f'{x}: > {to.upper()}: same bytes', image_file(f'{tmp}/sd/td', to, 'DOWN.BIN') == RAND)
+        check(f'C: > {x}: same bytes', srvfile(n, 'UP.BIN') == RAND and srvfile(n, 'UGLY.BIN') == UGLY)
+    log = open(f'{tmp}/memb.log').read()
+    check('node on circuit 3', re.search(r'is node 0x03', log))
+    bad = re.search(r'(\d+) bad', log)
     check('no bad frames', bad is None or bad[1] == '0', bad and bad[0])
 
 

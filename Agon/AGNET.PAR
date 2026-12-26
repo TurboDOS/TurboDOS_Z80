@@ -11,10 +11,14 @@ ATNCHR = 01E		; Attention = ^^ (CTRL-SHIFT-6)
 CLPCHR = 03E		; Command prompt = ">"
 AUTUSR = 080		; Autologon privileged user 0
 ;
-;	Network: 1 circuit via AGCKTU1 (UART1, 115200 8N1) to tdfsd, 0101h
+;	Network: 1 circuit via AGCKTU1 (UART1, 115200 8N1) to tdfsd. The tdfsd at
+;	the other end is a member (controller = no, local_node = 0301h), whose
+;	serial lines are circuit 3. It passes messages for circuit 1 on.
 NMBCKT = 1
-CKTAST = (0100),CKTDRA	; our node; tdfsd assigns one (HELNOD = 0100h)
-DEFDID = (0101)		; default destination: tdfsd
+CKTAST = (0300),CKTDRA	; circuit 3; tdfsd assigns our node (HELNOD = 0100h)
+DEFDID = (0101)		; default destination: the controller
+FWDTBL = 01,03,0FF	; circuit 1 is reached over circuit 3. For a cable to
+			; the controller itself see README "Network"
 ;CKTBRG = 5		; 230400 baud instead of 115200; not tested
 ;
 ;	Letters as in CP/M 3. Drivers: A = AGDSKSD, B = AGDSKRAM
@@ -22,9 +26,10 @@ DEFDID = (0101)		; default destination: tdfsd
 DSKAST = 0FF,(0000),0FF,(0000)	; A:, B: kept free, as in CP/M 3
 DSKAST+06 = 02,DSKDRA,03,DSKDRA,04,DSKDRA,05,DSKDRA ; C:-F: = cpmc.dsk to cpmf.dsk
 DSKAST+12 = 06,DSKDRA,07,DSKDRA,08,DSKDRA,09,DSKDRA ; G:-J: = cpmg.dsk to cpmj.dsk
-DSKAST+1E = 80,(0101),81,(0101)	; K:, L: = tdfsd A:, B:
+DSKAST+1E = 80,(0101),81,(0101)	; K:, L: = A:, B: of 0101h
 DSKAST+24 = 00,DSKDRB	; M: RAM disk
-DSKAST+27 = 82,(0101),83,(0101),84,(0101)	; N:, O:, P: = tdfsd C:, D:, E:
+DSKAST+27 = 82,(0101)	; N: = C: of 0101h
+DSKAST+2A = 80,(0102),81,(0102)	; O:, P: = A:, B: of 0102h, the member
 ;
 MEMRES = (0100)		; 256 B safety margin
 NMBUFS = 8		; 8 local disk buffers
