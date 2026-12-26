@@ -1,0 +1,15 @@
+;	HARNFAN.MAC: stands in for TurboDOS in the simulator, line editor FANLED.
+;	test_fanled.py does the work of the routines that only return here.
+	.Z80
+	NAME	('HARNFA')
+	PUBLIC	ALLOC,CLBPTR,CONIN,CONOUT,ECHO
+	EXTRN	INPLN
+	ASEG
+	ORG	100H
+	JP	INPLN
+ALLOC:	RET
+CONIN:	RET
+CONOUT:	RET
+ECHO:	RET
+CLBPTR:	DW	0C000H
+	END

@@ -2,7 +2,7 @@
 
 The TurboDOS Z80 1.44 operating-system modules as M80 source (`*.MAC`),
 disassembled from the `.REL` files of release 1.43. Every module of that
-release has source here and assembles with Microsoft M80; all but the four
+release has source here and assembles with Microsoft M80; all but those
 that 1.44 changes on purpose (`build/changed-1.44.txt`) match the shipped
 objects. `Min-Ez/` holds the drivers and systems for the Min-eZ V1.1M
 (eZ80F91) board, and `cmds/` the sources of DATE and DIR. Read README.md and
@@ -198,7 +198,7 @@ Min-eZ systems (see Min-Ez/README.md "Building"): `M80 =module` for each
 driver, then `GEN TDSGL.SYS ;KE000;UF8D0`, `GEN TDBPI.SYS ;KE000;UF8D0`,
 `GEN TDLOAD.COM`. After a change to a disk or console driver, run the
 simulator, `Min-Ez/sim/run.sh` (it needs `L80.COM` too), then test on John's
-board, which hangs off a Raspberry Pi.
+board, which hangs off a Raspberry Pi. It also tests the line editor `FANLED`.
 
 ## Rules and gotchas
 

@@ -182,6 +182,10 @@ def main():
     covered = set()             # shipped modules that one of ours matches
     for n in sorted(ours):
         name = ours[n].name
+        if name not in shipped and name in changed:
+            intended += 1
+            print(f'{n}: {changed[name]}')
+            continue
         if name not in shipped:
             print(f'{n}: no shipped module of this name')
             bad += 1
