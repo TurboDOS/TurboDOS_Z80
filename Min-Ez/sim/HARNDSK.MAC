@@ -1,0 +1,25 @@
+;	HARNDSK.MAC: stands in for TurboDOS in the simulator, disk drivers.
+;	WAIT# never really has to wait here; if it would, HALT stops the test.
+	.Z80
+	NAME	('HARNDS')
+	PUBLIC	WAIT,SIGNAL,DELAY,TICCNT,LNKPOL,TSTIFF
+	EXTRN	DSKINA,DSKINB,DSKINC,DSKIND,DSKDRA,DSKDRB,DSKDRC,DSKDRD,POLL
+	ASEG
+	ORG	100H
+	CALL	DSKINA
+	CALL	DSKINB
+	CALL	DSKINC
+	JP	DSKIND
+WAIT:	DEC	(HL)
+	RET	P
+	HALT
+SIGNAL:	INC	(HL)
+	RET
+DELAY:	LD	A,1
+	OUT	(1),A			; counted by the test
+	RET
+LNKPOL:	RET
+TSTIFF:	OR	A
+	RET
+TICCNT:	DW	0
+	END

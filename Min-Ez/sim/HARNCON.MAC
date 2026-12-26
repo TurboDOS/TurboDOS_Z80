@@ -1,0 +1,18 @@
+;	HARNCON.MAC: stands in for TurboDOS in the simulator, console driver.
+;	test_console.py does the work of the routines that only return here.
+	.Z80
+	NAME	('HARNCO')
+	PUBLIC	WAIT,SIGNAL,DELAY,LNKPOL,UNLINK,SETVEC,ATNCHR
+	EXTRN	CONDRA,CONINA,CONISR,RXHEAD,RXTAIL
+	ASEG
+	ORG	100H
+	JP	CONINA
+	JP	CONDRA
+WAIT:	RET
+SIGNAL:	RET
+DELAY:	RET
+LNKPOL:	RET
+UNLINK:	RET
+SETVEC:	RET
+ATNCHR:	DB	1EH
+	END
