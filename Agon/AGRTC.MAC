@@ -1,0 +1,248 @@
+	TITLE	TurboDOS Real-Time Clock Driver for the AgonLight2
+	SUBTTL	60 Hz tick from PRT 1; date and time from the VDP
+;
+;	AGRTC.MAC
+;	RTCNIT	sets TurboDOS's date and time and starts the 60 Hz tick
+;	SETVEC	sets an interrupt vector, for the other drivers
+;
+;	Date and time come from the clock of the VDP (ESP32). It answers only
+;	outside its terminal mode, so TDOS.BIN reads it before it starts the
+;	loader, and leaves the answer in the hand-over block (AGON.INC). The
+;	seconds since then are added from MOS's own counter. That clock has no
+;	battery: until it is set, TurboDOS has no date either.
+;
+;	The tick differs from the Implementor's Guide as on the Min-eZ. MOS runs
+;	the processor in mixed memory mode, in which an interrupt saves its state
+;	on the ADL stack. Only RETI.L can restore that, so the ISR does not end
+;	in ISRXIT#, and it has a stack of its own.
+;
+;	A tick that comes while MOS runs (MBASE = 0), or in other ADL code, is
+;	only counted. The next one in Z80 mode makes up for it. Changing MBASE and
+;	RAM_ADDR_U there, as for the other ticks, would lay the common memory
+;	over MOS's flash.
+;
+	.Z80
+	INCLUDE	AGON.INC
+;
+	NAME	('AGRTC')
+;
+T1CTL	EQU	83H			; PRT 1 (MOS uses PRT 0): control
+T1RRL	EQU	84H			; reload value
+T1RRH	EQU	85H
+RELOAD	EQU	19200			; 18.432 MHz / 16 / 19200 = 60 Hz
+;
+	DSEG
+;
+T1BNK:	DB	0			; interrupted MBASE
+TKPEND:	DB	0			; ticks counted but not yet given to TurboDOS
+RTCCNT:	DB	60
+T1SP:	DW	0
+	DS	64
+T1TOP	EQU	$
+;
+	CSEG
+;
+;	PRTISR: PRT 1 interrupt, entered in ADL mode
+;
+PRTISR:	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	IN0	A,(T1CTL)		; reset the interrupt
+	LD24HL	12,0
+	ADD	HL,SP
+	LD	A,(HL)			; mode byte of the interrupted program
+	CP	02H			; Z80 mode?
+	JR	NZ,T1.CNT
+	LD_A_MB
+	OR	A			; MOS?
+	JR	Z,T1.CNT
+	STA_M	T1BNK
+	CP	EXT_RAM			; bank 0 already? Then leave RAM_ADDR_U alone:
+	JR	Z,T1.GO			; the loader has no common memory
+	LD	A,EXT_RAM
+	LD_MB_A				; bank 0, with the common memory
+	OUT0	(RAMADU),A
+T1.GO:	JP_SIS	T1.Z80
+T1.CNT:	LD24HL	TKPEND,EXT_RAM
+	INC	(HL)
+	JR	T1.POP
+;
+T1.Z80:	LD	(T1SP),SP
+	LD	SP,T1TOP
+T1.NXT:	CALL	DLYTIC##		; one tick
+	LD	HL,RTCCNT
+	DEC	(HL)
+	JR	NZ,T1.PND
+	LD	(HL),60
+	CALL	RTCSEC##		; one second
+T1.PND:	LD	HL,TKPEND
+	LD	A,(HL)
+	OR	A
+	JR	Z,T1.OUT
+	DEC	(HL)
+	JR	T1.NXT
+T1.OUT:	LD	SP,(T1SP)
+	JP_LIL	T1.END
+;
+T1.END:	LDA_M	T1BNK
+	CP	EXT_RAM
+	JR	Z,T1.POP
+	LD_MB_A
+	OUT0	(RAMADU),A
+T1.POP:	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	EI
+	RETI_L
+;
+	COMMON	/?INIT?/
+;
+RTCNIT::CALL	GETDAT
+	LD	L,V.PRT1
+	LD	DE,PRTISR
+	CALL	SETVEC
+	XOR	A
+	OUT0	(T1CTL),A
+	LD	A,LOW RELOAD
+	OUT0	(T1RRL),A
+	LD	A,HIGH RELOAD
+	OUT0	(T1RRH),A
+	LD	A,57H			; interrupt, continuous, / 16, reload, on
+	OUT0	(T1CTL),A
+	RET
+;
+;	SETVEC: interrupt vector L to the routine at DE in bank 0. MOS has the
+;	table. Keeps BC, DE and HL. Interrupts must be off.
+;
+SETVEC::PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	(SV.ADR+1),DE
+	LD	A,L
+	LD	(SV.VEC+1),A
+	JP_LIL	SV.ADL
+SV.ADL:	PUSH	IX
+	PUSH	IY
+SV.ADR:	LD24HL	0,EXT_RAM
+SV.VEC:	LD24DE	0,0
+	LD	A,M.VECT
+	RSTMOS
+	POP	IY
+	POP	IX
+	JP_SIS	SV.Z80
+SV.Z80:	POP	HL
+	POP	DE
+	POP	BC
+	RET
+;
+;	GETDAT: date and time from the hand-over block, which MOS has as
+;	bits 0-3 month (0-11), 4-8 day, 9-11 day of the week, 12-20 day of the
+;	year, 21-25 hour, 26-31 minute; byte 4 second; byte 5 year - 1980.
+;
+GETDAT:	JP_LIL	GD.ADL
+GD.ADL:	LD24HL	HND_LO,HND_U
+	LD24DE	HNDBLK,EXT_RAM
+	LD24BC	HNDLEN,0
+	LDIR_L
+	LHL_M	HNDCAD			; MOS's counter now
+	LD24DE	MOSCLK,EXT_RAM
+	LD24BC	2,0
+	LDIR_L
+	JP_SIS	GD.Z80
+GD.Z80:	LD	HL,(HNDBLK)
+	LD	DE,4454H		; "TD"
+	OR	A
+	SBC	HL,DE
+	RET	NZ
+	LD	A,(HNDPKT+5)		; 1980 is what a clock says that nobody
+	DEC	A			; set; 1970 also happens
+	CP	119
+	RET	NC
+	ADD	A,33
+	LD	C,A			; C = years since 1948
+	LD	A,(HNDPKT+4)
+	CP	60
+	RET	NC
+	LD	(SECS##),A
+	LD	A,(HNDPKT+3)		; minute
+	RRCA
+	RRCA
+	AND	3FH
+	CP	60
+	RET	NC
+	LD	(MINS##),A
+	LD	HL,(HNDPKT+2)		; hour
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	LD	A,H
+	AND	1FH
+	CP	24
+	RET	NC
+	LD	(HOURS##),A
+	LD	A,(HNDPKT)		; month
+	AND	0FH
+	CP	12
+	RET	NC
+	LD	B,A
+	ADD	A,A
+	LD	E,A
+	LD	D,0
+	LD	HL,MONTAB
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)			; DE = days before the month
+	LD	HL,(HNDPKT)		; day
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	LD	A,H
+	AND	1FH
+	RET	Z
+	LD	L,A
+	LD	H,0
+	ADD	HL,DE
+	LD	A,C			; + 1 from March on in a leap year
+	AND	3
+	JR	NZ,GD.YR
+	LD	A,B
+	CP	2
+	JR	C,GD.YR
+	INC	HL
+GD.YR:	LD	DE,365			; + the years before
+GD.YL:	ADD	HL,DE
+	DEC	C
+	LD	A,C
+	AND	3			; 1948, 1952, ... to 2096
+	JR	NZ,GD.YN
+	INC	HL
+GD.YN:	LD	A,C
+	OR	A
+	JR	NZ,GD.YL
+	LD	(JDATE##),HL
+	LD	HL,(MOSCLK)		; seconds since the reading
+	LD	DE,(HNDCLK)
+	OR	A
+	SBC	HL,DE
+GD.SL:	LD	DE,120
+	OR	A
+	SBC	HL,DE
+	RET	C
+	PUSH	HL
+	CALL	RTCSEC##
+	POP	HL
+	JR	GD.SL
+;
+HNDBLK:	DS	2			; copy of the hand-over block
+HNDCLK:	DS	3
+HNDCAD:	DS	3
+HNDPKT:	DS	6
+MOSCLK::DS	2
+;
+MONTAB:	DW	0,31,59,90,120,151,181,212,243,273,304,334
+;
+	END

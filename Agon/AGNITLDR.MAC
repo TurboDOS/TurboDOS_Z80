@@ -1,0 +1,17 @@
+	TITLE	TurboDOS Initialization Routine (AgonLight2)
+;
+;	AGNITLDR.MAC
+;	Hardware init for AGLOAD (loader)
+;
+	.Z80
+	NAME	('AGNITL')
+;
+	COMMON	/?INIT?/
+;
+HDWNIT::
+	CALL	RTCNIT##		; date, 60 Hz tick; has SETVEC for the others
+	CALL	CONINA##		; console
+	CALL	DSKINA##		; SD card images (AGDSKSD, A)
+	RET
+;
+	END

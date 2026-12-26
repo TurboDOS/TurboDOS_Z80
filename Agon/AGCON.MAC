@@ -1,0 +1,268 @@
+	TITLE	TurboDOS Console Driver for the AgonLight2
+	SUBTTL	Screen and keyboard: the VDP (ESP32) on UART0
+;
+;	AGCON.MAC
+;	Console driver (CONDR@). MOS has set up UART0 and TDOS.BIN has put the
+;	VDP in its terminal mode: it shows what we send and sends the keys.
+;
+;	From EZCON (the Min-eZ). Differences: the UART is not set up here; the
+;	Backspace key, which sends DEL, gives BS, and NUL is dropped, both as in
+;	the CP/M 3 port.
+;
+;	Input is by interrupt into a 256-byte ring, because MOS (SD card) keeps
+;	the processor longer than the 16 characters of the UART last. The ISR
+;	drops RTS while the ring is nearly full. When the attention character
+;	arrives, it throws away the text typed ahead of it, because TurboDOS
+;	looks for it only at the front.
+;
+;	The ISR runs in ADL mode on the ADL stack and cannot call SIGNAL#. A
+;	process that waits for input waits for a semaphore, which a poll routine
+;	signals when the ring is no longer empty.
+;
+;	CONIN@ must be called after RTCNIT.
+;
+	.Z80
+	INCLUDE	AGON.INC
+;
+	NAME	('AGCON')
+;
+U0RBR	EQU	0C0H			; receive buffer
+U0THR	EQU	0C0H			; transmit holding
+U0IER	EQU	0C1H			; interrupt enable
+U0MCTL	EQU	0C4H			; modem control
+U0LSR	EQU	0C5H			; line status
+U0MSR	EQU	0C6H			; modem status
+;
+RXOFF	EQU	192			; drop RTS at this many characters
+RXON	EQU	64			; raise RTS again below this many
+;
+	DSEG
+;
+RXHEAD:	DB	0			; ring index of the next character stored (ISR)
+RXTAIL:	DB	0			; ring index of the next character read
+RXBUF:	DS	256			; ring buffer; empty when RXHEAD = RXTAIL
+;
+MXSPH:	DW	1			; mutual exclusion of waiting processes
+	DW	MXSPH+2
+	DW	MXSPH+2
+CISPH:	DW	0			; input available
+	DW	CISPH+2
+	DW	CISPH+2
+;
+	COMMON	/?INIT?/
+;
+CONIN@::XOR	A
+	OUT0	(U0IER),A
+	LD	L,V.UAR0
+	LD	DE,CONISR
+	CALL	SETVEC##		; in AGRTC
+	LD	A,IER_RX
+	OUT0	(U0IER),A
+	RET
+;
+;------------------------------------------------------------------------------
+;  Code Segment
+;------------------------------------------------------------------------------
+	CSEG
+;
+;  CONDR@:: Main Console Driver Entry Point (GEN maps @ -> A, B, C, ...)
+;  Entry: B = console unit, E = function code, C = char (for E=2, 10)
+;  Must preserve SP, IX, IY.
+;
+CONDR@::
+	LD	A,E			; dispatch common fast-path codes first
+	OR	A
+	JR	Z,CN_ST			; E=0 : look-ahead input status
+	CP	2
+	JP	Z,CN_OUT		; E=2 : blocking output char in C
+	CP	10
+	JP	Z,CN_OPT		; E=10: conditional non-blocking output
+	DEC	A
+	JR	Z,CN_IN			; E=1 : read input char into A
+	CP	7			; E=8 (was 8, DEC -> 7)
+	JP	Z,CN_ERR		; E=8 : enter error-message mode
+	CP	8			; E=9 (was 9, DEC -> 8)
+	JP	Z,CN_ERR		; E=9 : exit error-message mode
+	XOR	A			; unsupported function
+	RET
+;
+;------------------------------------------------------------------------------
+;  E = 0: Look-ahead status (MUST NOT consume char or dispatch)
+;  Exit: A = 0FFh and C = char if available; A = 0 if none.
+;------------------------------------------------------------------------------
+CN_ST:
+	LD	A,(RXTAIL)		; ring empty?
+	LD	HL,RXHEAD
+	CP	(HL)
+	JR	Z,CS_NO
+	LD	HL,RXBUF		; HL = next character
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	LD	C,(HL)			; return char in C (not consumed!)
+	LD	A,0FFH
+	RET
+CS_NO:	XOR	A			; A = 0 (no character available)
+	RET
+;
+;------------------------------------------------------------------------------
+;  E = 1: Console input (returns character in A; waits if necessary)
+;------------------------------------------------------------------------------
+CN_IN:
+	DI				; the ISR may change RXTAIL too
+	LD	HL,RXHEAD
+	LD	A,(RXTAIL)
+	CP	(HL)
+	JR	NZ,CI_GOT
+	EI				; need interrupts enabled
+	LD	HL,MXSPH		; one process at a time: there is only
+	CALL	WAIT##			; one poll routine to link
+	LD	DE,CIPOLL
+	CALL	LNKPOL##		; activate the poll routine
+	CALL	CIPRTN			; pretest
+	LD	HL,CISPH
+	CALL	WAIT##			; wait for input
+	LD	HL,MXSPH
+	CALL	SIGNAL##
+	JR	CN_IN
+CI_GOT:
+	LD	HL,RXBUF		; HL = next character
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	LD	B,(HL)			; B = character
+	INC	A
+	LD	(RXTAIL),A		; consume it
+	EI
+	LD	C,A
+	LD	A,(RXHEAD)
+	SUB	C			; characters left
+	CP	RXON
+	JR	NC,CI_RET
+	LD	A,MCTL_R		; room again: raise RTS
+	OUT0	(U0MCTL),A
+CI_RET:
+	LD	A,B			; return character in A
+	RET
+;
+;  Poll routine, linked only while a process waits for input
+;
+CIPOLL:	DW	0,0			; poll list linkage
+CIPRTN:
+	LD	HL,RXHEAD
+	LD	A,(RXTAIL)
+	CP	(HL)
+	RET	Z			; still no input
+	LD	HL,CISPH
+	CALL	SIGNAL##		; wake the process, once
+	LD	HL,CIPOLL
+	JP	UNLINK##
+;
+;------------------------------------------------------------------------------
+;  CONISR: UART0 receive ISR, entered in ADL=1 through the vector set by AGRTC
+;  Runs entirely in ADL=1 with 24-bit addresses, so it works whichever bank is
+;  selected, and leaves MBASE alone. Registers are saved on SPL.
+;------------------------------------------------------------------------------
+CONISR:
+	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+CR_LP:
+	IN0	A,(U0LSR)
+	BIT	0,A			; LSR_DR: another character?
+	JR	Z,CR_X
+	AND	LSR_BD			; parity / framing / break?
+	LD	C,A
+	IN0	A,(U0RBR)
+	LD	B,A			; B = character
+	LD	A,C
+	OR	A
+	JR	NZ,CR_LP		; yes: discard it
+	OR	B
+	JR	Z,CR_LP			; discard NUL too
+	CP	7FH			; the Backspace key sends DEL
+	JR	NZ,CR_ATN
+	LD	B,8
+CR_ATN:
+	LDA_M	ATNCHR##
+	CP	B			; attention character?
+	JR	NZ,CR_STO
+	LDA_M	RXHEAD			; yes: discard the text typed ahead
+	STA_M	RXTAIL
+CR_STO:
+	LD24DE	0,0
+	LDA_M	RXHEAD
+	LD	E,A
+	INC	A
+	LD	C,A			; C = new head
+	LDA_M	RXTAIL
+	CP	C
+	JR	Z,CR_LP			; ring full: character is lost
+	LD24HL	RXBUF,EXT_RAM
+	ADD	HL,DE
+	LD	(HL),B
+	LD	B,A			; B = tail
+	LD	A,C
+	STA_M	RXHEAD
+	SUB	B			; characters in the ring
+	CP	RXOFF
+	JR	C,CR_LP
+	XOR	A			; nearly full: drop RTS
+	OUT0	(U0MCTL),A
+	JR	CR_LP
+CR_X:
+	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	EI
+	RETI_L
+;
+;------------------------------------------------------------------------------
+;  E = 2: Console output (writes character in C; respects CTS and THRE)
+;------------------------------------------------------------------------------
+CN_OUT:
+	IN0	A,(U0MSR)		; read UART0_MSR (0C6h)
+	BIT	4,A			; MSR_CT (bit 4): CTS active?
+	JR	Z,CO_WT
+	IN0	A,(U0LSR)		; read UART0_LSR (0C5h)
+	BIT	5,A			; LSR_TH (bit 5): THRE empty?
+	JR	Z,CO_WT
+	OUT0	(U0THR),C		; write UART0_THR (0C0h)
+	RET
+CO_WT:
+	PUSH	BC			; preserve output char in C across DELAY#
+	LD	HL,0
+	CALL	DELAY##
+	POP	BC
+	JR	CN_OUT
+;
+;------------------------------------------------------------------------------
+;  E = 10: Conditional non-blocking output (no DELAY#/WAIT#)
+;  Exit: A = 0FFh if char in C was sent; A = 0 if busy (TurboDOS calls E=2).
+;------------------------------------------------------------------------------
+CN_OPT:
+	IN0	A,(U0MSR)		; check CTS (UART0_MSR bit 4)
+	BIT	4,A
+	JR	Z,COP_NO
+	IN0	A,(U0LSR)		; check THRE (UART0_LSR bit 5)
+	BIT	5,A
+	JR	Z,COP_NO
+	OUT0	(U0THR),C		; send character immediately
+	LD	A,0FFH			; accepted
+	RET
+COP_NO:
+	XOR	A			; busy / CTS deasserted -> caller uses E=2
+	RET
+;
+;------------------------------------------------------------------------------
+;  E = 8 / E = 9: Enter / Exit error-message mode (output CR-LF)
+;------------------------------------------------------------------------------
+CN_ERR:
+	LD	C,0DH			; CR
+	CALL	CN_OUT
+	LD	C,0AH			; LF
+	JP	CN_OUT
+;
+	END

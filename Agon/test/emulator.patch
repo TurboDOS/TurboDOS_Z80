@@ -1,0 +1,80 @@
+diff --git a/agon-cli-emulator/src/main.rs b/agon-cli-emulator/src/main.rs
+index c7c977f..f216754 100644
+--- a/agon-cli-emulator/src/main.rs
++++ b/agon-cli-emulator/src/main.rs
+@@ -50,6 +50,12 @@ fn handle_vdp(
+     vdp_terminal_mode: &mut bool,
+ ) -> bool {
+     match rx_from_ez80.try_recv() {
++        Ok(data) if *vdp_terminal_mode => {
++            // terminal emulator: every byte goes to the screen
++            if data != 0xd { std::io::stdout().write_all(&[data]).unwrap(); }
++            std::io::stdout().flush().unwrap();
++            true
++        }
+         Ok(data) => {
+             match data {
+                 // one zero byte sent before everything else. real VDP ignores
+@@ -100,7 +106,16 @@ fn handle_vdp(
+                                 0x87 => {
+                                     let mode = rx_from_ez80.recv().unwrap();
+                                     if mode == 0 {
+-                                        send_bytes(&tx_to_ez80, &vec![0x87, 6, 0, 0, 0, 0, 0, 0]);
++                                        // AGON_RTC=year,month,day,hour,minute,second sets the reply
++                                        let mut p = vec![0x87u8, 6, 0, 0, 0, 0, 0, 0];
++                                        if let Ok(s) = std::env::var("AGON_RTC") {
++                                            let v: Vec<u32> = s.split(',').map(|x| x.parse().unwrap()).collect();
++                                            let d = (v[1] - 1) | v[2] << 4 | v[3] << 21 | v[4] << 26;
++                                            p[2..6].copy_from_slice(&d.to_le_bytes());
++                                            p[6] = v[5] as u8;
++                                            p[7] = (v[0] - 1980) as u8;
++                                        }
++                                        send_bytes(&tx_to_ez80, &p);
+                                     } else {
+                                         println!("unknown packet VDU 0x17, 0, 0x87, 0x{:x}", mode);
+                                     }
+@@ -108,6 +123,7 @@ fn handle_vdp(
+                                 0xff => {
+                                     println!("ez80 request to enter VDP terminal mode.");
+                                     *vdp_terminal_mode = true;
++                                    tx_to_ez80.send(0x11).unwrap();
+                                 }
+                                 v => {
+                                     println!("unknown packet VDU 0x17, 0, 0x{:x}", v);
+@@ -182,7 +198,7 @@ fn start_vdp(
+                             tx_vdp_to_ez80.send(*ch).unwrap();
+                             std::thread::sleep(std::time::Duration::from_micros(100));
+                         }
+-                        tx_vdp_to_ez80.send(10).unwrap();
++                        tx_vdp_to_ez80.send(13).unwrap();
+                     } else {
+                         send_keys(&tx_vdp_to_ez80, &line);
+                         send_keys(&tx_vdp_to_ez80, "\r");
+@@ -229,6 +245,16 @@ impl SerialLink for ChannelSerialLink {
+     }
+ }
+ 
++// UART1_TCP=host:port connects UART1 to a TCP server
++struct TcpLink(std::net::TcpStream);
++impl SerialLink for TcpLink {
++    fn send(&mut self, b: u8) { let _ = self.0.write_all(&[b]); }
++    fn recv(&mut self) -> Option<u8> {
++        let mut b = [0u8];
++        match std::io::Read::read(&mut self.0, &mut b) { Ok(1) => Some(b[0]), _ => None }
++    }
++    fn read_clear_to_send(&mut self) -> bool { true }
++}
+ const PREFIX: Option<&'static str> = option_env!("PREFIX");
+ 
+ fn main() {
+@@ -310,6 +336,10 @@ fn main() {
+                 }),
+                 uart1_link: if args.uart1_esp8266 {
+                     Box::new(Esp8266Link::new(args.esp8266_trace))
++                } else if let Ok(a) = std::env::var("UART1_TCP") {
++                    let t = std::net::TcpStream::connect(a).unwrap();
++                    t.set_nonblocking(true).unwrap(); t.set_nodelay(true).unwrap();
++                    Box::new(TcpLink(t))
+                 } else {
+                     Box::new(DummySerialLink {})
+                 },

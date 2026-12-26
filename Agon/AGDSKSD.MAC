@@ -1,0 +1,197 @@
+	TITLE	TurboDOS Disk Driver for the SD Card of the AgonLight2
+;
+;	AGDSKSD.MAC
+;	Disk driver (DSKDR@) for C: to J:, the disk images cpmc.dsk to cpmj.dsk
+;	of the CP/M 2.2 and CP/M 3 ports in the FAT32 file system of the card.
+;	The unit number is the drive letter: 2 = C:, 9 = J:.
+;
+;	MOS does the work, through its file functions. The images must be in the
+;	directory that TurboDOS was started from. A drive without an image is
+;	not ready.
+;
+;	An image is opened at its first use and stays open. MOS allows 8 open
+;	files, one for each drive. Closing one would make MOS ask the VDP for the
+;	time, which the VDP shows on the screen in its terminal mode. An image is
+;	always 8 MB, so its directory entry never changes, and a reset without
+;	closing it does no harm.
+;
+;	MOS wants MBASE = 0. The clock interrupt knows from that that it may not
+;	run TurboDOS code (see AGRTC). MOS never waits for a TurboDOS event and
+;	other processes stand still meanwhile, so there is no semaphore.
+;
+	.Z80
+	INCLUDE	AGON.INC
+;
+	NAME	('AGSD')
+;
+FA.RW	EQU	3			; read and write an existing file
+TRACKS	EQU	1024
+;
+	DSEG
+;
+DST:	DB	86H			; fixed, 8 KB blocks
+	DW	1024			; blocks
+	DB	8			; directory blocks (2048 entries)
+	DB	2			; 512-byte sectors
+	DW	16			; sectors per track
+	DW	TRACKS
+	DW	0			; reserved tracks
+;
+HANDLE:	DB	0,0,0,0,0,0,0,0		; MOS file handles of C: to J:, 0 = closed
+FNAME:	DB	'cpmx.dsk',0
+CURHND:	DB	0
+FUNC:	DB	0			; M.READ or M.WRIT
+OFF24:	DB	0,0,0			; place in the image; the low byte stays 0
+DMA24:	DB	0,0,EXT_RAM
+LEN24:	DB	0,0,0
+GOT24:	DB	0,0,0			; bytes that MOS transferred
+;
+	COMMON	/?INIT?/
+;
+;	Close all files: the loader leaves its image open, and with it there
+;	would be too few for 8 drives.
+;
+DSKIN@::JP_LIL	SI.ADL
+SI.ADL:	PUSH	IX
+	PUSH	IY
+	XOR	A
+	LD_MB_A
+	LD24BC	0,0
+	LD	A,M.CLOS
+	RSTMOS
+	LD	A,EXT_RAM
+	LD_MB_A
+	POP	IY
+	POP	IX
+	JP_SIS	SI.Z80
+SI.Z80:	RET
+;
+	CSEG
+;
+;	Driver entry: IX = PDR packet
+;
+DSKDR@::LD	A,(IX+PDRFCN)
+	CP	2
+	JR	C,RDWR
+	JR	Z,GETDST
+	CP	3
+	JR	Z,READY
+FAIL:	LD	A,0FFH			; 4 = format: an error
+	RET
+;
+GETDST:	CALL	READY
+	OR	A
+	RET	Z
+	LD	HL,DST
+	LD	(IX+PDRDST),L
+	LD	(IX+PDRDST+1),H
+	RET
+;
+;	READY: A = -1 if the image is open, or can be opened; A = 0 if not.
+;	Leaves the handle in CURHND.
+;
+READY:	LD	A,(IX+PDRDRV)
+	SUB	2
+	CP	8
+	JR	NC,RY.NO
+	LD	E,A
+	LD	D,0
+	LD	HL,HANDLE
+	ADD	HL,DE
+	LD	A,(HL)
+	OR	A
+	JR	NZ,RY.OK
+	LD	A,E
+	ADD	A,'c'
+	LD	(FNAME+3),A
+	PUSH	HL
+	JP_LIL	RY.ADL
+RY.ADL:	PUSH	IX
+	PUSH	IY
+	XOR	A
+	LD_MB_A
+	LD24HL	FNAME,EXT_RAM
+	LD24BC	FA.RW,0
+	LD	A,M.OPEN
+	RSTMOS
+	LD	B,A
+	LD	A,EXT_RAM
+	LD_MB_A
+	LD	A,B
+	POP	IY
+	POP	IX
+	JP_SIS	RY.Z80
+RY.Z80:	POP	HL
+	LD	(HL),A
+	OR	A
+	RET	Z			; no such image
+RY.OK:	LD	(CURHND),A
+	LD	A,0FFH
+	RET
+RY.NO:	XOR	A
+	RET
+;
+;	Read (0) or write (1)
+;
+RDWR:	ADD	A,M.READ
+	LD	(FUNC),A
+	CALL	READY
+	OR	A
+	JR	Z,FAIL
+	LD	L,(IX+PDRTRK)
+	LD	H,(IX+PDRTRK+1)
+	LD	A,H
+	CP	HIGH TRACKS
+	JR	NC,FAIL
+	ADD	HL,HL			; offset = (track * 16 + sector) * 512
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	LD	E,(IX+PDRSEC)
+	LD	D,0
+	ADD	HL,DE
+	ADD	HL,HL			; * 2 here, * 256 by the place in OFF24
+	LD	(OFF24+1),HL
+	LD	L,(IX+PDRDMA)
+	LD	H,(IX+PDRDMA+1)
+	LD	(DMA24),HL
+	LD	L,(IX+PDRTC)
+	LD	H,(IX+PDRTC+1)
+	LD	(LEN24),HL
+	JP_LIL	RW.ADL
+RW.ADL:	PUSH	IX
+	PUSH	IY
+	XOR	A
+	LD_MB_A
+	LD24BC	0,0
+	LDA_M	CURHND
+	LD	C,A
+	LHL_M	OFF24
+	LD24DE	0,0
+	LD	A,M.SEEK
+	RSTMOS
+	OR	A			; FatFs result, 0 = good
+	LD24DE	0,0
+	JR	NZ,RW.END
+	LD24BC	0,0
+	LDA_M	CURHND
+	LD	C,A
+	LHL_M	DMA24
+	LDE_M	LEN24
+	LDA_M	FUNC
+	RSTMOS
+RW.END:	SDE_M	GOT24
+	LD	A,EXT_RAM
+	LD_MB_A
+	POP	IY
+	POP	IX
+	JP_SIS	RW.Z80
+RW.Z80:	LD	HL,(GOT24)		; all bytes?
+	LD	DE,(LEN24)
+	OR	A
+	SBC	HL,DE
+	JP	NZ,FAIL
+	XOR	A
+	RET
+;
+	END

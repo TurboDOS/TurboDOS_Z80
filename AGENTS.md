@@ -178,6 +178,7 @@ disagree, tell John before you pick one.
 | `build/changed-1.44.txt` | the modules that differ from 1.43 on purpose |
 | `cmds/` | DATE and DIR sources, `cmds/build.sh OUTDIR` |
 | `Min-Ez/` | Min-eZ drivers (`.MAC`, CRLF), `.GEN`/`.PAR` for TDSGL, TDBPI and the loader TDLOAD; its README has the memory map, the drives and the differences from the guide |
+| `Agon/` | AgonLight2 (eZ80F92, MOS) drivers (`.MAC`, CRLF), `.GEN`/`.PAR` for AGSGL, AGNET and the loader AGLOAD, `build.sh`, `test/gate.py`; see its README |
 | `images/` | the bootable 1.44 SIMH release image (zip) |
 
 ## Build and test
@@ -200,11 +201,14 @@ driver, then `GEN TDSGL.SYS ;KE000;UF8D0`, `GEN TDBPI.SYS ;KE000;UF8D0`,
 simulator, `Min-Ez/sim/run.sh` (it needs `L80.COM` too), then test on John's
 board, which hangs off a Raspberry Pi. It also tests the line editor `FANLED`.
 
+AgonLight2 systems: `Agon/build.sh DIST OUTDIR`, then `Agon/test/gate.py` in the
+Agon emulator (Agon/README.md "Testing"), then John's board.
+
 ## Rules and gotchas
 
 * **Line ends.** M80 needs CR LF and says "No END statement" without it.
-  The OS modules here are LF; the `Min-Ez/` files are CRLF and must stay
-  so. Check with `file` after editing.
+  The OS modules here are LF; the `Min-Ez/` files and the M80 and GEN files
+  in `Agon/` are CRLF and must stay so. Check with `file` after editing.
 * **M80 and common blocks.** M80 can put an external reference or a start
   address in the wrong common block without an error. `LCLUSR.MAC` and
   `SYSNIT.MAC` work around it; run `verify.sh` after a change to a module

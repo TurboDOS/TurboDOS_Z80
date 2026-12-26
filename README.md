@@ -103,6 +103,14 @@ distribution.
 of each file). `cmds/build.sh OUTDIR` builds them. It needs `M80.COM` and
 `GEN.COM` in `TOOLSZ80`.
 
+## Boards
+
+The drivers for RomWBW boards are in
+[TurboDOS/RomWBW](https://github.com/TurboDOS/RomWBW). Here are those for two
+eZ80 boards: [`Min-Ez/`](Min-Ez/README.md) (Min-eZ V1.1M) and
+[`Agon/`](Agon/README.md) (Olimex AgonLight2; the network
+system is tested in an emulator only).
+
 ## Assemble and compare
 
 `build/verify.sh [OUTDIR]` assembles every module and compares it with the
