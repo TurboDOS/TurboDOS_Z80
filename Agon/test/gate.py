@@ -19,7 +19,7 @@ All three run at the same time. Prints a line per check; exits with 1 if one
 fails, and keeps the console logs in the folder that it names.
 """
 import concurrent.futures as cf
-import glob, os, random, re, socket, subprocess, sys, tempfile, threading, time
+import glob, os, random, re, signal, socket, subprocess, sys, tempfile, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cpmimg
 
@@ -176,6 +176,16 @@ def net(check, tmp):
             check(f'copy from {x.upper()}:', True, f'{len(RAND) / (time.time() - t) / 1000:.1f} KB/s')
             a.cmd(f'copy rand.bin {x}:up.bin', 90)
             a.cmd(f'copy ugly.bin {x}:', 60)
+        size = os.path.getsize(f'{tmp}/memb.log')
+        boot = int(re.findall('0x0100 up .boot id ([0-9A-F]+)', open(f'{tmp}/memb.log').read())[0], 16)
+        # HELLO sent two other fields in place of these bytes once, both zero
+        check('boot id is random', boot & 0xFFFF00, f'{boot:08X}')
+        servers[1].send_signal(signal.SIGSTOP)  # the Agon takes tdfsd for lost and says HELLO
+        time.sleep(7)
+        servers[1].send_signal(signal.SIGCONT)
+        time.sleep(4)
+        check('no restart seen after a pause of tdfsd', 'restarted' not in open(f'{tmp}/memb.log').read()[size:])
+        check('DIR after the pause', 'DOWN' in a.cmd('dir o:'))
     finally:
         a.stop()
         for s in servers:
