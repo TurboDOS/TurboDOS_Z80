@@ -1,7 +1,7 @@
 	TITLE	TurboDOS Initialization Routine (AgonLight2)
 ;
 ;	AGNITNET.MAC
-;	Hardware init for AGNET (banked, network)
+;	Hardware init for AGNET and AGETH (banked, network)
 ;
 	.Z80
 	NAME	('AGNITN')
@@ -14,7 +14,7 @@ HDWNIT::
 	CALL	CONINA##		; console
 	CALL	DSKINA##		; SD card images (AGDSKSD, A)
 	CALL	DSKINB##		; RAM disk (AGDSKRAM, B)
-	CALL	CKTINA##		; tdfsd on UART1
+	CALL	CKTINA##		; circuit driver for tdfsd
 	RET
 ;
 	END

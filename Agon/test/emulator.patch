@@ -78,3 +78,600 @@ index c7c977f..f216754 100644
                  } else {
                      Box::new(DummySerialLink {})
                  },
+diff --git a/agon-ez80-emulator/src/agon_machine.rs b/agon-ez80-emulator/src/agon_machine.rs
+index 9916d70..c5865d6 100644
+--- a/agon-ez80-emulator/src/agon_machine.rs
++++ b/agon-ez80-emulator/src/agon_machine.rs
+@@ -1,5 +1,5 @@
+ use crate::{
+-    debugger, f92_watchdog, gpio, gpio_video, hostfs, i2c, mos, prt_timer, spi_sdcard, uart,
++    debugger, enc28j60, f92_watchdog, gpio, gpio_video, hostfs, i2c, mos, prt_timer, spi_sdcard, uart,
+ };
+ use ez80::*;
+ use rand::Rng;
+@@ -22,6 +22,11 @@ pub struct AgonMachine {
+     uart1: uart::Uart,
+     i2c: i2c::I2c,
+     spi_sdcard: spi_sdcard::SpiSdcard,
++    enc: Option<enc28j60::Enc28j60>, // on PC2
++    spi_brg: u16,
++    spi_ctl: u8,
++    enc_rx: u8,
++    enc_done: Option<u64>, // when the byte to or from it is through
+     // MOS FatFs calls served from a host directory
+     hostfs: hostfs::HostFs,
+     enable_hostfs: bool,
+@@ -96,6 +101,10 @@ impl Machine for AgonMachine {
+         self.uart1.reset();
+         self.i2c.reset();
+         self.spi_sdcard.reset_bus();
++        self.spi_brg = 2;
++        self.spi_ctl = 4;
++        self.enc_done = None;
++        self.enc_select();
+         self.onchip_mem_enable = true;
+         self.onchip_mem_segment = 0xff;
+         self.flash_addr_u = 0;
+@@ -216,19 +225,33 @@ impl Machine for AgonMachine {
+             0xba => {
+                 // SPI control register
+                 //println!("Read SPI_CTL");
+-                self.spi_sdcard.get_spi_control_register()
++                self.spi_ctl
+             }
+ 
+             0xbb => {
+                 // SPI status register
+                 //println!("Read SPI_SR");
+-                self.spi_sdcard.get_spi_status_register()
++                if self.pc2_low() {
++                    let now = self.now();
++                    if self.enc_done.is_some_and(|t| now >= t) {
++                        self.enc_done = None;
++                        0x80
++                    } else {
++                        0
++                    }
++                } else {
++                    self.spi_sdcard.get_spi_status_register()
++                }
+             }
+ 
+             0xbc => {
+                 // SPI receive buffer register
+                 //println!("Read SPI_RBR");
+-                self.spi_sdcard.send_byte().unwrap_or(0xff)
++                if self.pc2_low() {
++                    self.enc_rx
++                } else {
++                    self.spi_sdcard.send_byte().unwrap_or(0xff)
++                }
+             }
+ 
+             0xc0 => {
+@@ -368,19 +391,23 @@ impl Machine for AgonMachine {
+                 } else {
+                     self.gpios.c.set_dr(value);
+                     self.gpios.c.update();
++                    self.enc_select();
+                 }
+             }
+             0x9f => {
+                 self.gpios.c.set_ddr(value);
+                 self.gpios.c.update();
++                self.enc_select();
+             }
+             0xa0 => {
+                 self.gpios.c.set_alt1(value);
+                 self.gpios.c.update();
++                self.enc_select();
+             }
+             0xa1 => {
+                 self.gpios.c.set_alt2(value);
+                 self.gpios.c.update();
++                self.enc_select();
+             }
+ 
+             0xa2 => {
+@@ -435,9 +462,11 @@ impl Machine for AgonMachine {
+                 self.onchip_mem_segment = value;
+             }
+ 
++            0xb8 => self.spi_brg = self.spi_brg & 0xff00 | value as u16,
++            0xb9 => self.spi_brg = self.spi_brg & 0xff | (value as u16) << 8,
+             0xba => {
+                 // SPI control register
+-                //println!("Write SPI_CTL with 0x{:x}", value);
++                self.spi_ctl = value;
+             }
+ 
+             0xbb => {
+@@ -448,7 +477,11 @@ impl Machine for AgonMachine {
+             0xbc => {
+                 // SPI transmit shift register
+                 //println!("Write SPI_TSR with 0x{:x}", value);
+-                self.spi_sdcard.recv_byte(value)
++                if self.pc2_low() {
++                    self.enc_byte(value)
++                } else {
++                    self.spi_sdcard.recv_byte(value)
++                }
+             }
+ 
+             /* UART0_REG_THR - send data to VDP */
+@@ -558,6 +591,54 @@ pub struct AgonMachineConfig {
+ }
+ 
+ impl AgonMachine {
++    fn now(&self) -> u64 {
++        self.total_cycles_elapsed + self.cycle_counter.get() as u64
++    }
++
++    /// The chip select of the ENC28J60: PC2 is an output, and low
++    fn pc2_low(&self) -> bool {
++        self.gpios.c.get_mode(2) == 0
++    }
++
++    fn enc_select(&mut self) {
++        let (now, low) = (self.now(), self.pc2_low());
++        let busy = self.enc_done.is_some();
++        let sd = self.gpios.b.get_mode(4) == 0;
++        let uart = !(2..=3).contains(&self.gpios.c.get_mode(0)) || !(2..=3).contains(&self.gpios.c.get_mode(1));
++        if let Some(e) = &mut self.enc {
++            if busy {
++                e.misuse("select changed during a byte".into());
++            }
++            if low && sd {
++                e.misuse("selected together with the SD card".into());
++            }
++            if low && uart {
++                e.misuse("PC0 or PC1 is not an input: against LEDA, WOL".into());
++            }
++            e.set_selected(low, now);
++        }
++    }
++
++    fn enc_byte(&mut self, value: u8) {
++        let now = self.now();
++        let (ctl, brg) = (self.spi_ctl & 0x3c, self.spi_brg);
++        let busy = self.enc_done.is_some();
++        self.enc_rx = 0xff;
++        if ctl & 0x30 != 0x30 {
++            return; // SPI off or not the master: nothing happens
++        }
++        self.enc_done = Some(now + 16 * brg as u64);
++        if let Some(e) = &mut self.enc {
++            if busy {
++                e.misuse("byte written before the last one was through".into());
++            }
++            if ctl != 0x30 || brg < 3 {
++                e.misuse(format!("SPI_CTL {:02x}, divisor {}", ctl, brg));
++            }
++            self.enc_rx = e.transfer(value, now);
++        }
++    }
++
+     pub fn new(config: AgonMachineConfig) -> Self {
+         // external ram size must be power of two
+         assert!(config.external_ram_size == config.external_ram_size.next_power_of_two());
+@@ -574,6 +655,11 @@ impl AgonMachine {
+             uart1: uart::Uart::new(config.uart1_link, uart::RxMode::LineRate),
+             i2c: i2c::I2c::new(),
+             spi_sdcard: spi_sdcard::SpiSdcard::new(),
++            enc: enc28j60::Enc28j60::from_env(),
++            spi_brg: 2,
++            spi_ctl: 4,
++            enc_rx: 0xff,
++            enc_done: None,
+             hostfs: {
+                 let mut hostfs = hostfs::HostFs::default();
+                 hostfs.set_root(std::env::current_dir().unwrap());
+diff --git a/agon-ez80-emulator/src/enc28j60.rs b/agon-ez80-emulator/src/enc28j60.rs
+new file mode 100644
+index 0000000..19be6cb
+--- /dev/null
++++ b/agon-ez80-emulator/src/enc28j60.rs
+@@ -0,0 +1,391 @@
++//! Model of a Microchip ENC28J60 Ethernet controller on the SPI port, with its
++//! chip select on PC2, as an Olimex MOD-ENC28J60 has on the AgonLight2's UEXT.
++//!
++//! ENC28J60=mcast:GROUP:PORT connects it to a UDP multicast "hub", one
++//! datagram per Ethernet frame, like tdfsd's "ether = mcast:".
++//! ENC_REV    silicon revision it reports (6 = B7). Up to 4 (B4), every third
++//!            write to a MAC register gets lost (erratum 1)
++//! ENC_LOSS   percentage of the frames that get lost, in either direction
++//! ENC_STALL  every n-th frame sent never leaves the transmitter until it is
++//!            reset (erratum 12)
++//! ENC_LINK   0 = the PHY reports no link
++//!
++//! What the chip would not accept or what its errata forbid is reported as
++//! "ENC28J60 misuse: ..." on stderr.
++
++use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
++use std::os::fd::FromRawFd;
++
++const MS: u64 = 18_432; // CPU clocks
++const EIE: u8 = 0x1b;
++const EIR: u8 = 0x1c;
++const ESTAT: u8 = 0x1d;
++const ECON2: u8 = 0x1e;
++const ECON1: u8 = 0x1f;
++const RXEN: u8 = 0x04;
++const TXRTS: u8 = 0x08;
++
++pub struct Enc28j60 {
++    sock: UdpSocket,
++    to: SocketAddrV4,
++    regs: [[u8; 32]; 4], // 1Bh and up only in [0]
++    phy: [u16; 32],
++    mem: Vec<u8>,
++    rx_wr: u16,
++    rdpt_low: u8,
++    sending: Option<(u64, Vec<u8>)>, // done at, frame; u64::MAX = stalled
++    reset_at: u64,
++    selected: bool,
++    cmd: Vec<u8>, // bytes since the select, at most 3
++    rev: u8,
++    loss: u32,
++    stall: u32,
++    link: bool,
++    seed: u32,
++    mac_writes: u32,
++    sent: u32,
++    taken: u32,
++    overflow: u32,
++    told: Vec<String>,
++}
++
++fn env(name: &str, default: u32) -> u32 {
++    std::env::var(name).ok().map_or(default, |s| s.parse().unwrap())
++}
++
++impl Enc28j60 {
++    pub fn from_env() -> Option<Self> {
++        let spec = std::env::var("ENC28J60").ok()?;
++        let to: SocketAddrV4 = spec.strip_prefix("mcast:").unwrap().parse().unwrap();
++        // std has no way to share the port with the other members of the group
++        let sock = unsafe {
++            let fd = libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0);
++            let one: libc::c_int = 1;
++            for opt in [libc::SO_REUSEADDR, libc::SO_REUSEPORT] {
++                libc::setsockopt(fd, libc::SOL_SOCKET, opt, &one as *const _ as *const _, 4);
++            }
++            let mut a: libc::sockaddr_in = std::mem::zeroed();
++            a.sin_family = libc::AF_INET as _;
++            a.sin_port = to.port().to_be();
++            a.sin_addr.s_addr = u32::from(*to.ip()).to_be();
++            assert_eq!(0, libc::bind(fd, &a as *const _ as *const _, std::mem::size_of_val(&a) as _));
++            UdpSocket::from_raw_fd(fd)
++        };
++        sock.join_multicast_v4(to.ip(), &Ipv4Addr::UNSPECIFIED).unwrap();
++        sock.set_nonblocking(true).unwrap();
++        let mut e = Enc28j60 {
++            sock,
++            to,
++            regs: [[0; 32]; 4],
++            phy: [0; 32],
++            mem: vec![0xa5; 8192],
++            rx_wr: 0,
++            rdpt_low: 0,
++            sending: None,
++            reset_at: 0,
++            selected: false,
++            cmd: vec![],
++            rev: env("ENC_REV", 6) as u8,
++            loss: env("ENC_LOSS", 0),
++            stall: env("ENC_STALL", 0),
++            link: env("ENC_LINK", 1) != 0,
++            seed: 1,
++            mac_writes: 0,
++            sent: 0,
++            taken: 0,
++            overflow: 0,
++            told: vec![],
++        };
++        e.reset(0);
++        Some(e)
++    }
++
++    pub fn misuse(&mut self, what: String) {
++        if !self.told.contains(&what) {
++            eprintln!("ENC28J60 misuse: {}", what);
++            self.told.push(what);
++        }
++    }
++
++    fn reset(&mut self, now: u64) {
++        self.regs = [[0; 32]; 4];
++        self.regs[0][ECON2 as usize] = 0x80;
++        self.regs[0][ESTAT as usize] = 0x01;
++        for (r, v) in [(0x00, 0x05fa), (0x08, 0x05fa), (0x0a, 0x1fff), (0x0c, 0x05fa)] {
++            self.set16(r, v);
++        }
++        self.regs[1][0x18] = 0xa1;
++        self.regs[3][0x12] = self.rev;
++        self.phy = [0; 32];
++        self.phy[0x11] = if self.link { 0x0400 } else { 0 };
++        self.rx_wr = 0x05fa;
++        self.sending = None;
++        self.reset_at = now;
++    }
++
++    fn get16(&self, r: usize) -> u16 {
++        (self.regs[0][r] as u16 | (self.regs[0][r + 1] as u16) << 8) & 0x1fff
++    }
++    fn set16(&mut self, r: usize, v: u16) {
++        self.regs[0][r] = v as u8;
++        self.regs[0][r + 1] = (v >> 8) as u8;
++    }
++    fn econ1(&self) -> u8 {
++        self.regs[0][ECON1 as usize]
++    }
++    fn bank(&self, r: u8) -> usize {
++        if r >= EIE { 0 } else { (self.econ1() & 3) as usize }
++    }
++    /// MAC and MII registers: dummy byte on a read, no bit operations
++    fn is_mac(&self, r: u8) -> bool {
++        r < EIE && match self.bank(r) {
++            2 => true,
++            3 => r <= 5 || r == 0x0a,
++            _ => false,
++        }
++    }
++    fn lose(&mut self) -> bool {
++        self.seed = self.seed.wrapping_mul(1103515245).wrapping_add(12345);
++        (self.seed >> 16) % 100 < self.loss
++    }
++
++    pub fn set_selected(&mut self, on: bool, now: u64) {
++        if on == self.selected {
++            return;
++        }
++        self.selected = on;
++        if !on && self.cmd.len() == 1 && self.cmd[0] != 0xff {
++            self.misuse(format!("command {:02x} without data", self.cmd[0]));
++        }
++        self.cmd.clear();
++        self.run(now);
++    }
++
++    /// The network side, up to now
++    fn run(&mut self, now: u64) {
++        if let Some((done, frame)) = &self.sending {
++            if *done <= now {
++                let mut frame = frame.clone();
++                self.sending = None;
++                self.regs[0][ECON1 as usize] &= !TXRTS;
++                self.regs[0][EIR as usize] |= 0x08;
++                let end = self.get16(0x06) as usize;
++                for i in 1..=7 {
++                    self.mem[(end + i) & 0x1fff] = 0x5a; // status vector
++                }
++                frame.resize(frame.len().max(60), 0);
++                if self.phy[0x10] & 0x0100 == 0 {
++                    self.receive(&frame);
++                }
++                self.sent += 1;
++                if !self.lose() {
++                    let _ = self.sock.send_to(&frame, self.to);
++                }
++            }
++        }
++        let mut b = [0u8; 2048];
++        while let Ok((n, _)) = self.sock.recv_from(&mut b) {
++            let f = b[..n].to_vec();
++            if n >= 14 && f[6..12] == self.mac() {
++                continue; // our own frame, back from the hub
++            }
++            if !self.lose() {
++                self.receive(&f);
++            }
++        }
++    }
++
++    fn mac(&self) -> [u8; 6] {
++        let r = &self.regs[3];
++        [r[4], r[5], r[2], r[3], r[0], r[1]]
++    }
++
++    fn receive(&mut self, f: &[u8]) {
++        if self.econ1() & RXEN == 0 || self.econ1() & 0x40 != 0 || f.len() < 60 {
++            return;
++        }
++        let filter = self.regs[1][0x18];
++        if filter & 0x20 == 0 {
++            self.misuse("receive filter without CRCEN".into());
++        }
++        let all = [0xffu8; 6];
++        if !(filter & 0x80 != 0 && f[..6] == self.mac() || filter & 1 != 0 && f[..6] == all) {
++            return;
++        }
++        let (st, nd, rd, wr) = (self.get16(8), self.get16(0x0a), self.get16(0x0c), self.rx_wr);
++        let size = nd - st + 1;
++        let need = (6 + f.len() as u16 + 4 + 1) & !1;
++        let free = if wr > rd { (nd - st) - (wr - rd) } else if wr == rd { nd - st } else { rd - wr - 1 };
++        if need > free || self.regs[1][0x19] == 255 {
++            self.regs[0][EIR as usize] |= 1;
++            self.overflow += 1;
++            return;
++        }
++        let next = st + (wr - st + need) % size;
++        let len = f.len() as u16 + 4;
++        let mut p = vec![next as u8, (next >> 8) as u8, len as u8, (len >> 8) as u8, 0x80, 0];
++        p.extend_from_slice(f);
++        p.extend_from_slice(&[0xc0, 0xc1, 0xc2, 0xc3]);
++        for (i, v) in p.iter().enumerate() {
++            self.mem[(st + (wr - st + i as u16) % size) as usize] = *v;
++        }
++        self.rx_wr = next;
++        self.regs[1][0x19] += 1;
++        self.taken += 1;
++    }
++
++    fn write(&mut self, r: u8, v: u8, now: u64) {
++        let bank = self.bank(r);
++        if self.is_mac(r) {
++            self.mac_writes += 1;
++            if self.rev <= 4 && self.mac_writes % 3 == 0 && !(bank == 2 && r >= 0x16) {
++                return;
++            }
++        }
++        let old = self.regs[bank][r as usize];
++        self.regs[bank][r as usize] = v;
++        match (bank, r) {
++            (_, ESTAT) => self.regs[0][ESTAT as usize] = old & 0x01,
++            (_, ECON2) => {
++                if v & 0x40 != 0 {
++                    self.regs[0][ECON2 as usize] &= !0x40;
++                    if self.regs[1][0x19] == 0 {
++                        self.misuse("PKTDEC without a packet".into());
++                    } else {
++                        self.regs[1][0x19] -= 1;
++                    }
++                }
++            }
++            (_, ECON1) => {
++                if v & 0x40 != 0 {
++                    self.regs[0][ECON1 as usize] &= !RXEN;
++                }
++                if v & 0x80 != 0 || v & TXRTS == 0 {
++                    self.sending = None;
++                    if v & 0x80 != 0 {
++                        self.regs[0][ECON1 as usize] &= !TXRTS;
++                    }
++                } else if old & TXRTS == 0 {
++                    let (s, e) = (self.get16(4) as usize, self.get16(6) as usize);
++                    if s & 1 != 0 || e < s + 14 || e + 7 > 0x1fff || s <= self.get16(0x0a) as usize {
++                        self.misuse(format!("transmit buffer {:04x}-{:04x}", s, e));
++                    } else {
++                        if self.mem[s] != 0 {
++                            self.misuse(format!("control byte {:02x}", self.mem[s]));
++                        }
++                        let f = self.mem[s + 1..=e].to_vec();
++                        let stalled = self.stall != 0 && (self.sent + 1) % self.stall == 0;
++                        // 0.8 us a byte, preamble, check sequence and gap
++                        let done = now + (f.len().max(60) as u64 + 24) * 147 / 10;
++                        if stalled {
++                            self.sent += 1;
++                        }
++                        self.sending = Some((if stalled { u64::MAX } else { done }, f));
++                    }
++                }
++                if v & RXEN != 0 && old & RXEN == 0 {
++                    let m = &self.regs[2];
++                    eprintln!(
++                        "ENC28J60 receiver on: mac {:02x?} filter {:02x} macon {:02x} {:02x} {:02x} gaps {:02x} {:02x} {:02x} max {} phy {:04x} {:04x} {:04x}",
++                        self.mac(), self.regs[1][0x18], m[0], m[2], m[3], m[4], m[6], m[7],
++                        m[0x0a] as u16 | (m[0x0b] as u16) << 8, self.phy[0], self.phy[0x10], self.phy[0x14]
++                    );
++                }
++            }
++            (0, 8) | (0, 9) => {
++                self.rx_wr = self.get16(8);
++                if r == 9 && self.rx_wr != 0 {
++                    self.misuse(format!("receive buffer at {:04x}, not 0", self.rx_wr));
++                }
++            }
++            (0, 0x0a) | (0, 0x0b) if self.econ1() & RXEN != 0 => {
++                self.misuse("ERXND written while receiving".into())
++            }
++            (0, 0x0c) => {
++                // takes effect with the high byte
++                self.rdpt_low = v;
++                self.regs[0][0x0c] = old;
++            }
++            (0, 0x0d) => {
++                self.regs[0][0x0c] = self.rdpt_low;
++                if self.rdpt_low & 1 == 0 {
++                    self.misuse(format!("ERXRDPT even: {:04x}", self.get16(0x0c)));
++                }
++            }
++            (2, 0x17) => {
++                let a = self.regs[2][0x14] as usize & 31;
++                self.phy[a] = self.regs[2][0x16] as u16 | (v as u16) << 8;
++            }
++            (2, 0x12) if v & 1 != 0 => {
++                let value = self.phy[self.regs[2][0x14] as usize & 31];
++                self.regs[2][0x18] = value as u8;
++                self.regs[2][0x19] = (value >> 8) as u8;
++            }
++            _ => {}
++        }
++    }
++
++    /// One byte each way
++    pub fn transfer(&mut self, v: u8, now: u64) -> u8 {
++        self.run(now);
++        self.cmd.push(v);
++        let n = self.cmd.len();
++        let op = self.cmd[0];
++        let r = op & 0x1f;
++        if n == 1 {
++            if op == 0xff {
++                self.reset(now);
++            } else if self.reset_at != 0 && now < self.reset_at + MS {
++                self.misuse(format!("command {:02x} less than 1 ms after a reset", op));
++            }
++            return 0xff;
++        }
++        self.cmd.truncate(2);
++        match op {
++            0x3a => {
++                let p = self.get16(0);
++                self.set16(0, if p == self.get16(0x0a) { self.get16(8) } else { (p + 1) & 0x1fff });
++                self.mem[p as usize]
++            }
++            0x7a => {
++                let p = self.get16(2);
++                if p <= self.get16(0x0a) {
++                    self.misuse(format!("write to the receive buffer at {:04x}", p));
++                }
++                self.mem[p as usize] = v;
++                self.set16(2, (p + 1) & 0x1fff);
++                0xff
++            }
++            0x00..=0x1f => {
++                if self.is_mac(r) && n == 2 {
++                    self.cmd.push(0);
++                    0xdb // dummy
++                } else {
++                    self.regs[self.bank(r)][r as usize]
++                }
++            }
++            0x40..=0x5f if n == 2 => {
++                self.write(r, v, now);
++                0xff
++            }
++            0x80..=0x9f | 0xa0..=0xbf if n == 2 => {
++                if self.is_mac(r) {
++                    self.misuse(format!("bit operation {:02x} on a MAC register", op));
++                }
++                let old = self.regs[self.bank(r)][r as usize];
++                self.write(r, if op < 0xa0 { old | v } else { old & !v }, now);
++                0xff
++            }
++            _ => {
++                self.misuse(format!("command {:02x}, byte {}", op, n));
++                0xff
++            }
++        }
++    }
++}
++
++impl Drop for Enc28j60 {
++    fn drop(&mut self) {
++        eprintln!("ENC28J60: {} sent, {} taken, {} overflowed", self.sent, self.taken, self.overflow);
++    }
++}
+diff --git a/agon-ez80-emulator/src/lib.rs b/agon-ez80-emulator/src/lib.rs
+index 9df8cbe..36e94a1 100644
+--- a/agon-ez80-emulator/src/lib.rs
++++ b/agon-ez80-emulator/src/lib.rs
+@@ -1,6 +1,7 @@
+ mod agon_machine;
+ pub mod debugger;
+ pub mod esp8266;
++mod enc28j60;
+ mod f92_watchdog;
+ pub mod gpio;
+ mod gpio_video;

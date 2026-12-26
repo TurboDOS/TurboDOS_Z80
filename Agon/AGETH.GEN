@@ -1,0 +1,20 @@
+;=====================================================
+;   TURBODOS FOR THE AGONLIGHT2: AGETH.SYS
+;   BANKED, NETWORK OVER ETHERNET (MOD-ENC28J60) TO tdfsd
+;=====================================================
+;
+STDMASTR	; Standard network master (full dispatcher)
+BNKMGR		; Banked-memory manager (56 KB TPA in bank 1)
+CPMSUP		; Seldom-used CP/M functions
+NETREQ		; Make requests of other systems (tdfsd)
+MSGFMT		; Message formatter (needed by NETREQ)
+BNKREQ		; Banked NETLOD (tdfsd drives)
+AGNITNET	; AgonLight2 init, with network
+AGRTC		; Clock: 60 Hz tick, date from the VDP
+AGCON		; Console: screen and keyboard (VDP)
+AGDSKSD		; Disk images on the SD card (driver A)
+AGDSKRAM	; RAM disk (driver B)
+AGCKTENC	; Circuit to tdfsd over Ethernet (ENC28J60)
+AGBNK		; Bank-select driver
+;
+;	*** END OF GEN FILE ***
