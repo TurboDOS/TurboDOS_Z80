@@ -28,6 +28,11 @@ the Agon emulator (MOS 3.0.2) only, not yet with a cable on the board.
 The drive that the system is loaded from becomes the system disk. RESET goes
 back to MOS. The attention key is Ctrl-^ (Ctrl-Shift-6).
 
+The keys of the command line editor (see "Command line editing" in the main
+README), with the arrow keys, Home, End and Delete, work on the Agon's keyboard.
+`TDOS.BIN` switches the VDP's terminal to reverse wraparound (`ESC [?45h`), so
+that they also work in a command that is longer than a row.
+
 ## Drives
 
 The letters follow CP/M 3:

@@ -131,6 +131,11 @@ wait:	in0	a,($C5)
 	cp	$11
 	jr	nz,wait
 
+	ld	hl,wrap
+	ld	bc,wrapend-wrap
+	xor	a
+	rst.lil	$18
+
 	di
 	ld	a,BANK0>>16
 	ld	mb,a
@@ -149,3 +154,7 @@ nofile:	.db	"Can't load agload.com from this directory",13,10
 nofend:
 term:	.db	23,0,255		; VDU 23,0,255: terminal mode
 termend:
+	; A backspace in the first column goes to the end of the row above, for
+	; command lines that are longer than a row (FANLED, INPLN).
+wrap:	.db	27,"[?45h"
+wrapend:
