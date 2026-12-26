@@ -11,8 +11,8 @@ USE_NET	EQU	0			; 1 = call CKTIN@ (Phase 3+)
 	COMMON	/?INIT?/
 
 HDWNIT::
-	CALL	CONINA##		; initialize UART0 console (A)
 	CALL	RTCNIT##		; MADL=1 IVT, BCD RTC, Timer 1 60 Hz
+	CALL	CONINA##		; UART0 console (A); needs the IVT of RTCNIT
 	CALL	DSKINA##		; initialize MDRIVE (parallel MRAM, A)
 	IF	USE_NET
 	CALL	CKTINA##		; initialize EMAC/KSZ8081MNX (Phase 3+)

@@ -8,6 +8,12 @@
 ;	          50 MHz system clock, 115200 baud (BRG=27), 8N1, RTS/CTS
 ;	          Assumes eZ_RESET configured Port D PD0-PD3 for UART0.
 ;
+;	Input is interrupt-driven: the UART holds only 16 characters, too few
+;	for pasted text or fast typing while a program loads. The ISR moves
+;	them to a 256-byte ring buffer, and drops RTS while that is nearly
+;	full. Text is lost only if the sender ignores RTS and the ring fills.
+;	CONIN@ must be called after RTCNIT, which builds the vector table.
+;
 ;	Supported CONDR@ function codes (E-register):
 ;	  E = 0  : Return input status in A (0=none, FFh=ready) and char in C
 ;	           without consuming char or dispatching.
@@ -31,8 +37,15 @@
 ;------------------------------------------------------------------------------
 	DSEG
 ;
-CHRVAL:	DB	0			; non-zero = look-ahead char in CHRBUF
-CHRBUF:	DB	0			; 1-byte look-ahead buffer for E=0
+RXHEAD:	DB	0			; ring index of the next character stored (ISR)
+RXTAIL:	DB	0			; ring index of the next character read
+RXBUF:	DS	256			; ring buffer; empty when RXHEAD = RXTAIL
+;
+RXOFF	EQU	192			; drop RTS at this many characters
+RXON	EQU	64			; raise RTS again below this many
+LSR_BD	EQU	1CH			; LSR errors of the character itself (PE FE BI)
+IER_RX	EQU	01H			; IER receive interrupt enable (bit 0)
+U0VEC	EQU	70H			; eZ80F91 IVT offset for UART0 (PS0192)
 ;
 ;------------------------------------------------------------------------------
 ;  One-Time Initialization (?INIT? Segment)
@@ -40,6 +53,17 @@ CHRBUF:	DB	0			; 1-byte look-ahead buffer for E=0
 	COMMON	/?INIT?/
 ;
 CONIN@::
+	LD_HLI				; L = page of the vector table in bank 0
+	LD	H,L
+	LD	L,U0VEC
+	LD	DE,CONISR
+	LD	(HL),E			; vector = {EXT_RAM, CONISR}
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	(HL),EXT_RAM
+	INC	HL
+	LD	(HL),0
 	LD	C,0			; C=0 -> default 115200 baud (BRG=27)
 	JP	CONNIT			; initialize UART0 and return
 ;
@@ -57,7 +81,7 @@ CONDR@::
 	OR	A
 	JR	Z,CN_ST			; E=0 : look-ahead input status
 	CP	2
-	JR	Z,CN_OUT		; E=2 : blocking output char in C
+	JP	Z,CN_OUT		; E=2 : blocking output char in C
 	CP	10
 	JP	Z,CN_OPT		; E=10: conditional non-blocking output
 	DEC	A
@@ -76,30 +100,23 @@ CONDR@::
 ;  Exit: A = 0FFh and C = char if available; A = 0 if none.
 ;------------------------------------------------------------------------------
 CN_ST:
-	LD	A,(CHRVAL)		; already buffered a look-ahead char?
-	OR	A
-	JR	NZ,CS_RDY
-CS_POL:
-	IN0	A,(U0LSR)		; read UART0_LSR (0C5h)
-	BIT	0,A			; LSR_DR (bit 0): data ready?
+	LD	A,(RXTAIL)		; ring empty?
+	PUSH	HL
+	LD	HL,RXHEAD
+	CP	(HL)
 	JR	Z,CS_NO
-	AND	LSR_ER			; check OE/PE/FE/BI (1Eh)
-	JR	Z,CS_GET
-	IN0	A,(U0RBR)		; flush erroneous RX byte
-	JR	CS_POL			; re-check FIFO
-CS_GET:
-	IN0	A,(U0RBR)		; read UART0_RBR (0C0h) into 1-byte cache
-	LD	(CHRBUF),A
-	LD	C,A			; return char in C
-	LD	A,0FFH
-	LD	(CHRVAL),A		; mark cache valid (not consumed!)
-	RET
-CS_RDY:
-	LD	A,(CHRBUF)
-	LD	C,A
+	PUSH	DE
+	LD	HL,RXBUF		; HL = next character
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	LD	C,(HL)			; return char in C (not consumed!)
+	POP	DE
+	POP	HL
 	LD	A,0FFH
 	RET
 CS_NO:
+	POP	HL
 	XOR	A			; A = 0 (no character available)
 	RET
 ;
@@ -107,36 +124,99 @@ CS_NO:
 ;  E = 1: Console input (returns character in A; yields/halts while waiting)
 ;------------------------------------------------------------------------------
 CN_IN:
-	LD	A,(CHRVAL)		; consume cached look-ahead char first
-	OR	A
-	JR	Z,CI_POL
-	XOR	A
-	LD	(CHRVAL),A
-	LD	A,(CHRBUF)
-	RET
-CI_POL:
-	IN0	A,(U0LSR)		; read UART0_LSR (0C5h)
-	BIT	0,A			; LSR_DR set?
+	LD	HL,RXHEAD
+	LD	A,(RXTAIL)
+	CP	(HL)
 	JR	NZ,CI_GOT
 	LD	HL,0			; courtesy dispatch so other tasks &
 	CALL	DELAY##			; network poll routines run
-	IN0	A,(U0LSR)		; re-check after dispatch
-	BIT	0,A
+	LD	HL,RXHEAD		; re-check after dispatch
+	LD	A,(RXTAIL)
+	CP	(HL)
 	JR	NZ,CI_GOT
 	IFE	DEBUG			; skip HALT under ZDI (breaks ZDI comms)
 	CALL	TSTIFF##		; Carry=1 if interrupts are disabled
-	JR	C,CI_POL		; never HALT with interrupts off
-	HALT				; wait for next interrupt (60 Hz tick)
+	JR	C,CN_IN			; never HALT with interrupts off
+	HALT				; wait for next interrupt (input or tick)
 	ENDIF
-	JR	CI_POL
+	JR	CN_IN
 CI_GOT:
-	AND	LSR_ER			; framing / parity / overrun / break?
-	JR	Z,CI_OK
-	IN0	A,(U0RBR)		; discard bad byte
-	JR	CI_POL
-CI_OK:
-	IN0	A,(U0RBR)		; return valid character in A
+	PUSH	BC
+	PUSH	DE
+	LD	HL,RXBUF		; HL = next character
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	LD	B,(HL)			; B = character
+	INC	A
+	LD	(RXTAIL),A		; consume it
+	LD	C,A
+	LD	A,(RXHEAD)
+	SUB	C			; characters left
+	CP	RXON
+	JR	NC,CI_RET
+	LD	A,MCTL_D OR MCTL_R	; room again: raise RTS
+	OUT0	(U0MCTL),A
+CI_RET:
+	LD	A,B			; return character in A
+	POP	DE
+	POP	BC
 	RET
+;
+;------------------------------------------------------------------------------
+;  CONISR: UART0 receive ISR, entered in ADL=1 through the RTCEZ vector table
+;  Runs entirely in ADL=1 with 24-bit addresses, so it works whichever bank is
+;  selected, and leaves MBASE alone. Registers are saved on SPL.
+;------------------------------------------------------------------------------
+CONISR:
+	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+CR_LP:
+	IN0	A,(U0LSR)
+	BIT	0,A			; LSR_DR: another character?
+	JR	Z,CR_X
+	AND	LSR_BD			; parity / framing / break?
+	LD	C,A
+	IN0	A,(U0RBR)
+	LD	B,A			; B = character
+	LD	A,C
+	OR	A
+	JR	NZ,CR_LP		; yes: discard it
+	LD24DE	0,0
+	DB	3AH			; LD A,(RXHEAD) in ADL=1
+	DW	RXHEAD
+	DB	EXT_RAM
+	LD	E,A
+	INC	A
+	LD	C,A			; C = new head
+	DB	3AH			; LD A,(RXTAIL) in ADL=1
+	DW	RXTAIL
+	DB	EXT_RAM
+	CP	C
+	JR	Z,CR_LP			; ring full: character is lost
+	LD24HL	RXBUF,EXT_RAM
+	ADD	HL,DE
+	LD	(HL),B
+	LD	B,A			; B = tail
+	LD	A,C
+	DB	32H			; LD (RXHEAD),A in ADL=1
+	DW	RXHEAD
+	DB	EXT_RAM
+	SUB	B			; characters in the ring
+	CP	RXOFF
+	JR	C,CR_LP
+	LD	A,MCTL_D		; nearly full: drop RTS
+	OUT0	(U0MCTL),A
+	JR	CR_LP
+CR_X:
+	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	EI
+	RETI_L
 ;
 ;------------------------------------------------------------------------------
 ;  E = 2: Console output (writes character in C; respects CTS and THRE)
@@ -190,8 +270,9 @@ CN_ERR:
 ;------------------------------------------------------------------------------
 CONNIT:
 	XOR	A
-	LD	(CHRVAL),A		; clear look-ahead buffer
-	OUT0	(U0IER),A		; disable UART0 interrupts (polled I/O)
+	OUT0	(U0IER),A		; no UART0 interrupts during set-up
+	LD	(RXHEAD),A		; empty the ring buffer
+	LD	(RXTAIL),A
 	LD	A,LCTL_D		; DLAB=1 to access BRG_L / BRG_H
 	OUT0	(U0LCTL),A
 	LD	A,C			; optional BRG divisor in C?
@@ -208,6 +289,8 @@ CI_BRG:
 	OUT0	(U0FCTL),A		; UART0_FCTL (0C2h)
 	LD	A,MCTL_D OR MCTL_R	; assert DTR & RTS (03h) for CP2105
 	OUT0	(U0MCTL),A		; UART0_MCTL (0C4h)
+	LD	A,IER_RX		; interrupt on each received character
+	OUT0	(U0IER),A		; (polled output)
 	XOR	A			; return A=0 (success)
 	RET
 ;
