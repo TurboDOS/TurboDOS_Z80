@@ -1,10 +1,10 @@
 	TITLE	TurboDOS Initialization Routines (Min-eZ V1.1M)
 ;
-;	NITNET.MAC
-;	Hardware init for TDBPI (banked, network)
+;	EZNITSGL.MAC
+;	Hardware init for TDSGL (banked, no network)
 ;
 	.Z80
-	NAME	('NITNET')
+	NAME	('EZNITS')
 	INCLUDE	MINEZ.INC
 
 	COMMON	/?INIT?/
@@ -13,10 +13,10 @@ HDWNIT::
 	CALL	BNKINA##		; map 8 KB GP SRAM common at E000h-FFFFh
 	CALL	RTCNIT##		; MADL=1 IVT, BCD RTC, Timer 1 60 Hz
 	CALL	CONINA##		; UART0 console (A); needs the IVT of RTCNIT
-	CALL	DSKINA##		; parallel MRAM (DSKMRM, A)
-	CALL	DSKINB##		; RAM, ROM and serial flash disks (DSKAUX, B)
-	CALL	DSKINC##		; SD card (DSKSD, C)
-	CALL	CKTINA##		; UART1 network link
+	CALL	DSKINA##		; RAM disk and MRAM (EZDSKRAM, A)
+	CALL	DSKINB##		; ROM disk (EZDSKROM, B)
+	CALL	DSKINC##		; SD card (EZDSKSD, C)
+;	CALL	DSKIND##		; serial flash (EZDSKSF, D): see README
 	RET
 
 	END

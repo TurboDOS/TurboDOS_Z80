@@ -1,7 +1,7 @@
 	TITLE	TurboDOS Disk Driver for the Min-eZ's microSD card
 	SUBTTL	CP/M partition of the BIOS and RomWBW hd1k slices
 ;
-;	DSKSD.MAC
+;	EZDSKSD.MAC
 ;	TurboDOS Z80 Disk Driver (DSKDR@) for the microSD socket (SPI port)
 ;
 ;	Unit 0	  the 8 MB partition of type 52H that CP/M's @FMT makes (C: under
@@ -24,7 +24,7 @@
 	.Z80
 	INCLUDE	MINEZ.INC
 ;
-	NAME	('DSKSD')
+	NAME	('EZSD')
 ;
 PBDR	EQU	9AH			; port B data
 PDDR	EQU	0A2H			; port D data

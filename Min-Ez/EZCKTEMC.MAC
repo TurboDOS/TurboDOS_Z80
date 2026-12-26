@@ -1,10 +1,10 @@
 	TITLE	TurboDOS Ethernet / ARP / IPv4 / UDP / TCP-demux Driver
 	SUBTTL	Min-eZ V1.xM (eZ80F91 EMAC + KSZ8081MNX PHY)
 ;
-;	CKTEMAC.MAC
+;	EZCKTEMC.MAC
 ;	Polled eZ80F91 EMAC + KSZ8081MNX PHY driver + minimal ARP / IPv4 /
 ;	UDP stack targeting Linux tdfsd, plus IPv4 protocol demux (17=UDP
-;	for tdfsd, 6=TCP for CONTEL, 1=ICMP Echo Reply).
+;	for tdfsd, 6=TCP for EZCONTEL, 1=ICMP Echo Reply).
 ;
 ;	Hardware target: Min-eZ V1.xM (eZ80F91 at 50 MHz + KSZ8081MNX PHY)
 ;	  - EMAC shared SRAM kept high at 0FFC000H-0FFDFFFH (8 KB) and
@@ -35,14 +35,14 @@
 ;
 ;	Note on MINEZ.INC:
 ;	  All eZ80F91 EMAC / RAM_CTL / KSZ8081MNX equates are defined locally
-;	  below so CKTEMAC.MAC assembles standalone without MINEZ.INC.
+;	  below so EZCKTEMC.MAC assembles standalone without MINEZ.INC.
 ;	  (M80 keeps only 6 significant characters per symbol name; all
 ;	  symbols in this file have unique 6-character prefixes.)
 ;
 ; Version date: 12/24/26
 ;
 	.Z80
-	NAME	('CKTEMC')
+	NAME	('EZEMAC')
 ;
 ;-----------------------------------------------------------------------
 ; eZ80F91 Internal I/O & EMAC Registers (from eZ80F91_emac.h / datasheet)
@@ -171,7 +171,7 @@ ETARP	EQU	0806H			; EtherType: ARP
 ETIPV4	EQU	0800H			; EtherType: IPv4
 ETTDFS	EQU	88B5H			; EtherType: raw tdfsd
 PRICMP	EQU	1			; IPv4 proto: ICMP
-PRTCP	EQU	6			; IPv4 proto: TCP (CONTEL)
+PRTCP	EQU	6			; IPv4 proto: TCP (EZCONTEL)
 PRUDP	EQU	17			; IPv4 proto: UDP (tdfsd)
 ;
 F.DATA	EQU	1			; tdfsd link frame types
@@ -264,7 +264,7 @@ ARPRR:	DB	0			; round-robin replacement index
 ;
 ;--- Demux / IPv4 / UDP / TCP Hook ---
 ;
-TCPCB::	DW	0			; TCP Rx callback (set by CONTEL)
+TCPCB::	DW	0			; TCP Rx callback (set by EZCONTEL)
 IPID:	DW	1			; IPv4 identification counter
 RXSRC4:	DS	4			; saved source IP of current IPv4 pkt
 RXDST4:	DS	4			; saved dest IP of current IPv4 pkt
@@ -1045,7 +1045,7 @@ PRADV:	LD	HL,(DSCRB)		; next packet pointer (16-bit)
 ;-----------------------------------------------------------------------
 ;-----------------------------------------------------------------------
 ; XFRSTB: Copy XFRCNT (24-bit) bytes from XFRSRC (24-bit) to XFRDST (24-bit)
-; Uses the exact CSEG ADL=1 pattern proven in DSKMRM.MAC (no self-modifying
+; Uses the exact CSEG ADL=1 pattern proven in EZDSKRAM.MAC (no self-modifying
 ; code in DSEG). Called with interrupts already disabled.
 ;-----------------------------------------------------------------------
 XFRSTB:	DB	5BH, 0C3H		; JP.LIL XF.ADL (bank EXTRAM)
@@ -1544,7 +1544,7 @@ TCPRX:	EX	DE,HL			; DE = TCP segment ptr
 	LD	DE,RXSRC4		;   DE = 4-byte source IP
 	RET
 ;
-;	TCPREG: Register CONTEL TCP Rx handler in HL
+;	TCPREG: Register EZCONTEL TCP Rx handler in HL
 ;
 TCPREG::
 	LD	(TCPCB),HL

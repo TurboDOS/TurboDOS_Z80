@@ -1,0 +1,257 @@
+	TITLE	TurboDOS Disk Driver for the Min-eZ's RAM disk and MRAM
+	SUBTTL	External SRAM and parallel MRAM
+;
+;	EZDSKRAM.MAC
+;	TurboDOS Z80 Disk Driver (DSKDR@) for the two disks that are memory which
+;	can be written. Needs EZMEMDSK.
+;
+;	Unit  CP/M  Disk
+;	 0     A:   RAM disk in external SRAM (contents are lost at power-off)
+;	 1     M:   "MDRIVE": parallel MRAM on CS2, 2 MB at D00000H (keeps its
+;		    contents), 8 KB blocks, 256 directory entries
+;
+;	Both use the CP/M disk layouts, so both systems can use the same files.
+;
+;	RAM disk: the same one as CP/M's, with any RAM size. TDLOAD asks the
+;	BIOS for the disk's parameters and leaves them at CPMDPB (see EZNITLDR.MAC
+;	and RAMDPB in EZMEMDSK.MAC). Without them the disk is not ready. The last
+;	64 KB of the RAM hold the programs of a banked system, so the disk is
+;	that much smaller here. If a file is in this part already, the disk is
+;	not ready.
+;
+	.Z80
+	INCLUDE	MINEZ.INC
+;
+	NAME	('EZRAM')
+;
+MRAM2M	EQU	1			; 1 = 2 MB of MRAM, 0 = 512 KB
+;
+	IF	MRAM2M
+MRMTRK	EQU	128			; tracks of 16 KB
+MRMDIR	EQU	1			; directory blocks
+MRMBSZ	EQU	86H			; fixed, 8 KB blocks
+	ELSE
+MRMTRK	EQU	32
+MRMDIR	EQU	4
+MRMBSZ	EQU	84H			; fixed, 2 KB blocks
+	ENDIF
+;
+	DSEG
+;
+;	Disk specification tables, each with the start and end of the disk
+;	(address bits 23-8) for EZMEMDSK
+;
+DSTRAM:	DB	80H			; fixed; + 4, 5, 6 for 2, 4, 8 KB blocks
+RAMBLK:	DW	0			; blocks
+RAMDIR:	DB	1			; directory blocks
+	DB	0			; 128-byte sectors
+	DW	128			; sectors per track (16 KB)
+RAMTRK:	DW	0			; tracks
+	DW	0			; reserved tracks
+RAMBAS:	DW	0			; start
+RAMEND:	DW	0			; end; 0 = the disk is not ready
+DSTMRM:	DB	MRMBSZ
+	DW	256			; blocks
+	DB	MRMDIR
+	DB	0
+	DW	128
+	DW	MRMTRK
+	DW	0
+	DW	MRAM_U*256
+	DW	MRAM_U*256+MRMTRK*64
+;
+;------------------------------------------------------------------------------
+;  Cold start: set up the RAM disk
+;------------------------------------------------------------------------------
+	COMMON	/?INIT?/
+;
+DSKIN@::CALL	RAMDPB##
+	RET	NC			; unknown: not ready
+	LD	(RAMBAS),HL
+	LD	A,C
+	OR	80H
+	LD	(DSTRAM),A
+	DEC	DE
+	LD	A,D			; more than 256 blocks in CP/M: its block
+	LD	(RAMBIG),A		; numbers have 16 bits
+	INC	DE
+	LD	HL,512			; blocks in the last 64 KB
+	LD	B,C
+RS.TP:	SRL	H
+	RR	L
+	DJNZ	RS.TP
+	EX	DE,HL
+	OR	A
+	SBC	HL,DE
+	LD	(RAMBLK),HL
+	LD	B,C			; tracks = records / 128, rounded up
+RS.TR:	ADD	HL,HL
+	DJNZ	RS.TR
+	LD	DE,127
+	ADD	HL,DE
+	ADD	HL,HL
+	LD	L,H
+	LD	H,0
+	LD	(RAMTRK),HL
+	LD	HL,(CPMDPB+5)		; directory records = entries / 4
+	INC	HL
+	SRL	H
+	RR	L
+	SRL	H
+	RR	L
+	LD	A,L
+	LD	(CHKCNT),A
+	LD	B,C			; directory blocks
+RS.DR:	SRL	H
+	RR	L
+	DJNZ	RS.DR
+	LD	A,L
+	LD	(RAMDIR),A
+;
+;	Look at the whole directory. Something else than a CP/M directory, or a
+;	file with blocks in the last 64 KB, keeps the disk from being used.
+;
+	LD	HL,(RAMBAS)
+	XOR	A
+RS.CK:	PUSH	AF
+	PUSH	HL
+	LD	DE,SECBUF
+	LD	C,0
+	CALL	CPYREC##
+	LD	HL,SECBUF
+	CALL	DIRTST##
+	JR	NC,RS.BAD
+	LD	B,4
+RS.ENT:	CALL	BLKTST
+	JR	NC,RS.BAD
+	LD	DE,32
+	ADD	HL,DE
+	DJNZ	RS.ENT
+	POP	HL
+	POP	AF
+	ADD	A,80H
+	JR	NC,RS.NX
+	INC	HL
+RS.NX:	LD	DE,CHKCNT
+	EX	DE,HL
+	DEC	(HL)
+	EX	DE,HL
+	JR	NZ,RS.CK
+	RAMTOP				; good: the disk ends at the last 64 KB
+	LD	(RAMEND+1),A
+	RET
+RS.BAD:	POP	HL
+	POP	AF
+	RET
+;
+;	BLKTST: carry set if all blocks of the directory entry at HL are on the
+;	disk. Skips TurboDOS's label and map (no name). Keeps HL and B.
+;
+BLKTST:	PUSH	HL
+	PUSH	BC
+	LD	A,(HL)			; free entry?
+	CP	0E5H
+	JR	Z,BT.OK
+	INC	HL
+	LD	A,(HL)
+	AND	7FH
+	CP	21H
+	JR	C,BT.OK
+	LD	BC,15
+	ADD	HL,BC
+	LD	DE,(RAMBLK)
+	LD	B,16
+BT.LP:	LD	C,(HL)			; block number, low byte
+	INC	HL
+	LD	A,(RAMBIG)
+	OR	A
+	JR	Z,BT.CMP
+	LD	A,(HL)			; high byte
+	INC	HL
+	DEC	B
+BT.CMP:	PUSH	HL
+	LD	H,A
+	LD	L,C
+	OR	A
+	SBC	HL,DE
+	POP	HL
+	JR	NC,BT.X			; beyond the end: carry is clear
+	DJNZ	BT.LP
+BT.OK:	SCF
+BT.X:	POP	BC
+	POP	HL
+	RET
+;
+RAMBIG:	DB	0			; not 0 = 16-bit block numbers
+CHKCNT:	DB	0			; directory records left to check
+SECBUF:	DS	128
+;
+;------------------------------------------------------------------------------
+;  Driver entry: IX = PDR packet. Preserves IX, IY.
+;------------------------------------------------------------------------------
+	CSEG
+;
+DSKDR@::LD	A,(IX+PDRDRV)
+	OR	A
+	JR	NZ,MRAM
+	LD	HL,DSTRAM
+	LD	A,(RAMEND+1)
+	OR	A
+	JP	NZ,MEMDSK##
+	LD	A,(IX+PDRFCN)		; not ready: A = 0 for functions 2 and 3,
+	AND	2			; -1 for the others
+	SUB	2
+	SBC	A,A
+	RET
+;
+MRAM:	LD	HL,DSTMRM
+	LD	A,(IX+PDRFCN)
+	CP	4
+	JP	NZ,MEMDSK##
+;
+;	Format a track of the MRAM: fill 16 KB with 0E5H.
+;	Formatting the RAM disk is left to CP/M.
+;
+	LD	A,(IX+PDRTRK+1)
+	OR	A
+	JR	NZ,FM.BAD
+	LD	A,(IX+PDRTRK)
+	CP	MRMTRK
+	JR	NC,FM.BAD
+	RRCA				; HL = MRAM + track * 64 (bits 23-8)
+	RRCA
+	LD	L,A
+	AND	3FH
+	ADD	A,MRAM_U
+	LD	H,A
+	LD	A,L
+	AND	0C0H
+	LD	L,A
+	CALL	TSTIFF##
+	PUSH	AF
+	DI
+	LD	(FMTADR+1),HL
+	JP_LIL	FM.ADL
+FM.ADL:	DB	2AH			; LD HL,(FMTADR)
+	DW	FMTADR
+	DB	EXT_RAM
+	DB	0EDH,5BH		; LD DE,(FMTADR)
+	DW	FMTADR
+	DB	EXT_RAM
+	INC	DE
+	LD	(HL),0E5H
+	LD24BC	3FFFH
+	LDIR_L
+	JP_SIS	FM.DON
+FM.DON:	POP	AF
+	JR	C,FM.X
+	EI
+FM.X:	XOR	A
+	RET
+FM.BAD:	LD	A,0FFH
+	RET
+;
+	DSEG
+FMTADR:	DB	0,0,0			; the track; the low byte is always 0
+;
+	END

@@ -8,14 +8,16 @@ BNKMGR		; Banked-memory manager (56 KB TPA in bank 1)
 NETREQ		; Make requests of other systems (tdfsd)
 MSGFMT		; Message formatter (needed by NETREQ)
 BNKREQ		; Banked NETLOD, NETRDF, NETWRF (tdfsd drives)
-NITNET		; Min-eZ init, with network
-RTCEZ		; Timer 1 60 Hz (MADL=1 RETI.L, banked-safe) + BCD RTC
+EZNITNET	; Min-eZ init, with network
+EZRTC		; Timer 1 60 Hz (MADL=1 RETI.L, banked-safe) + BCD RTC
 PATCH		; Patch area for 1.43 OPNFIL fix
-CONEZ		; UART0 console driver (115200 8N1 RTS/CTS)
-DSKMRM		; parallel MRAM, 2 MB (driver A)
-DSKAUX		; RAM disk, ROM disk, serial flash (driver B, after DSKMRM)
-DSKSD		; microSD card (driver C, after DSKAUX)
-CKTU1		; eZ80F91 UART1 (COM1, 460800 8N1) tdfsd link
-BNKEZ		; eZ80F91 MBASE + GP SRAM bank-select driver
+EZCON		; UART0 console driver (115200 8N1 RTS/CTS)
+EZDSKRAM	; RAM disk and parallel MRAM (driver A)
+EZDSKROM	; ROM disk (driver B)
+EZDSKSD		; microSD card (driver C)
+;EZDSKSF		; serial flash (driver D): see README before you add it
+EZMEMDSK	; common routines for EZDSKRAM, EZDSKROM and EZDSKSF
+EZCKTU1		; eZ80F91 UART1 (COM1, 460800 8N1) tdfsd link
+EZBNK		; eZ80F91 MBASE + GP SRAM bank-select driver
 ;
 ;	*** END OF GEN FILE ***

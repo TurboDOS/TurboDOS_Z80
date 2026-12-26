@@ -4,7 +4,7 @@
 	.Z80
 	INCLUDE	MINEZ.INC
 
-	NAME	('CKTU1')		; module ID
+	NAME	('EZCKTU')		; module ID
 
 U1RBR	EQU	0D0H			; UART1 Receive Buffer (R/O)
 U1THR	EQU	0D0H			; UART1 Transmit Holding (W/O)

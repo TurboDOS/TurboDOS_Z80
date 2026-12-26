@@ -1,7 +1,7 @@
 	TITLE	TurboDOS Telnet Console Driver (TCP port 23 + RFC 854 NVT)
-	SUBTTL	Min-eZ V1.xM (runs over CKTEMAC IPv4/TCP demux)
+	SUBTTL	Min-eZ V1.xM (runs over EZCKTEMC IPv4/TCP demux)
 ;
-;	CONTEL.MAC
+;	EZCONTEL.MAC
 ;	Minimal single-connection TCP (port 23) + RFC 854 Telnet NVT console
 ;	driver implementing the TurboDOS CONDRV interface:
 ;	  E=0  : non-blocking look-ahead status (A=0FFH, C=char if ready;
@@ -15,12 +15,12 @@
 ;	         A=0 if Tx ring full)
 ;
 ;	Architecture:
-;	  - Shares CKTEMAC's polled EMAC ring via IPv4 protocol=6 callback
+;	  - Shares EZCKTEMC's polled EMAC ring via IPv4 protocol=6 callback
 ;	    registered through TCPREG##, and transmits via IP_TX##.
 ;	  - Single-connection TCP state machine:
 ;	      CLOSE (0), LISTEN (1), SYN-RCVD (2), ESTABLISHED (3), FIN-WAIT (4)
-;	  - 256-byte Rx ring (power-of-2 wrap) + 512-byte Tx ring so CONTEL
-;	    never stalls CKTEMAC or TurboDOS.
+;	  - 256-byte Rx ring (power-of-2 wrap) + 512-byte Tx ring so EZCONTEL
+;	    never stalls EZCKTEMC or TurboDOS.
 ;	  - Minimal RFC 854 IAC (0FFH) negotiation:
 ;	      * Server-side ECHO (1) and Suppress Go Ahead SGA (3) accepted.
 ;	      * All other options refused with WONT / DONT.
@@ -37,7 +37,7 @@
 ; Version date: 12/24/26
 ;
 	.Z80
-	NAME	('CONTEL')
+	NAME	('EZTEL')
 ;
 ;-----------------------------------------------------------------------
 ; Configuration Equates
@@ -91,7 +91,7 @@ IS.DNT	EQU	5			; saw FF FE (DONT)
 IS.SB	EQU	6			; inside IAC SB ...
 IS.SBI	EQU	7			; saw IAC inside SB
 ;
-;--- Externals from CKTEMAC & TurboDOS ---
+;--- Externals from EZCKTEMC & TurboDOS ---
 ;
 	EXTRN	EMAC_POLL_RX		; poll EMAC Rx ring
 	EXTRN	IP_TX			; send IPv4 packet
@@ -304,7 +304,7 @@ CP.CHK:	OR	A
 	RET
 ;
 ;-----------------------------------------------------------------------
-; TELNIT / E=3: Initialize Telnet TCB, rings, poll node, CKTEMAC hook
+; TELNIT / E=3: Initialize Telnet TCB, rings, poll node, EZCKTEMC hook
 ;-----------------------------------------------------------------------
 TELNIT::
 	CALL	RSTTCB
@@ -312,7 +312,7 @@ TELNIT::
 	LD	(TSTAT),A
 ;
 	LD	HL,TCPRCB
-	CALL	TCPREG			; register protocol=6 handler in CKTEMAC
+	CALL	TCPREG			; register protocol=6 handler in EZCKTEMC
 ;
 	LD	A,(TELUP)
 	OR	A
@@ -621,7 +621,7 @@ TELNEG:	LD	A,(OPTECO)
 ; Minimal Single-Connection TCP Engine (Port 23)
 ;=======================================================================
 ;
-;	TCPRCB: Callback from CKTEMAC on IPv4 protocol = 6.
+;	TCPRCB: Callback from EZCKTEMC on IPv4 protocol = 6.
 ;	Entry:  HL = TCP segment, BC = length, DE = 4-byte src IP ptr
 ;
 TCPRCB:	LD	(SEGSRC),HL
