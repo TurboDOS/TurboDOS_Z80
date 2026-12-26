@@ -33,7 +33,7 @@ The Min-eZ's own source files start with `EZ`, so that they are not confused wit
 | File | Description |
 |---|---|
 | `MINEZ.INC` | eZ80F91 I/O equates, `MDRIVE` geometry, mixed-mode Z80/ADL macros (`JP_LIL`, `JP_SIS`, `CALL_IL`, `IN0`, `OUT0`) |
-| `EZCON.MAC` | `UART0` console driver (`115200` 8N1, RTS/CTS, interrupt-driven input with a 256-byte buffer) |
+| `EZCON.MAC` | `UART0` console driver (`115200` 8N1, RTS/CTS, interrupt-driven input with a 256-byte buffer; the attention key discards the text typed ahead of it) |
 | `EZRTC.MAC` | `STMIX` (`MADL=1`) 512-byte-aligned IVT, 60 Hz Timer 1 ISR, and BCD RTC cold-start seeding (avoids UP0139 binary-mode errata) |
 | `EZDSKRAM.MAC` | Disk driver A: RAM disk (`A:`) and parallel MRAM (`M:`) |
 | `EZDSKROM.MAC` | Disk driver B: ROM disk (`B:`) |
@@ -160,6 +160,6 @@ The drivers follow the *Z80 Implementor's Guide*: entry points, register use, se
 - **Interrupt vectors are outside bank 0**, at `21,0600h`, not in `?PAGE?`. The eZ80F91 needs them on a 512-byte boundary; `?PAGE?` guarantees 256. This also saves bank 0 space.
 - **The clock interrupt does not end in `ISRXIT#`** and uses its own stack. In mixed memory mode the CPU saves the interrupted state on the ADL stack, which only `RETI.L` can restore, and `ISRXIT#` ends in a Z80 `RETI`. So there is no time slice from the clock: other processes run when the current one calls TurboDOS.
 - **Part of `SELBNK` is in bank 0**, not in `?BANK?`: `MBASE` can only be changed by code that runs in ADL mode, which has a fixed 24-bit address.
-- **Console input polls** its interrupt-filled buffer with `DELAY#` instead of waiting for a semaphore, and halts the CPU until the next interrupt.
+- **The console's receive interrupt does not use `INTSTK#`, `SIGNAL#` or `RETI`.** It runs in ADL mode on the ADL stack and only fills a buffer. A process that waits for input waits with `WAIT#`, and a poll routine signals the semaphore.
 - **`HDWNIT` of the loader calls CP/M's BIOS** once, for the size of the RAM disk.
 - **Waits of up to 20 microseconds**, for one byte to the SD card, are loops. Longer ones use `DELAY#`.
