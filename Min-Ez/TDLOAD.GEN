@@ -1,0 +1,15 @@
+;=====================================================
+;   TURBODOS FOR MIN-EZ V1.1M: TDLOAD.COM
+;   STANDARD LOADER (OSLOAD), RUN FROM CP/M
+;=====================================================
+;
+STDLOADR	; Standard loader
+NITLDR		; Min-eZ init for the loader
+RTCMGR		; Clock manager (needed by RTCEZ)
+RTCEZ		; Timer 1 60 Hz (MADL=1 RETI.L, banked-safe) + BCD RTC
+CONEZ		; UART0 console driver (115200 8N1 RTS/CTS)
+DSKMRM		; parallel MRAM, 2 MB (driver A)
+DSKAUX		; RAM disk, ROM disk, serial flash (driver B, after DSKMRM)
+DSKSD		; microSD card (driver C, after DSKAUX)
+;
+;	*** END OF GEN FILE ***

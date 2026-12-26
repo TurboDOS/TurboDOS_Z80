@@ -1,0 +1,34 @@
+;==========================================================================
+;	TDSGL.SYS: MIN-EZ SINGLE USER, BANKED
+;==========================================================================
+;
+; Build: GEN TDSGL.SYS ;KE000;UF8D0
+;
+SRHDRV = 0FF		; Search system disk (the one it was loaded from) for commands
+LDCOLD = 0		; Disable cold-start autoload
+LDWARM = 0		; Disable warm-start autoload
+ATNCHR = 01E		; Attention = ^^ (CTRL-SHIFT-6)
+CLPCHR = 03E		; Command prompt = ">"
+AUTUSR = 080		; Autologon privileged user 0
+;
+;	A:, B:, C:, M:, O:, P: as in CP/M
+DSKAST = 00,DSKDRB,01,DSKDRB,00,DSKDRC	; A: RAM disk, B: ROM disk, C: SD card
+DSKAST+09 = 0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000) ; D:-I:
+DSKAST+1B = 01,DSKDRC,02,DSKDRC,03,DSKDRC ; J:, K:, L: = SD card, hd1k slices 0-2
+DSKAST+24 = 00,DSKDRA,04,DSKDRC	; M: parallel MRAM; N: = SD card, hd1k slice 3
+DSKAST+2A = 03,DSKDRB,02,DSKDRB	; O:, P: serial flash
+;
+MEMRES = (0100)		; 256 B safety margin
+NMBUFS = 2		; 2 local disk buffers
+BUFSIZ = 2		; 512-byte buffer (not smaller: SD card sectors)
+;
+;==================================================
+;	TurboDOS 1.43 Patch for Z80 (20-JAN-87)
+;==================================================
+;  TurboDOS 1.44 has this correction in its FILMGR and must not be
+;  patched. Remove the ";" of the next two lines only for the
+;  STDxxxx.REL files of 1.43:
+;OPNFIL+3D = PATCH
+;PATCH     = 0CD,CKSPFN,03E,000,0C2,OCECOM,033,033,0C3,OPNFIL+48
+;
+;	*** END OF PAR FILE ***

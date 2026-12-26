@@ -76,11 +76,14 @@ CMDBUF:	DS	6
 RESP:	DS	4
 SECBUF:	DS	512
 ;
-	CSEG
+	COMMON	/?INIT?/
 ;
-;	There is nothing to do at cold start: the card is set up on first use
+;	There is nothing to do at cold start: the card is set up on first use,
+;	and again when it has been changed
 ;
 DSKIN@::RET
+;
+	CSEG
 ;
 ;------------------------------------------------------------------------------
 ;  Driver entry: IX = PDR packet. Preserves IX, IY.
@@ -408,9 +411,15 @@ SP.W:	IN0	A,(SPISR)		; a byte takes at most 20 us
 	RLA
 	JR	C,SP.OK
 	DJNZ	SP.W
-SP.OK:	POP	BC
+SP.OK:	LD	A,(SLOWF)		; "done" comes half a clock early: at the
+	OR	A			; slow speed wait 1.3 us or more, or the
+	JR	Z,SP.RD			; next byte is lost
+	LD	B,24
+SP.DLY:	DJNZ	SP.DLY
+SP.RD:	POP	BC
 	IN0	A,(SPIDAT)
 	RET
+SLOWF:	DB	1			; not 0 = slow speed
 ;
 SELECT:	IN0	A,(PBDR)
 	AND	0FFH-SDCS
@@ -431,6 +440,7 @@ DESEL:	PUSH	AF
 ;
 SDINIT:	LD	A,SLOW
 	OUT0	(SPIBL),A
+	LD	(SLOWF),A
 	XOR	A
 	OUT0	(SPIBH),A
 	LD	A,30H			; SPI on, master, mode 0
@@ -500,6 +510,7 @@ SI.RDY:	LD	HL,C.59			; CMD59: no CRC
 SI.FST:	LD	A,FAST
 	OUT0	(SPIBL),A
 	XOR	A
+	LD	(SLOWF),A
 	RET
 ;
 C.0:	DB	40H,0,0,0,0,95H

@@ -13,11 +13,13 @@
 ;
 ;	All use the CP/M disk layouts, so both systems can use the same files.
 ;
-;	RAM disk: by default CP/M's own, up to 3FFFFFH. BIOS V1.4 places it
-;	above its disk buffers, whose size depends on the serial flash chips:
-;	218000H with one chip, 21A000H with two, 214000H without. A banked
-;	system uses bank 21H for programs, so it must set RAMBAS and RAMBLK to
-;	move the disk up, and RAMINI to erase it at start (see MINEZBNK.PAR).
+;	RAM disk: the same one as CP/M's, with any RAM size. It ends where the
+;	RAM ends, and BIOS V1.4 places its start above its disk buffers, whose
+;	size depends on the serial flash chips. TDLOAD asks the BIOS for the
+;	disk's parameters and leaves them at CPMDPB (see NITLDR.MAC). Without
+;	them, units 0, 2 and 3 are not ready. The last 64 KB of the RAM hold the
+;	programs of a banked system, so the disk is that much smaller here. If
+;	a file is in this part already, the disk is not ready.
 ;
 ;	ROM disk: TurboDOS writes a label and an allocation map to the directory
 ;	of a disk that has none. Directory writes go to a copy in RAM; the flash
@@ -52,19 +54,18 @@ BDIRTY	EQU	0FFH			; buffer state: must be written; 0 = free
 ;
 ;	Patch points (addresses are the upper 16 bits of 24-bit addresses)
 ;
-RAMBAS::DW	0			; RAM disk; 0 = CP/M's, as BIOS V1.4 places it
-RAMINI::DB	0			; 0FFH = erase the RAM disk at cold start
-BUFBAS::DW	2100H			; 26 KB work area: ROM directory, buffers
+BUFBAS::DW	2108H			; 26 KB work area: ROM directory, buffers (the
+					; BIOS's restart marker is at 210000H)
 SFDLY::	DW	30			; ticks from last write to writing the flash
 ;
 ;	Disk specification tables
 ;
-DSTRAM:	DB	86H			; fixed, 8 KB blocks
-RAMBLK::DW	0			; patch: blocks on the RAM disk
-	DB	1			; directory blocks
+DSTRAM:	DB	80H			; fixed; + 4, 5, 6 for 2, 4, 8 KB blocks
+RAMBLK:	DW	0			; blocks on the RAM disk
+RAMDIR:	DB	1			; directory blocks
 	DB	0			; 128-byte sectors
 	DW	128			; sectors per track (16 KB)
-	DW	122			; tracks
+RAMTRK:	DW	0			; tracks
 	DW	0			; reserved tracks
 DSTROM:	DB	84H			; fixed, 2 KB blocks
 	DW	112
@@ -87,9 +88,9 @@ MXSPH:	DW	1			; one request at a time
 ACTIVE:	DB	0			; 0FFH = a request is being served
 OKTAB:	DB	0,0FFH,0,0		; 0FFH = unit usable
 SFWIDE:	DB	0			; 0FFH = two serial flash chips, 0 = one
-CPMRAM:	DW	0			; where BIOS V1.4 has its RAM disk
-CHKCNT:	DB	0			; records left to check
-IDERR:	DB	0			; wrong ID bits: 0-3 first chip, 4-7 second
+RAMBAS:	DW	0			; start of the RAM disk
+RAMBSH:	DB	0			; records per block = 2 ** RAMBSH
+RAMBIG:	DB	0			; 0FFH = its block numbers have 16 bits
 ;
 UNIT:	DB	0			; the current request
 WRFLG:	DB	0			; 0 = read, 1 = write
@@ -113,8 +114,6 @@ PAGES:	DB	0
 TRIES:	DB	0
 LASTW:	DW	0			; tick of the last write to a buffer
 YLDOK:	DB	0			; 0FFH = waiting may dispatch
-E5BYT:	DB	0E5H
-SECBUF:	DS	128
 ;
 ;------------------------------------------------------------------------------
 ;  Cold start
@@ -134,83 +133,137 @@ DSKIN@::
 	LD	A,8			; 2 KB
 	LD	(LEN24+1),A
 	CALL	MOVE24
+	CALL	RAMSET			; RAM disk as CP/M has it
+	LD	A,(RAMCHK)
+	OR	A
+	JP	Z,IN.END		; unknown: no RAM and serial flash disks
+	LD	B,A
+	XOR	A
+	CALL	DIRCHK
+	LD	A,(BIOSSF)
+	OR	A
+	JR	Z,IN.END		; no room for the buffers
+	LD	B,8			; a chip may answer only at a second try
+IN.SF:	PUSH	BC
 	XOR	A			; read the ID of the chips, with the data
 	LD	(IDERR),A		; lines left low and high before it: a chip
 	LD	D,A			; that does not answer cannot pass both
 	CALL	SFID
 	LD	D,0FFH
 	CALL	SFID
-	LD	A,(IDERR)
+	POP	BC
+	LD	A,(IDERR)		; as many chips as the BIOS found?
 	LD	E,A
 	AND	0FH
-	LD	HL,2140H		; no first chip: no disks
-	LD	(CPMRAM),HL
-	JR	NZ,IN.RAM
-	LD	H,21H
-	LD	L,80H			; one chip
-	LD	(CPMRAM),HL
+	JR	NZ,IN.SFN
 	LD	A,E
-	OR	A
+	CP	1			; carry = two chips
+	LD	A,1
+	ADC	A,0
+	LD	HL,BIOSSF
+	CP	(HL)
+	JR	Z,IN.SF0
+IN.SFN:	DJNZ	IN.SF
+	JR	IN.END
+IN.SF0:	DEC	A
 	LD	A,2
-	JR	NZ,IN.SF1		; only one: only unit 2
-	DEC	A
-	DEC	A
-	DEC	A
-	LD	(SFWIDE),A		; 0FFH
-	LD	HL,21A0H		; two chips
-	LD	(CPMRAM),HL
+	JR	Z,IN.SF1		; only one: only unit 2
+	LD	A,0FFH
+	LD	(SFWIDE),A
 	LD	A,3
 	LD	B,192			; 768 directory entries
 	CALL	DIRCHK
 	LD	A,2
 IN.SF1:	LD	B,192
 	CALL	DIRCHK
-IN.RAM:	LD	HL,(RAMBAS)
-	LD	A,H
-	OR	L
-	JR	NZ,IN.RM1
-	LD	DE,(CPMRAM)		; use CP/M's RAM disk
-	LD	(RAMBAS),DE
-	LD	HL,4000H		; blocks = (400000H - start) / 8 KB
-	SBC	HL,DE			; carry is clear
-	LD	B,5
-IN.RM0:	SRL	H
-	RR	L
-	DJNZ	IN.RM0
-	LD	(RAMBLK),HL
-IN.RM1:	LD	A,(RAMINI)
+IN.END:	LD	DE,POLND
+	CALL	LNKPOL##
+	RET
+;
+;	RAMSET: set up the RAM disk from the values that TDLOAD left at CPMDPB.
+;	RAMCHK stays 0 if there are none, or if they are not possible.
+;
+RAMSET:	LD	HL,(CPMDPB)
+	LD	DE,4454H		; "TD"
 	OR	A
-	JR	Z,IN.CHK
-	XOR	A			; erase the RAM disk's directory: put 0E5H
-	LD	(DST24),A		; in the first byte ...
-	LD	HL,(RAMBAS)
-	LD	(DST24+1),HL
-	LD	HL,E5BYT
-	LD	(SRC24),HL
-	LD	A,EXT_RAM
-	LD	(SRC24+2),A
-	LD	HL,1
-	LD	(LEN24),HL
-	CALL	MOVE24
-	XOR	A			; ... and let it ripple through 8 KB
-	LD	(SRC24),A
-	INC	A
-	LD	(DST24),A
-	LD	HL,(RAMBAS)
-	LD	(SRC24+1),HL
-	LD	HL,1FFFH
-	LD	(LEN24),HL
-	CALL	MOVE24
-IN.CHK:	LD	HL,(RAMBLK)		; tracks = blocks / 2, rounded up
+	SBC	HL,DE
+	RET	NZ
+	LD	A,(CPMDPB+2)		; blocks of 2, 4 or 8 KB?
+	LD	(RAMBSH),A
+	LD	C,A
+	SUB	4
+	CP	3
+	RET	NC
+	LD	A,C
+	OR	80H
+	LD	(DSTRAM),A
+	LD	HL,(CPMDPB+3)		; blocks in CP/M
+	LD	A,H
+	OR	A
+	JR	Z,RS.8
+	LD	A,0FFH
+	LD	(RAMBIG),A
+RS.8:	INC	HL
+	PUSH	HL
+	LD	B,C			; their size in units of 256 bytes
+	DEC	B
+RS.SZ:	ADD	HL,HL
+	DJNZ	RS.SZ
+	EX	DE,HL
+	RAMTOP				; start = end of the RAM - size
+	LD	H,A
+	INC	H
+	LD	L,0
+	OR	A
+	SBC	HL,DE
+	LD	(RAMBAS),HL
+	POP	DE
+	LD	A,H			; it is 213A63H + 3 buffers of 0, 4 or 8 KB,
+	CP	21H			; rounded up to a block
+	RET	NZ
+	LD	A,L
+	CP	3BH
+	RET	C
+	LD	B,0
+	CP	6BH
+	JR	C,RS.SF
+	INC	B
+	CP	9BH
+	JR	C,RS.SF
+	INC	B
+RS.SF:	LD	A,B
+	LD	(BIOSSF),A
+	LD	HL,512			; blocks in the last 64 KB
+	LD	B,C
+RS.TP:	SRL	H
+	RR	L
+	DJNZ	RS.TP
+	EX	DE,HL
+	SBC	HL,DE			; carry is clear
+	LD	(RAMBLK),HL
+	LD	B,C			; tracks = records / 128, rounded up
+RS.TR:	ADD	HL,HL
+	DJNZ	RS.TR
+	LD	DE,127
+	ADD	HL,DE
+	ADD	HL,HL
+	LD	L,H
+	LD	H,0
+	LD	(RAMTRK),HL
+	LD	HL,(CPMDPB+5)		; directory records = entries / 4
 	INC	HL
 	SRL	H
 	RR	L
-	LD	(DSTRAM+7),HL
-	XOR	A
-	LD	B,64			; 256 directory entries
-	CALL	DIRCHK
-	LD	DE,POLND
-	CALL	LNKPOL##
+	SRL	H
+	RR	L
+	LD	A,L
+	LD	(RAMCHK),A
+	LD	B,C			; directory blocks
+RS.DR:	SRL	H
+	RR	L
+	DJNZ	RS.DR
+	LD	A,L
+	LD	(RAMDIR),A
 	RET
 ;
 ;	DIRCHK: unit A becomes usable if its first B records look like a CP/M
@@ -240,6 +293,10 @@ DC.ENT:	LD	A,(HL)			; user 0-31 or a free entry
 	JR	Z,DC.OK
 	CP	20H
 	RET	NC
+	LD	A,(UNIT)
+	OR	A
+	CALL	Z,DCBLK			; RAM disk: are its blocks there?
+	RET	C
 DC.OK:	ADD	HL,DE
 	DJNZ	DC.ENT
 	LD	HL,(REC)
@@ -252,6 +309,45 @@ DC.OK:	ADD	HL,DE
 	LD	HL,OKTAB
 	CALL	ADDHLA
 	LD	(HL),0FFH
+	RET
+;
+;	DCBLK: carry if the directory entry at HL has a block beyond the end
+;	of the RAM disk. Skips TurboDOS's label and map (no name).
+;
+DCBLK:	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	INC	HL
+	LD	A,(HL)
+	AND	7FH
+	CP	21H
+	JR	C,DB.OK
+	LD	BC,15
+	ADD	HL,BC
+	LD	DE,(RAMBLK)
+	LD	B,16
+DB.LP:	LD	C,(HL)			; block number, low byte
+	INC	HL
+	LD	A,(RAMBIG)
+	OR	A
+	JR	Z,DB.CMP
+	LD	A,(HL)			; high byte
+	INC	HL
+	DEC	B
+DB.CMP:	PUSH	HL
+	LD	H,A
+	LD	L,C
+	OR	A
+	SBC	HL,DE
+	POP	HL
+	JR	NC,DB.BAD
+	DJNZ	DB.LP
+DB.OK:	OR	A
+	JR	DB.X
+DB.BAD:	SCF
+DB.X:	POP	BC
+	POP	DE
+	POP	HL
 	RET
 ;
 ;	SFID: read the JEDEC ID in SQI mode; add the wrong bits to IDERR
@@ -275,6 +371,14 @@ ID.LP:	IN0	A,(PADR)
 	LD	(IDERR),A
 	JP	SFEND
 IDTAB:	DB	0BBH,0FFH,22H,66H,44H,33H ; BFH 26H 43H from both, by nibbles
+;
+;	Data that only the initialization needs
+;
+RAMCHK:	DB	0			; records in its directory
+BIOSSF:	DB	0			; serial flash chips the BIOS found: 0-2
+CHKCNT:	DB	0			; records left to check
+IDERR:	DB	0			; wrong ID bits: 0-3 first chip, 4-7 second
+SECBUF:	DS	128
 ;
 ;------------------------------------------------------------------------------
 ;  Driver entry: IX = PDR packet. Preserves IX, IY.
@@ -389,8 +493,9 @@ RW.LP:	LD	A,(CNT)
 	CALL	SFXFR
 	JR	RW.NX
 RW.RAM:	LD	DE,(RAMBLK)		; beyond the last block?
-	LD	B,6
-RW.R1:	SLA	E			; blocks * 64 records
+	LD	A,(RAMBSH)
+	LD	B,A
+RW.R1:	SLA	E			; blocks * records per block
 	RL	D
 	DJNZ	RW.R1
 	LD	HL,(REC)

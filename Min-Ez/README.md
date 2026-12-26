@@ -1,18 +1,26 @@
-# TurboDOS 1.43 for Min-eZ V1.1M (eZ80F91)
+# TurboDOS 1.44 for Min-eZ V1.1M (eZ80F91)
 
-Z80-mode TurboDOS 1.43 drivers, system generation files (`.GEN`), and parameter files (`.PAR`) for the **Min-eZ V1.1M** eZ80F91 AcclaimPlus! SBC (50 MHz).
+Z80-mode TurboDOS drivers, system generation files (`.GEN`), and parameter files (`.PAR`) for the **Min-eZ V1.1M** eZ80F91 AcclaimPlus! SBC (50 MHz).
 
 ## Hardware & Memory Map
 
-- **CPU:** Zilog eZ80F91 @ 50 MHz running in Z80 mode (`MBASE = 20h` OS bank / `21h` TPA bank, `MADL = 1`)
-- **External SRAM:** `20,0000h–3F,FFFFh` (2 MB zero-wait SRAM; bank `20h` holds OS, bank `21h` holds 56 KB User TPA in banked builds)
+- **CPU:** Zilog eZ80F91 @ 50 MHz running in Z80 mode (`MBASE = 20h` for the OS bank, `MADL = 1`)
+- **External SRAM:** from `20,0000h`, 2 MB (`3F,FFFFh`) on this board:
+
+| Address (2 MB) | Under CP/M | Under TurboDOS |
+| :--- | :--- | :--- |
+| `20,0000h–20,FFFFh` | CP/M and BIOS | Bank 0: TurboDOS |
+| `21,0000h` to the RAM disk | BIOS buffers | restart marker of the BIOS (`21,0000h`), interrupt vectors (`21,0600h`), disk buffers (`21,0800h`) |
+| `21,4000h`, `21,8000h` or `21,A000h` to `3E,FFFFh` | RAM disk `A:` | RAM disk `A:`, the same files |
+| `3F,0000h–3F,FFFFh` | end of the RAM disk | Bank 1: programs (56 KB TPA) |
+
 - **Internal GP SRAM:** `FF,E000h–FF,FFFFh` (8 KB common area `E000h–FFFFh` when `RAM_CTL = 80h`, `GPRM_EN = 1`, `ERAM_EN = 0`)
 - **Parallel MRAM (`MDRIVE`):** `D0,0000h–EF,FFFFh` (2 MB non-volatile `CS2`, 2 wait states)
 - **Console (`UART0`):** CP2105 Enhanced UART, 115,200 8N1 with hardware RTS/CTS
 - **Network (`UART1`):** CP2105 Standard UART, 460,800 8N1 (`CKTBRG = 7`, 446,429 bps actual) bridged to Linux `tdfsd`
 - **Clock:** Timer 1 at 60 Hz (`MADL = 1` IVT + `RETI.L`) and battery-backed RTC (BCD mode)
 
-Internal flash (`00,0000h–00,7FFFh` containing `eZ_RESET` and embedded CP/M 2.2) is left untouched; TurboDOS is RAM-loaded from CP/M via a transient `TDLOAD.COM` stub.
+Internal flash (`00,0000h–00,7FFFh` containing `eZ_RESET` and embedded CP/M 2.2) is left untouched; TurboDOS is loaded from CP/M with `TDLOAD.COM`, the standard TurboDOS loader.
 
 ### Board BIOS version
 
@@ -25,41 +33,28 @@ The BIOS places the external SRAM at cold boot, so the drivers must match it. Th
 | `MINEZ.INC` | eZ80F91 I/O equates, `MDRIVE` geometry, mixed-mode Z80/ADL macros (`JP_LIL`, `JP_SIS`, `CALL_IL`, `IN0`, `OUT0`) |
 | `CONEZ.MAC` | `UART0` console driver (`115200` 8N1, RTS/CTS, interrupt-driven input with a 256-byte buffer) |
 | `RTCEZ.MAC` | `STMIX` (`MADL=1`) 512-byte-aligned IVT, 60 Hz Timer 1 ISR, and BCD RTC cold-start seeding (avoids UP0139 binary-mode errata) |
-| `DSKMRM.MAC` | `MDRIVE` (`A:`) 2 MB parallel MRAM disk driver using ADL `LDIR.LIL` (CP/M 2.2-compatible 2 KB blocks) |
-| `DSKAUX.MAC` | The other CP/M disks: RAM disk (`K:`), ROM disk (`L:`, read-only) and serial flash (`P:`, and `O:` with a second chip) |
-| `DSKSD.MAC` | microSD card: the CP/M partition of the BIOS (`M:`) and RomWBW `hd1k` slices (`H:`, `I:`, `J:`, `N:`) |
-| `NITMEZ.MAC` | Hardware init (`HDWNIT`) for `STDSINGL` (`USE_NET = 0`) |
-| `NITNET.MAC` | Hardware init (`HDWNIT`) for non-banked `STDMASTR` (`CKTINA##` enabled) |
-| `NITBNK.MAC` | Hardware init (`HDWNIT`) for banked `STDMASTR` (calls `BNKINA##` before `RTCNIT##`) |
-| `BNKEZ.MAC` | eZ80F91 bank-select driver (`SELBNK` / `BNKINA`): switches `MBASE` (`20h`/`21h`) + `RAM_ADDR_U` in ADL mode with 8 KB GP SRAM common (`E000h–FFFFh`, `RAM_CTL = 80h`) |
+| `DSKMRM.MAC` | `MDRIVE` (`M:`) 2 MB parallel MRAM disk driver using ADL `LDIR.LIL` (CP/M 2.2-compatible 2 KB blocks) |
+| `DSKAUX.MAC` | The other CP/M disks: RAM disk (`A:`), ROM disk (`B:`, read-only) and serial flash (`P:`, and `O:` with a second chip) |
+| `DSKSD.MAC` | microSD card: the CP/M partition of the BIOS (`C:`) and RomWBW `hd1k` slices (`J:`, `K:`, `L:`, `N:`) |
+| `NITSGL.MAC` | Hardware init (`HDWNIT`) for `TDSGL` |
+| `NITNET.MAC` | Hardware init (`HDWNIT`) for `TDBPI` |
+| `NITLDR.MAC` | Hardware init (`HDWNIT`) for `TDLOAD`; also asks CP/M's BIOS for the size of the RAM disk |
+| `BNKEZ.MAC` | eZ80F91 bank-select driver (`SELBNK` / `BNKINA`): switches `MBASE` (`20h` / last 64 KB of the RAM) + `RAM_ADDR_U` in ADL mode with 8 KB GP SRAM common (`E000h–FFFFh`, `RAM_CTL = 80h`) |
 | `CKTU1.MAC` | `UART1` circuit driver for `tdfsd` (460,800 bps default `CKTBRG = 7`, `RXSPIN = 35`; `BRG115 = 27` for 115,200) |
 | `CKTEMAC.MAC` | eZ80F91 EMAC + `KSZ8081MNX` ARP/IPv4/UDP circuit driver (for boards with working Ethernet) |
 | `CONTEL.MAC` | TCP/Telnet console driver for use with `CKTEMAC` |
-| `MINEZSGL.GEN` / `.PAR` | Standalone `STDSINGL` + `MDRIVE` (`A:`) configuration |
-| `MINEZNET.GEN` / `.PAR` | Non-banked `STDMASTR` + `MDRIVE` (`A:`) + `tdfsd` (`B:..E:` via `CKTU1`) configuration |
-| `MINEZBNK.GEN` / `.PAR` | Banked `STDMASTR` + `BNKMGR` + `BNKREQ` (~56 KB User TPA in Bank 1) |
+| `TDSGL.GEN` / `.PAR` | Single user, banked, no network (`STDSINGL` + `BNKMGR`) |
+| `TDBPI.GEN` / `.PAR` | Banked, with network over `UART1` (`STDMASTR` + `BNKMGR` + `BNKREQ`) |
+| `TDLOAD.GEN` / `.PAR` | Loader (`STDLOADR`, the guide's `OSLOAD.COM`); its name avoids the `OSLOAD.COM` that comes with this CP/M |
 
 ## Building
 
-Assemble the drivers with `M80` and link with `GEN` (using the TurboDOS Z80 distribution `.REL` modules):
+Assemble the drivers with `M80` and link with `GEN` (using the TurboDOS Z80 distribution `.REL` modules). `BNKMGR` provides `LCLLOD`, so there is no `FASLOD`, and `BNKREQ` takes the place of `NETLOD`:
 
 ```text
+M80 =NITSGL
 M80 =NITNET
-M80 =RTCEZ
-M80 =CONEZ
-M80 =DSKMRM
-M80 =DSKAUX
-M80 =DSKSD
-M80 =CKTU1
-GEN MINEZNET.SYS ;UF8D0
-```
-
-For standalone `STDSINGL` (`A:` MRAM only), assemble `NITMEZ` instead of `NITNET` and run `GEN MINEZSGL.SYS ;UF8D0`.
-
-For the banked 56 KB TPA build (`MINEZBNK.SYS`), assemble `NITBNK` and `BNKEZ` as well, and link with `;KE000;UF8D0` (`BNKMGR` provides `LCLLOD`, so omit `FASLOD`, and use `BNKREQ` instead of `NETLOD`):
-
-```text
-M80 =NITBNK
+M80 =NITLDR
 M80 =RTCEZ
 M80 =CONEZ
 M80 =DSKMRM
@@ -67,47 +62,85 @@ M80 =DSKAUX
 M80 =DSKSD
 M80 =CKTU1
 M80 =BNKEZ
-GEN MINEZBNK.SYS ;KE000;UF8D0
+GEN TDSGL.SYS ;KE000;UF8D0
+GEN TDBPI.SYS ;KE000;UF8D0
+GEN TDLOAD.COM
 ```
+
+Earlier non-banked and banked configurations (`MINEZSGL`, `MINEZNET`, `MINEZBNK`) are in the Git history.
 
 > **Note (`RAM_CTL = 80h`):** `BNKEZ` sets `RAM_CTL = 80h` (`GPRM_EN` only, `ERAM_EN = 0`) when aligning `RAM_ADDR_U` with `MBASE`. Setting `ERAM_EN` (`40h`) would map the 8 KB EMAC SRAM over `C000h–DFFFh` in the active bank, hiding OS code/data.
 
-## Booting from CP/M 2.2
+## Starting from CP/M 2.2
 
-CP/M 2.2 leaves the 8 KB internal GP SRAM mapped at `20,E000h–20,FFFFh`. Before copying the high image (`E000h–F8D0h`) into place, the loader stub must disable interrupts (`DI`) and remap GP SRAM to `FF,E000h–FF,FFFFh` (`RAM_ADDR_U = 0FFh`, `RAM_CTL = 40h`, `GPRM_EN = 0`) so `E000h–FFFFh` maps to external SRAM bank `20h` across `LDDR`, then jump to the TurboDOS entry point (`F8D0h` / `F8D1h`).
+| Command | Loads |
+| :--- | :--- |
+| `TDLOAD` | `M:TDSGL.SYS` |
+| `TDLOAD M:TDBPI` | `M:TDBPI.SYS` |
+| `TDLOAD C:TDSGL` | `C:TDSGL.SYS`, from the SD card |
 
-## The board's other CP/M disks
+The drive that the system is loaded from becomes the system disk, where TurboDOS looks for commands that are not on the current drive. To go back to CP/M, press RESET.
 
-`DSKAUX` gives TurboDOS the disks that BIOS V1.4 offers under CP/M, with the same layout, so both systems use the same files:
+The CP/M BIOS leaves the 8 KB internal GP SRAM mapped at `20,E000h–20,FFFFh`. `NITLDR` moves it away (`RAM_ADDR_U = 0FFh`, `RAM_CTL = 40h`), so the high part of the system reaches the external SRAM, from where `BNKINA` copies it.
 
-| TurboDOS | CP/M | Disk |
+## Drives
+
+The letters follow CP/M's where the disk exists there:
+
+| Drive | Disk | CP/M |
 | :--- | :--- | :--- |
-| `K:` | `A:` | RAM disk, 1952 KB with one serial flash chip, 1944 KB with two. In the banked system it is 1888 KB, separate from CP/M's, and starts empty each time |
-| `L:` | `B:` | ROM disk, 224 KB of the internal flash. Read-only: writing a file gives a disk error |
-| `P:` | `P:` | Serial flash, first 8 MB |
-| `O:` | `O:` | Serial flash, second 8 MB; only with two chips |
+| `A:` | RAM disk, 64 KB smaller than in CP/M | `A:` |
+| `B:` | ROM disk, 224 KB of the internal flash. Read-only: writing a file gives a disk error | `B:` |
+| `C:` | microSD card, CP/M partition | `C:` |
+| `D:`–`G:` | `tdfsd` node `0101h`, drives `A:`–`D:` (`TDBPI` only) | - |
+| `H:`, `I:` | `tdfsd` node `0102h`, drives `A:`, `B:` (`TDBPI` only) | - |
+| `J:`, `K:`, `L:` | microSD card, `hd1k` slices 0 to 2 | - |
+| `M:` | Parallel MRAM, 2 MB | `M:` |
+| `N:` | microSD card, `hd1k` slice 3 | - |
+| `O:`, `P:` | Serial flash; `O:` only with two chips | `O:`, `P:` |
 
-- The driver reads the ID of the serial flash chips at start. With two chips, each disk is spread over both. If only the first chip answers, `P:` is on that chip alone and `O:` is not ready. The BIOS does the same, and the two layouts differ, so a disk formatted with two chips must be formatted again to use it with one.
+### RAM disk
+
+- It is CP/M's own disk: files put there under CP/M are there under TurboDOS, and after a RESET the other way round. A power-off loses them.
+- **Do not fill it to the end under CP/M.** Banked TurboDOS runs programs in the last 64 KB of the RAM. If a file uses that part, `A:` is not ready under TurboDOS, and programs overwrite the file.
+- CP/M's BIOS sizes its RAM disk to the RAM it finds. `TDLOAD` asks the BIOS for the disk's parameters (function `SELDSK`) and passes them on at `0050h`. The end of the RAM is read from the chip-select registers that the BIOS has set. The RAM is not tested again, so nothing on the disk changes. TurboDOS works this out at each start, for 512 KB, 1, 2, 2.5 and 4 MB of RAM. With 512 KB there are 344 to 368 KB left for the disk. Only 2 MB has been tested on a board; the other sizes were tested in a simulation.
+- The start of the disk depends on how many serial flash chips the BIOS finds. If that changes from one start to the next, CP/M itself no longer finds the files.
+
+### Serial flash
+
+- With two chips, each disk is spread over both. If only the first chip answers, `P:` is on that chip alone and `O:` is not ready. The BIOS does the same, and the two layouts differ, so a disk formatted with two chips must be formatted again to use it with one. If the driver does not find as many chips as the BIOS did, neither disk is ready.
 - A disk whose directory does not look like a CP/M directory is not ready. Format it with `@FMT` under CP/M, then start TurboDOS again.
-- Serial flash writes collect in RAM and reach the chips about half a second after the last write. Wait a moment before pressing RESET.
-- `K:` is found where BIOS V1.4 puts its RAM disk. For another BIOS version, set `RAMBAS` and `RAMBLK` in the `.PAR` file.
+- Writes collect in RAM and reach the chips about half a second after the last write. Wait a moment before pressing RESET.
 
 ### microSD card
 
-| TurboDOS | CP/M | Disk |
-| :--- | :--- | :--- |
-| `M:` | `C:` | 8 MB partition of type `52h`, the one that `@FMT` makes |
-| `H:`, `I:`, `J:`, `N:` | - | Slices 0 to 3 (8 MB each) of a partition of type `2Eh`, the `hd1k` layout of RomWBW |
+| Drive | Disk |
+| :--- | :--- |
+| `C:` | 8 MB partition of type `52h`, the one that `@FMT` makes |
+| `J:`, `K:`, `L:`, `N:` | Slices 0 to 3 (8 MB each) of a partition of type `2Eh`, the `hd1k` layout of RomWBW |
 
 - Both partitions must be primary ones in the card's master boot record. Each system looks only for its own type, so one card can serve CP/M, TurboDOS and RomWBW, next to a FAT32 partition.
-- Drive letters differ from CP/M's: `M:` is the card here and the MRAM in CP/M (`A:` in TurboDOS).
 - A drive without a card, without its partition or with an empty or unknown directory area gives "Not ready". Run `CHANGE` before removing a card.
 - The disk buffers must be at least 512 bytes, the sector size of the card (`BUFSIZ = 2` in the `.PAR` files).
-- **Not tested on a real card yet**, only in a simulation of the SPI port with SDHC, SDSC and version 1 cards.
+- Tested with a 16 GB SDHC card; SDSC and version 1 cards only in a simulation of the SPI port.
 
 ## Connecting to `tdfsd` over `UART1`
 
-Run `tdfsd` listening on a TCP port (e.g. `listen = 127.0.0.1:7010`) and bridge `UART1` (`COM1` at `460800` 8N1) to that TCP socket. `MINEZNET.PAR` maps:
+The Min-eZ's second USB serial port is `UART1`. `tdfsd` can open it directly; use the port's fixed name, because `/dev/ttyUSBn` changes when the board is plugged in again:
 
-- `A:` (`00`) → local 2 MB `MDRIVE` MRAM
-- `B:`–`E:` (`80`–`83`) → `tdfsd` drives `A:`–`D:` on node `0101h`
+```text
+tty = /dev/serial/by-id/usb-Silicon_Labs_Min-eZ-USB_CP2105_Bridge_Controller_Min-eZ-USB_0001-if01-port0 460800 rtscts
+```
+
+`tdfsd` gives the board its node number. The driver asks for it once a second until it has one.
+
+## Differences from the Implementor's Guide
+
+The drivers follow the *Z80 Implementor's Guide*: entry points, register use, semaphores, and one-time code and data in `?INIT?`, which TurboDOS gives back after the start. The board forces these differences:
+
+- **Interrupt vectors are outside bank 0**, at `21,0600h`, not in `?PAGE?`. The eZ80F91 needs them on a 512-byte boundary; `?PAGE?` guarantees 256. This also saves bank 0 space.
+- **The clock interrupt does not end in `ISRXIT#`** and uses its own stack. In mixed memory mode the CPU saves the interrupted state on the ADL stack, which only `RETI.L` can restore, and `ISRXIT#` ends in a Z80 `RETI`. So there is no time slice from the clock: other processes run when the current one calls TurboDOS.
+- **Part of `SELBNK` is in bank 0**, not in `?BANK?`: `MBASE` can only be changed by code that runs in ADL mode, which has a fixed 24-bit address.
+- **Console input polls** its interrupt-filled buffer with `DELAY#` instead of waiting for a semaphore, and halts the CPU until the next interrupt.
+- **`HDWNIT` of the loader calls CP/M's BIOS** once, for the size of the RAM disk.
+- **Waits of up to 20 microseconds**, for one byte to the SD card, are loops. Longer ones use `DELAY#`.
