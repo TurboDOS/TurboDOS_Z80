@@ -1,19 +1,19 @@
 # TurboDOS 1.44 for the AgonLight2 (eZ80F92)
 
 Banked TurboDOS for the Olimex AgonLight2 and the Agon Light: 56 KB for
-programs, the CP/M disk images on the SD card, a RAM disk, and in `AGNET` the
-drives of a Linux server ([tdfsd](https://github.com/TurboDOS/tdfsd)) over a
-serial line.
+programs, the CP/M disk images on the SD card, a RAM disk, and the drives of a
+Linux server ([tdfsd](https://github.com/TurboDOS/tdfsd)): in `AGNET` over a
+serial line, in `AGETH` over Ethernet with an Olimex MOD-ENC28J60 module.
 
-**State:** `AGSGL` and `AGNET` run on an AgonLight2, `AGNET` with a USB serial
-cable to `tdfsd` (John, 2026-12-26).
+**State:** all three systems run on an AgonLight2 (John, 2026-12-26): `AGSGL`,
+`AGNET` with a USB serial cable to `tdfsd`, and `AGETH` with a MOD-ENC28J60 rev B.
 
 ## Install and start
 
 1. Make a directory on the SD card, for example `/tdos`, with `tdos.bin`,
    `agload.com` and a disk image `cpmc.dsk`.
-2. The image must hold `AGSGL.SYS` and/or `AGNET.SYS` and the TurboDOS
-   commands. Any image of the
+2. The image must hold `AGSGL.SYS`, `AGNET.SYS` and/or `AGETH.SYS`, and the
+   TurboDOS commands. Any image of the
    [CP/M 3](https://github.com/SanPollo/agoncpm3) or
    [CP/M 2.2](https://github.com/nihirash/Agon-CPM2.2) port works, so the files
    can also be copied into an image that CP/M already uses.
@@ -23,7 +23,8 @@ cable to `tdfsd` (John, 2026-12-26).
 | :--- | :--- |
 | `cd /tdos` | (the images must be in the current directory) |
 | `tdos` | `C:AGSGL.SYS`, single user |
-| `tdos c:agnet` | `C:AGNET.SYS`, with the network |
+| `tdos c:agnet` | `C:AGNET.SYS`, with the network on UART1 |
+| `tdos c:ageth` | `C:AGETH.SYS`, with the network on Ethernet |
 
 The drive that the system is loaded from becomes the system disk. RESET goes
 back to MOS. The attention key is Ctrl-^ (Ctrl-Shift-6).
@@ -41,8 +42,8 @@ The letters follow CP/M 3:
 | :--- | :--- |
 | `C:` to `J:` | `cpmc.dsk` to `cpmj.dsk`, 8 MB each. Without its image a drive is not ready |
 | `M:` | RAM disk, 304 KB. Empty at each start, because MOS clears the RAM at a reset |
-| `K:`, `L:`, `N:` | `A:` to `C:` of `tdfsd` node `0101h` (`AGNET` only) |
-| `O:`, `P:` | `A:`, `B:` of `tdfsd` node `0102h` (`AGNET` only) |
+| `K:`, `L:`, `N:` | `A:` to `C:` of `tdfsd` node `0101h` (not in `AGSGL`) |
+| `O:`, `P:` | `A:`, `B:` of `tdfsd` node `0102h` (not in `AGSGL`) |
 | `A:`, `B:` | not assigned (floppy disks in CP/M 3) |
 
 An image must have its full 8 MB. Don't use one image under two systems at the
@@ -55,7 +56,7 @@ doesn't answer in its terminal mode. That clock has no battery: without a date
 from MOS, set it with TurboDOS's `DATE`. `DATE` doesn't set the VDP's clock.
 Needs a MOS with `mos_unpackrtc` (3.0.2 has it).
 
-## Network
+## Network over the serial line
 
 `AGNET` uses UART1 at 115200 baud, 8N1, without RTS/CTS. On the UEXT connector:
 
@@ -82,6 +83,46 @@ controller (node `0101h`, circuit 1), use `CKTAST = (0100),CKTDRA`, leave out th
 `tdfsd` gives the Agon its node number. `CKTBRG` in `AGNET.PAR` sets another
 speed; only 115200 is tested.
 
+## Network over Ethernet
+
+`AGETH` uses an Olimex MOD-ENC28J60 module (10 Mbit/s, half duplex). It plugs
+into UEXT and needs no other wires.
+
+> **Don't start `AGNET` while the module is plugged in, and unplug the serial
+> cable first.** Two outputs of the module are on the pins of UART1. `AGETH` and
+> `AGSGL` leave those pins alone.
+
+| UEXT pin | Agon | Module |
+| :--- | :--- | :--- |
+| 1, 2 | 3.3 V, GND | supply |
+| 3, 4 | PC0, PC1 (UART1) | LEDA, WOL, both outputs |
+| 5, 6 | SCL, SDA | INT (not used), RST: I2C traffic resets the chip |
+| 7, 8, 9 | MISO, MOSI, SCK | SPI at 3 MHz, shared with the SD card |
+| 10 | PC2 | chip select |
+
+1. With the power off, plug in the module, and its network cable. It must be on
+   the same Ethernet segment as `tdfsd`: the frames (EtherType `88B5h`) don't
+   pass a router.
+2. `tdfsd` must be the controller (`controller = yes`, the default) and have a
+   line with its network interface, for example `ether = eth0`.
+3. Run `enctest` at the MOS prompt. It needs only `enctest.bin`, and prints:
+
+```text
+Chip:     ENC28J60, revision 06
+Buffer:   OK
+Address:  OK
+Link:     up
+tdfsd:    node 0101 at 02:00:54:44:01:01, our node is 0120
+0007h other frames seen
+```
+
+4. `tdos c:ageth`
+
+`ETHMAC` in `AGETH.PAR` is the Ethernet address, because the chip has none of its
+own. A second Agon on the same network needs another one. `O:` and `P:` go to
+node `0102h` through the controller. Without a module, or without `tdfsd`, the
+system runs, and the network drives give an error.
+
 ## Files
 
 `AG` starts the names, so that they are not confused with those of other boards.
@@ -95,16 +136,20 @@ speed; only 115200 is tested.
 | `AGDSKSD.MAC` | Disk driver A: images on the SD card, through MOS |
 | `AGDSKRAM.MAC` | Disk driver B: RAM disk |
 | `AGCKTU1.MAC` | Circuit driver for `tdfsd` on UART1 |
-| `AGNITSGL`, `AGNITNET`, `AGNITLDR` | `HDWNIT` of the two systems and the loader |
+| `AGCKTENC.MAC` | Circuit driver for `tdfsd` on Ethernet, MOD-ENC28J60 on UEXT |
+| `AGNITSGL`, `AGNITNET`, `AGNITLDR` | `HDWNIT`: `AGSGL`; `AGNET` and `AGETH`; the loader |
 | `AGSGL.GEN` / `.PAR` | Single user, banked (`STDSINGL` + `BNKMGR`) |
 | `AGNET.GEN` / `.PAR` | Banked, with network (`STDMASTR` + `BNKMGR` + `BNKREQ`) |
+| `AGETH.GEN` / `.PAR` | The same with `AGCKTENC` in place of `AGCKTU1` |
 | `AGLOAD.GEN` / `.PAR` | The standard loader (`STDLOADR`, the guide's `OSLOAD.COM`) |
 | `TDOS.ASM` | MOS program that starts the loader. MOS cannot run a `.COM` file |
+| `ENCTEST.ASM` | MOS program that checks the MOD-ENC28J60 and the way to `tdfsd` |
 | `build.sh`, `test/` | Build and test |
 
 `AGCON`, `AGBNK` and `AGCKTU1` come from the Min-eZ's `EZCON`, `EZBNK` and
-`EZCKTU1`. The frame logic of `AGCKTU1` is the same: a change of the link
-protocol goes into both.
+`EZCKTU1`. `AGCKTENC` has the frame logic of `AGCKTU1` and the Ethernet frames
+of `CKTW55` (TurboDOS/RomWBW). A change of the link protocol goes into all of
+them.
 
 ## Memory
 
@@ -127,9 +172,9 @@ EMU=... TZ80=... TOOLSZ80=... EZ80ASM=... Agon/build.sh DIST OUTDIR
 ```
 
 `EZ80ASM` is [agon-ez80asm](https://github.com/AgonPlatform/agon-ez80asm), for
-`TDOS.ASM`. The rest is as in the main README. Without the script: `M80 =module`
-for each driver, then `GEN AGSGL.SYS ;KE000;UF8D0`,
-`GEN AGNET.SYS ;KE000;UF8D0` and `GEN AGLOAD.COM`.
+`TDOS.ASM` and `ENCTEST.ASM`. The rest is as in the main README. Without the
+script: `M80 =module` for each driver, then `GEN AGSGL.SYS ;KE000;UF8D0`, the same
+for `AGNET.SYS` and `AGETH.SYS`, and `GEN AGLOAD.COM`.
 
 ## Testing
 
@@ -137,7 +182,9 @@ for each driver, then `GEN AGSGL.SYS ;KE000;UF8D0`,
 [fab-agon-emulator](https://github.com/tomm/fab-agon-emulator) (commit
 `068a3cb`, with `test/emulator.patch`, `cargo build --release -p
 agon-cli-emulator`) and checks disks, clock, console and network, also with
-MOS's own SD card code. See the comment at its top.
+MOS's own SD card code. See the comment at its top. The patch adds a model of
+the ENC28J60: it checks the timing on the SPI port and what the data sheet and
+the errata forbid, and can lose frames.
 
 The command-line emulator stands in for the real VDP: it doesn't show how
 TurboDOS looks on the terminal, and doesn't test the special keys.
@@ -157,4 +204,8 @@ Entry points, register use, semaphores and one-time code in `?INIT?` follow the
   `MBASE`.
 - **The SD card driver waits inside MOS.** Its file functions return when the
   transfer is done, so other processes stand still for that time.
+- **`AGCKTENC` polls**, because the chip's interrupt is on the I2C clock line. It
+  waits in a loop for each byte on the SPI port (2.6 microseconds), up to 2 ms
+  for a frame that is still being sent, and twice about 3 ms at the start for the
+  reset of the chip, because `HDWNIT` may not call `DELAY#`.
 - **A program of our own starts the standard loader**, because MOS can't.

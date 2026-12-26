@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Boot TurboDOS for the AgonLight2 in the Agon emulator and check it.
 
-    Agon/test/gate.py OUTDIR COMDIR [sgl|net|card]...
+    Agon/test/gate.py OUTDIR COMDIR [test]...
 
 OUTDIR   output of Agon/build.sh
 COMDIR   folder with the TurboDOS commands (COPY.COM, DATE.COM, DIR.COM, ...)
@@ -10,12 +10,20 @@ net      AGNET over UART1 (a TCP connection) with a tdfsd that is a member
          (node 0102h, circuit 3), and through it the controller (node 0101h)
 card     AGSGL from a FAT32 card image, so with MOS's own SD card code
          (needs the Python package pyfatfs)
+eth      AGETH over the emulator's ENC28J60, with the controller and a member on
+         the same Ethernet segment (UDP multicast) and other traffic on it. From
+         a card image, so MOS's SD card code and the driver share the SPI port
+ethbad   the same with lost frames, a transmitter that stalls, and the errata of
+         the chip's revision B4
+noeth    AGETH without the module: the local drives work
+enctest  ENCTEST.BIN with the module and tdfsd, without tdfsd, without a link
+         and without the module
 
 AGON_EMU agon-cli-emulator of fab-agon-emulator with test/emulator.patch,
          started from its own folder, where its MOS is
-TDFSD    the tdfsd program (net)
+TDFSD    the tdfsd program (net, eth, ethbad, enctest)
 
-All three run at the same time. Prints a line per check; exits with 1 if one
+All run at the same time. Prints a line per check; exits with 1 if one
 fails, and keeps the console logs in the folder that it names.
 """
 import concurrent.futures as cf
@@ -88,10 +96,10 @@ class Agon:
 def images(d):
     """Fill folder d as the SD card: C: with everything, D: to J: empty."""
     os.makedirs(d)
-    for f in ('tdos.bin', 'agload.com'):
+    for f in ('tdos.bin', 'enctest.bin', 'agload.com'):
         open(f'{d}/{f}', 'wb').write(open(f'{out}/{f}', 'rb').read())
     c = cpmimg.new()
-    for f in [f'{out}/agsgl.sys', f'{out}/agnet.sys', *sorted(glob.glob(f'{comdir}/*.COM'))]:
+    for f in [*(f'{out}/{s}.sys' for s in ('agsgl', 'agnet', 'ageth')), *sorted(glob.glob(f'{comdir}/*.COM'))]:
         cpmimg.write(c, os.path.basename(f), open(f, 'rb').read())
     cpmimg.write(c, 'RAND.BIN', RAND)
     cpmimg.write(c, 'UGLY.BIN', UGLY)
@@ -146,8 +154,8 @@ def sgl(check, tmp):
     check('E: to J: same bytes', all(image_file(f'{tmp}/sd/td', x, 'RAND.BIN') == RAND for x in 'efghij'))
 
 
-def net(check, tmp):
-    images(f'{tmp}/sd/td')
+def start_servers(tmp):
+    """Controller and member. Returns them, the member's TCP port, the multicast port."""
     for n in ('ctrl', 'memb'):
         os.makedirs(f'{tmp}/{n}')
         open(f'{tmp}/{n}/DOWN.BIN', 'wb').write(RAND)
@@ -163,6 +171,12 @@ def net(check, tmp):
         log = open(f'{tmp}/{n}.log', 'wb')
         servers.append(subprocess.Popen([os.environ['TDFSD'], '-c', f'{tmp}/{n}.conf', '-v', '-v'], stdout=log, stderr=log))
         time.sleep(1)
+    return servers, port, uport
+
+
+def net(check, tmp):
+    images(f'{tmp}/sd/td')
+    servers, port, _ = start_servers(tmp)
     time.sleep(1)
     a = Agon(f'{tmp}/sd', f'{tmp}/console.log', env={'UART1_TCP': f'127.0.0.1:{port}', 'AGON_RTC': '2028,12,31,9,5,0'}.items())
     try:
@@ -190,17 +204,21 @@ def net(check, tmp):
         a.stop()
         for s in servers:
             s.kill()
-    srvfile = lambda n, f: open(next(p for p in glob.glob(f'{tmp}/{n}/*') if p.upper().endswith('/' + f)), 'rb').read()
     for x, to, n in (('K', 'c', 'ctrl'), ('O', 'd', 'memb')):
         check(f'{x}: > {to.upper()}: same bytes', image_file(f'{tmp}/sd/td', to, 'DOWN.BIN') == RAND)
-        check(f'C: > {x}: same bytes', srvfile(n, 'UP.BIN') == RAND and srvfile(n, 'UGLY.BIN') == UGLY)
+        check(f'C: > {x}: same bytes', server_file(tmp, n, 'UP.BIN') == RAND and server_file(tmp, n, 'UGLY.BIN') == UGLY)
     log = open(f'{tmp}/memb.log').read()
     check('node on circuit 3', re.search(r'is node 0x03', log))
     bad = re.search(r'(\d+) bad', log)
     check('no bad frames', bad is None or bad[1] == '0', bad and bad[0])
 
 
-def card(check, tmp):
+def server_file(tmp, n, f):
+    return open(next(p for p in glob.glob(f'{tmp}/{n}/*') if p.upper().endswith('/' + f)), 'rb').read()
+
+
+def card_image(tmp):
+    """A FAT32 card with C: and D:"""
     from pyfatfs.PyFat import PyFat
     from pyfatfs.PyFatFS import PyFatFS
     images(f'{tmp}/td')
@@ -211,10 +229,22 @@ def card(check, tmp):
     p.close()
     fs = PyFatFS(img)
     fs.makedir('/TD')
-    for f in ('tdos.bin', 'agload.com', 'cpmc.dsk', 'cpmd.dsk'):
+    for f in ('tdos.bin', 'enctest.bin', 'agload.com', 'cpmc.dsk', 'cpmd.dsk'):
         with fs.open('/TD/' + f.upper(), 'wb') as o:
             o.write(open(f'{tmp}/td/{f}', 'rb').read())
     fs.close()
+    return img
+
+
+def from_card(img, disk, name):
+    from pyfatfs.PyFatFS import PyFatFS
+    fs = PyFatFS(img)
+    with fs.open('/TD/' + disk, 'rb') as f:
+        return cpmimg.read(bytearray(f.read()), name)
+
+
+def card(check, tmp):
+    img = card_image(tmp)
     a = Agon(None, f'{tmp}/console.log', ['--sdcard-img', img])
     try:
         check('boots', 'TurboDOS 1.44' in a.start('tdos'))
@@ -223,10 +253,127 @@ def card(check, tmp):
         check('drive without an image is not ready', True)
     finally:
         a.stop()
-    fs = PyFatFS(img)
-    with fs.open('/TD/CPMD.DSK', 'rb') as f:
-        d = bytearray(f.read())
-    check('copy on the card: same bytes', cpmimg.read(d, 'RAND.BIN') == RAND)
+    check('copy on the card: same bytes', from_card(img, 'CPMD.DSK', 'RAND.BIN') == RAND)
+
+
+def noise(port, stop):
+    """Other machines on the segment: broadcasts, and tdfsd frames for somebody else"""
+    s = socket.socket(type=socket.SOCK_DGRAM)
+    other = bytes.fromhex('020000000002')
+    frames = [to + bytes.fromhex('020000000001') + rest for to, rest in (
+        (b'\xff' * 6, b'\x08\x06' + bytes(46)), (b'\xff' * 6, b'\x08\x00' + bytes(1486)),
+        (other, bytes.fromhex('88b5 0000 0401') + bytes(42)))]
+    while not stop.wait(.01):
+        for f in frames:
+            s.sendto(f, ('230.0.0.1', port))
+
+
+def eth(check, tmp, env={}, files=('DOWN.BIN', 'RAND.BIN', 'UGLY.BIN'), slow=1):
+    img = card_image(tmp)
+    servers, _, uport = start_servers(tmp)
+    stop = threading.Event()
+    threading.Thread(target=noise, args=(uport, stop), daemon=True).start()
+    a = Agon(None, f'{tmp}/console.log', ['--sdcard-img', img], env={'ENC28J60': f'mcast:230.0.0.1:{uport}', **env}.items())
+    ctrl = lambda: open(f'{tmp}/ctrl.log').read()
+    try:
+        check('boots AGETH', 'TurboDOS 1.44' in a.start('tdos c:ageth'))
+        check('DIR of the controller', 'DOWN' in a.cmd('dir k:', 30 * slow))
+        check('DIR of the member', 'DOWN' in a.cmd('dir o:', 30 * slow))
+        for x, to in (('k', 'c'), ('o', 'd')):
+            for f in files:
+                t = time.time()
+                if f == 'DOWN.BIN':
+                    a.cmd(f'copy {x}:down.bin {to}:', 60 * slow)
+                else:
+                    a.cmd(f'copy {f} {x}:{"up.bin" if f == "RAND.BIN" else ""}', 60 * slow)
+                check(f'copy {f} ' + (f'from {x.upper()}:' if f == 'DOWN.BIN' else f'to {x.upper()}:'), True,
+                      f'{(10 if f == "UGLY.BIN" else 100) / (time.time() - t):.1f} KB/s')
+        size = len(ctrl())
+        servers[0].send_signal(signal.SIGSTOP)  # the Agon takes tdfsd for lost and says HELLO
+        time.sleep(9)
+        servers[0].send_signal(signal.SIGCONT)
+        time.sleep(4)
+        check('DIR after a pause of tdfsd', 'DOWN' in a.cmd('dir k:', 30 * slow))
+        check('no restart seen after the pause', 'node 0x0120 restarted' not in ctrl()[size:])
+        servers[0].kill()                       # another machine takes over as the controller
+        conf = open(f'{tmp}/ctrl.conf').read()
+        open(f'{tmp}/new.conf', 'w').write(conf.replace('02:00:54:44:01:01', '02:00:54:44:01:77'))
+        with open(f'{tmp}/new.log', 'wb') as log:
+            servers[0] = subprocess.Popen([os.environ['TDFSD'], '-c', f'{tmp}/new.conf', '-v'], stdout=log, stderr=log)
+        time.sleep(12)
+        check('DIR of a new controller', 'DOWN' in a.cmd('dir k:', 30 * slow))
+    finally:
+        stop.set()
+        a.stop()
+        for s in servers:
+            s.kill()
+    for x, to, n in (('K', 'C', 'ctrl'), ('O', 'D', 'memb')):
+        if 'DOWN.BIN' in files:
+            check(f'{x}: > {to}: same bytes', from_card(img, f'CPM{to}.DSK', 'DOWN.BIN') == RAND)
+        for f, data in (('RAND.BIN', RAND), ('UGLY.BIN', UGLY)):
+            if f in files:
+                check(f'{f} C: > {x}: same bytes', server_file(tmp, n, 'UP.BIN' if f == 'RAND.BIN' else f) == data)
+    log = open(f'{tmp}/console.log', errors='replace').read()
+    boot = re.search(r'node 0x0100 up .boot id ([0-9A-F]+)', ctrl())
+    check('boot id is random', boot and int(boot[1], 16) & 0xFFFF00, boot and boot[1])
+    check('node on circuit 1', re.search(r'is node 0x01', ctrl()))
+    check('chip set up', 'mac [02, 00, 54, 44, 28, 60] filter a0 macon 01 32 40 gaps 12 12 0c max 1518 phy 0000 0100 3476' in log)
+    check('nothing the chip objects to', 'misuse' not in log, re.findall('misuse.*', log))
+
+
+def ethbad(check, tmp):
+    eth(check, tmp, {'ENC_LOSS': '2', 'ENC_STALL': '50', 'ENC_REV': '4'}, ('UGLY.BIN',), 2)
+
+
+def noeth(check, tmp):
+    images(f'{tmp}/sd/td')
+    a = Agon(f'{tmp}/sd', f'{tmp}/console.log')
+    try:
+        check('boots AGETH', 'TurboDOS 1.44' in a.start('tdos c:ageth'))
+        a.send('dir k:')
+        check('network drive gives an error', 'rror' in a.wait(rb'rror', 20))
+        a.p.stdin.write(b'A')
+        a.send('')
+        a.wait(PROMPT)
+        check('local drive works', 'RAND' in a.cmd('dir c:'))
+    finally:
+        a.stop()
+
+
+def enctest(check, tmp):
+    img = card_image(tmp)       # MOS sets up the SPI port only for a real card
+    servers, _, uport = start_servers(tmp)
+    stop = threading.Event()
+    threading.Thread(target=noise, args=(uport, stop), daemon=True).start()
+    hub = {'ENC28J60': f'mcast:230.0.0.1:{uport}'}
+
+    def test(what, env, end, *expect):
+        a = Agon(None, f'{tmp}/{what.replace(" ", "-")}.log', ['--sdcard-img', img], env=env.items())
+        try:
+            time.sleep(3)
+            a.send('cd td')
+            time.sleep(1)
+            a.send('enctest')
+            t = a.wait(end, 15)
+            good = 'misuse' not in t
+            t = re.sub(r'ENC28J60 receiver.*\n', '', t)     # the emulator's, in between
+            check(what, good and all(re.search(e, t) for e in expect), t)
+        finally:
+            a.stop()
+    fine = ('revision 0[46]', 'Buffer: +OK', 'Address: +OK', 'Link: +up')
+    try:
+        for rev in '6', '4':
+            test(f'module and tdfsd, revision {rev}', {**hub, 'ENC_REV': rev}, rb'frames seen', *fine,
+                 'node 0101 at 02:00:54:44:01:01, our node is 0120')
+        test('no link', {**hub, 'ENC_LINK': '0'}, rb'DOWN.*', *fine[:3])
+        test('no module', {}, rb'NOT FOUND.*')
+        for s in servers:
+            s.kill()
+        test('no tdfsd', hub, rb'frames seen', *fine, 'NO ANSWER', '0*[1-9A-F][0-9A-F]*h other')
+    finally:
+        stop.set()
+        for s in servers:
+            s.kill()
 
 
 def run(name):
@@ -244,5 +391,5 @@ def run(name):
     return good[0]
 
 
-with cf.ThreadPoolExecutor() as ex:
-    sys.exit(0 if all(list(ex.map(run, which or ['sgl', 'net', 'card']))) else 1)
+with cf.ThreadPoolExecutor(7) as ex:
+    sys.exit(0 if all(list(ex.map(run, which or ['sgl', 'net', 'card', 'eth', 'ethbad', 'noeth', 'enctest']))) else 1)

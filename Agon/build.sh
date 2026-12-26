@@ -4,7 +4,8 @@
 #   Agon/build.sh DIST OUTDIR
 #
 # DIST      output of build/build-dist.sh (TurboDOS modules and packages)
-# OUTDIR    gets tdos.bin, agload.com, agsgl.sys, agnet.sys and the listings
+# OUTDIR    gets tdos.bin, enctest.bin, agload.com, agsgl.sys, agnet.sys,
+#           ageth.sys and the listings
 # TOOLSZ80  folder with M80.COM and GEN.COM
 # EMU       the emu2 emulator (TurboDOS/emu2-cpm86-TurboDOS)
 # TZ80      TZ80.CMD, the Z80 emulator of 8086 TurboDOS
@@ -41,6 +42,9 @@ gen() {     # system, options
 }
 gen AGSGL.SYS '\;KE000\;UF8D0'
 gen AGNET.SYS '\;KE000\;UF8D0'
+gen AGETH.SYS '\;KE000\;UF8D0'
 gen AGLOAD.COM ''
-"$EZ80ASM" "$here/TDOS.ASM" "$out/tdos.bin" > "$out/tdos.log" || { cat "$out/tdos.log"; exit 1; }
-ls -l "$out"/tdos.bin "$out"/*.com "$out"/*.sys
+for f in TDOS ENCTEST; do
+    "$EZ80ASM" "$here/$f.ASM" "$out/${f,,}.bin" > "$out/${f,,}.log" || { cat "$out/${f,,}.log"; exit 1; }
+done
+ls -l "$out"/*.bin "$out"/*.com "$out"/*.sys
