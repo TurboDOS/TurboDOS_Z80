@@ -1,8 +1,8 @@
 	TITLE	TurboDOS Memory Disk Routines for the Min-eZ
 	SUBTTL	Shared by the disk drivers that copy from or to memory
 ;
-;	MEMDSK.MAC
-;	Common module of the disk drivers DSKRAM, DSKROM and DSKSF. It is not a
+;	EZMEMDSK.MAC
+;	Common module of the disk drivers EZDSKRAM, EZDSKROM and EZDSKSF. It is not a
 ;	driver itself: every system with one of these drivers needs it once.
 ;
 ;	MEMDSK	serves a whole request for a disk that is plain memory
@@ -13,7 +13,7 @@
 	.Z80
 	INCLUDE	MINEZ.INC
 ;
-	NAME	('MEMDSK')
+	NAME	('EZMEMD')
 ;
 	DSEG
 ;

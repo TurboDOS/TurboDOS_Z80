@@ -1,7 +1,7 @@
 	TITLE	TurboDOS Bank-Select Driver for Min-eZ V1.xM (eZ80F91)
 	SUBTTL	MBASE + 8 KB Internal GP SRAM Common (E000h-FFFFh)
 ;
-;	BNKEZ.MAC
+;	EZBNK.MAC
 ;	TurboDOS Z80 Bank-Select Driver (SELBNK) for Min-eZ V1.xM SBC
 ;
 ;	Memory Map:
@@ -14,7 +14,7 @@
 	.Z80
 	INCLUDE	MINEZ.INC
 ;
-	NAME	('BNKEZ')
+	NAME	('EZBNK')
 ;
 ;------------------------------------------------------------------------------
 ;  One-Time Initialization (?INIT? Segment)

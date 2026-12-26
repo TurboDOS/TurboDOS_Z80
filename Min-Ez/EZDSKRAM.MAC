@@ -1,9 +1,9 @@
 	TITLE	TurboDOS Disk Driver for the Min-eZ's RAM disk and MRAM
 	SUBTTL	External SRAM and parallel MRAM
 ;
-;	DSKRAM.MAC
+;	EZDSKRAM.MAC
 ;	TurboDOS Z80 Disk Driver (DSKDR@) for the two disks that are memory which
-;	can be written. Needs MEMDSK.
+;	can be written. Needs EZMEMDSK.
 ;
 ;	Unit  CP/M  Disk
 ;	 0     A:   RAM disk in external SRAM (contents are lost at power-off)
@@ -13,8 +13,8 @@
 ;	Both use the CP/M disk layouts, so both systems can use the same files.
 ;
 ;	RAM disk: the same one as CP/M's, with any RAM size. TDLOAD asks the
-;	BIOS for the disk's parameters and leaves them at CPMDPB (see NITLDR.MAC
-;	and RAMDPB in MEMDSK.MAC). Without them the disk is not ready. The last
+;	BIOS for the disk's parameters and leaves them at CPMDPB (see EZNITLDR.MAC
+;	and RAMDPB in EZMEMDSK.MAC). Without them the disk is not ready. The last
 ;	64 KB of the RAM hold the programs of a banked system, so the disk is
 ;	that much smaller here. If a file is in this part already, the disk is
 ;	not ready.
@@ -22,7 +22,7 @@
 	.Z80
 	INCLUDE	MINEZ.INC
 ;
-	NAME	('DSKRAM')
+	NAME	('EZRAM')
 ;
 MRAM2M	EQU	1			; 1 = 2 MB of MRAM, 0 = 512 KB
 ;
@@ -39,7 +39,7 @@ MRMBSZ	EQU	84H			; fixed, 2 KB blocks
 	DSEG
 ;
 ;	Disk specification tables, each with the start and end of the disk
-;	(address bits 23-8) for MEMDSK
+;	(address bits 23-8) for EZMEMDSK
 ;
 DSTRAM:	DB	80H			; fixed; + 4, 5, 6 for 2, 4, 8 KB blocks
 RAMBLK:	DW	0			; blocks

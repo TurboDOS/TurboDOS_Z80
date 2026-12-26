@@ -1,7 +1,7 @@
 	TITLE	TurboDOS Real-Time Clock Driver for Min-eZ (eZ80F91 Timer 1)
 	SUBTTL	60 Hz Tick (MADL=1 Safe) + BCD Hardware RTC Cold-Start Seeding
 ;
-;	RTCEZ.MAC
+;	EZRTC.MAC
 ;	TurboDOS Z80 Real-Time Clock Driver for Min-eZ V1.xM SBC
 ;
 ;	Features:
@@ -28,7 +28,7 @@
 	.Z80
 	INCLUDE	MINEZ.INC
 ;
-	NAME	('RTCEZ')
+	NAME	('EZRTC')
 ;
 ;------------------------------------------------------------------------------
 ;  Common /?BANK?/ when BANKED = -1, or CSEG for non-banked STDSINGL

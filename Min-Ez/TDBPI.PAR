@@ -11,21 +11,21 @@ ATNCHR = 01E		; Attention = ^^ (CTRL-SHIFT-6)
 CLPCHR = 03E		; Command prompt = ">"
 AUTUSR = 080		; Autologon privileged user 0
 ;
-;	Network: 1 circuit via CKTU1 (UART1 460800 8N1 -> tdfsd member 0102h on
+;	Network: 1 circuit via EZCKTU1 (UART1 460800 8N1 -> tdfsd member 0102h on
 ;	circuit 3, which forwards to the tdfsd 0101h on circuit 1)
 NMBCKT = 1
 CKTAST = (0329),CKTDRA	; Min-eZ node 0329h (overridden by HELNOD)
 DEFDID = (0101)		; Default master: tdfsd (node 0101h)
 FWDTBL = 01,03,0FF	; Circuit 1 is reached over circuit 3
 ;
-;	A:, B:, C:, M: as in CP/M. Drivers: A = DSKRAM, B = DSKROM, C = DSKSD
+;	A:, B:, C:, M: as in CP/M. Drivers: A = EZDSKRAM, B = EZDSKROM, C = EZDSKSD
 DSKAST = 00,DSKDRA,00,DSKDRB,00,DSKDRC	; A: RAM disk, B: ROM disk, C: SD card
 DSKAST+09 = 80,(0101),81,(0101),82,(0101),83,(0101) ; D:-G: = A:-D: of 0101h
 DSKAST+15 = 80,(0102),81,(0102)	; H:, I: = A:, B: of 0102h
 DSKAST+1B = 01,DSKDRC,02,DSKDRC,03,DSKDRC ; J:, K:, L: = SD card, hd1k slices 0-2
 DSKAST+24 = 01,DSKDRA,04,DSKDRC	; M: parallel MRAM; N: = SD card, hd1k slice 3
 DSKAST+2A = 0FF,(0000),0FF,(0000)	; no O:, P: (serial flash, see README)
-;DSKAST+2A = 01,DSKDRD,00,DSKDRD	; O:, P: serial flash, with DSKSF as driver D
+;DSKAST+2A = 01,DSKDRD,00,DSKDRD	; O:, P: serial flash, with EZDSKSF as driver D
 ROVECT = (0002)		; Read-only drives (bit 0 = A:): B:
 ;
 MEMRES = (0100)		; 256 B safety margin

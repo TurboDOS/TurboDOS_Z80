@@ -1,10 +1,10 @@
 	TITLE	TurboDOS Disk Driver for the Min-eZ's ROM disk
 	SUBTTL	Internal flash 008000H-03FFFFH
 ;
-;	DSKROM.MAC
+;	EZDSKROM.MAC
 ;	TurboDOS Z80 Disk Driver (DSKDR@) for the ROM disk, B: under CP/M:
 ;	224 KB of the internal flash, 2 KB blocks, 64 directory entries.
-;	Needs MEMDSK.
+;	Needs EZMEMDSK.
 ;
 ;	The disk cannot be written. Mark its drive read-only in the .PAR file
 ;	(ROVECT, bit 0 = A:, bit 1 = B:, ...), so that TurboDOS refuses to
@@ -13,7 +13,7 @@
 	.Z80
 	INCLUDE	MINEZ.INC
 ;
-	NAME	('DSKROM')
+	NAME	('EZROM')
 ;
 	DSEG
 ;

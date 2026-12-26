@@ -1,9 +1,9 @@
 	TITLE	TurboDOS Disk Driver for the Min-eZ's serial flash
 	SUBTTL	One or two SST26VF064B on port A
 ;
-;	DSKSF.MAC
+;	EZDSKSF.MAC
 ;	TurboDOS Z80 Disk Driver (DSKDR@) for the serial flash disks of CP/M's
-;	BIOS V1.4. Needs MEMDSK.
+;	BIOS V1.4. Needs EZMEMDSK.
 ;
 ;	Unit  CP/M  Disk
 ;	 0     P:   lower 4 MB of both chips, or all of a single one
@@ -29,7 +29,7 @@
 	.Z80
 	INCLUDE	MINEZ.INC
 ;
-	NAME	('DSKSF')
+	NAME	('EZSF')
 ;
 PADR	EQU	96H			; port A data: serial flash data, both chips
 PADDR	EQU	97H			; port A direction: 0FFH = input

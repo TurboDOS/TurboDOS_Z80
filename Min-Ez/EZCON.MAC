@@ -1,7 +1,7 @@
 	TITLE	TurboDOS Console Driver for Min-eZ (eZ80F91 UART0)
 	SUBTTL	115200 8N1 with RTS/CTS Flow Control
 ;
-;	CONEZ.MAC
+;	EZCON.MAC
 ;	TurboDOS Z80 Console Driver (CONDR@) for Min-eZ V1.xM SBC
 ;
 ;	Hardware: eZ80F91 UART0 (0C0h-0C7h) via CP2105 USB-UART bridge
@@ -30,7 +30,7 @@
 	.Z80
 	INCLUDE	MINEZ.INC
 ;
-	NAME	('CONEZ')
+	NAME	('EZCON')
 ;
 ;------------------------------------------------------------------------------
 ;  Data Segment
@@ -55,7 +55,7 @@ U0VEC	EQU	70H			; eZ80F91 IVT offset for UART0 (PS0192)
 CONIN@::
 	LD	L,U0VEC			; vector table entry of UART0
 	LD	DE,CONISR
-	CALL	SETVEC##		; in RTCEZ
+	CALL	SETVEC##		; in EZRTC
 	LD	C,0			; C=0 -> default 115200 baud (BRG=27)
 	JP	CONNIT			; initialize UART0 and return
 ;
@@ -156,7 +156,7 @@ CI_RET:
 	RET
 ;
 ;------------------------------------------------------------------------------
-;  CONISR: UART0 receive ISR, entered in ADL=1 through the RTCEZ vector table
+;  CONISR: UART0 receive ISR, entered in ADL=1 through the EZRTC vector table
 ;  Runs entirely in ADL=1 with 24-bit addresses, so it works whichever bank is
 ;  selected, and leaves MBASE alone. Registers are saved on SPL.
 ;------------------------------------------------------------------------------

@@ -5,15 +5,15 @@
 ;
 STDSINGL	; Standard single-user without spooler
 BNKMGR		; Banked-memory manager (56 KB TPA in bank 1)
-NITSGL		; Min-eZ init
-RTCEZ		; Timer 1 60 Hz (MADL=1 RETI.L, banked-safe) + BCD RTC
+EZNITSGL	; Min-eZ init
+EZRTC		; Timer 1 60 Hz (MADL=1 RETI.L, banked-safe) + BCD RTC
 PATCH		; Patch area for 1.43 OPNFIL fix
-CONEZ		; UART0 console driver (115200 8N1 RTS/CTS)
-DSKRAM		; RAM disk and parallel MRAM (driver A)
-DSKROM		; ROM disk (driver B)
-DSKSD		; microSD card (driver C)
-;DSKSF		; serial flash (driver D): see README before you add it
-MEMDSK		; common routines for DSKRAM, DSKROM and DSKSF
-BNKEZ		; eZ80F91 MBASE + GP SRAM bank-select driver
+EZCON		; UART0 console driver (115200 8N1 RTS/CTS)
+EZDSKRAM	; RAM disk and parallel MRAM (driver A)
+EZDSKROM	; ROM disk (driver B)
+EZDSKSD		; microSD card (driver C)
+;EZDSKSF		; serial flash (driver D): see README before you add it
+EZMEMDSK	; common routines for EZDSKRAM, EZDSKROM and EZDSKSF
+EZBNK		; eZ80F91 MBASE + GP SRAM bank-select driver
 ;
 ;	*** END OF GEN FILE ***

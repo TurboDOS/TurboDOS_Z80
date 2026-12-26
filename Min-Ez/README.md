@@ -24,27 +24,29 @@ Internal flash (`00,0000h–00,7FFFh` containing `eZ_RESET` and embedded CP/M 2.
 
 ### Board BIOS version
 
-The BIOS places the external SRAM at cold boot, so the drivers must match it. They are set for `EXT_RAM# = 20h`, which the BIOS uses since its V0.4 beta (beta numbers count down) and in V1.0 and later, for example V1.4. The betas V0.9 to V0.5 use `04h`: for those, set `EXT_RAM` in `MINEZ.INC` and `EXTRAM` in `CKTEMAC.MAC` to `04H` and assemble again. The version is in the CP/M sign-on line. A system built for the wrong bank does not start.
+The BIOS places the external SRAM at cold boot, so the drivers must match it. They are set for `EXT_RAM# = 20h`, which the BIOS uses since its V0.4 beta (beta numbers count down) and in V1.0 and later, for example V1.4. The betas V0.9 to V0.5 use `04h`: for those, set `EXT_RAM` in `MINEZ.INC` and `EXTRAM` in `EZCKTEMC.MAC` to `04H` and assemble again. The version is in the CP/M sign-on line. A system built for the wrong bank does not start.
 
 ## Files
+
+The Min-eZ's own source files start with `EZ`, so that they are not confused with the drivers of other boards. `M80` keeps only 6 characters of a module's `NAME`, so those are shorter: `EZDSKRAM.MAC` is module `EZRAM` in a `GEN` map.
 
 | File | Description |
 |---|---|
 | `MINEZ.INC` | eZ80F91 I/O equates, `MDRIVE` geometry, mixed-mode Z80/ADL macros (`JP_LIL`, `JP_SIS`, `CALL_IL`, `IN0`, `OUT0`) |
-| `CONEZ.MAC` | `UART0` console driver (`115200` 8N1, RTS/CTS, interrupt-driven input with a 256-byte buffer) |
-| `RTCEZ.MAC` | `STMIX` (`MADL=1`) 512-byte-aligned IVT, 60 Hz Timer 1 ISR, and BCD RTC cold-start seeding (avoids UP0139 binary-mode errata) |
-| `DSKRAM.MAC` | Disk driver A: RAM disk (`A:`) and parallel MRAM (`M:`) |
-| `DSKROM.MAC` | Disk driver B: ROM disk (`B:`) |
-| `DSKSD.MAC` | Disk driver C: microSD card: the CP/M partition of the BIOS (`C:`) and RomWBW `hd1k` slices (`J:`, `K:`, `L:`, `N:`) |
-| `DSKSF.MAC` | Serial flash (`P:`, and `O:` with a second chip). Not in the systems built here, see [Serial flash](#serial-flash) |
-| `MEMDSK.MAC` | Common module, not a driver: the copy and request routines that `DSKRAM`, `DSKROM` and `DSKSF` share |
-| `NITSGL.MAC` | Hardware init (`HDWNIT`) for `TDSGL` |
-| `NITNET.MAC` | Hardware init (`HDWNIT`) for `TDBPI` |
-| `NITLDR.MAC` | Hardware init (`HDWNIT`) for `TDLOAD`; also asks CP/M's BIOS for the size of the RAM disk |
-| `BNKEZ.MAC` | eZ80F91 bank-select driver (`SELBNK` / `BNKINA`): switches `MBASE` (`20h` / last 64 KB of the RAM) + `RAM_ADDR_U` in ADL mode with 8 KB GP SRAM common (`E000h–FFFFh`, `RAM_CTL = 80h`) |
-| `CKTU1.MAC` | `UART1` circuit driver for `tdfsd` (460,800 bps default `CKTBRG = 7`, `RXSPIN = 35`; `BRG115 = 27` for 115,200) |
-| `CKTEMAC.MAC` | eZ80F91 EMAC + `KSZ8081MNX` ARP/IPv4/UDP circuit driver (for boards with working Ethernet) |
-| `CONTEL.MAC` | TCP/Telnet console driver for use with `CKTEMAC` |
+| `EZCON.MAC` | `UART0` console driver (`115200` 8N1, RTS/CTS, interrupt-driven input with a 256-byte buffer) |
+| `EZRTC.MAC` | `STMIX` (`MADL=1`) 512-byte-aligned IVT, 60 Hz Timer 1 ISR, and BCD RTC cold-start seeding (avoids UP0139 binary-mode errata) |
+| `EZDSKRAM.MAC` | Disk driver A: RAM disk (`A:`) and parallel MRAM (`M:`) |
+| `EZDSKROM.MAC` | Disk driver B: ROM disk (`B:`) |
+| `EZDSKSD.MAC` | Disk driver C: microSD card: the CP/M partition of the BIOS (`C:`) and RomWBW `hd1k` slices (`J:`, `K:`, `L:`, `N:`) |
+| `EZDSKSF.MAC` | Serial flash (`P:`, and `O:` with a second chip). Not in the systems built here, see [Serial flash](#serial-flash) |
+| `EZMEMDSK.MAC` | Common module, not a driver: the copy and request routines that `EZDSKRAM`, `EZDSKROM` and `EZDSKSF` share |
+| `EZNITSGL.MAC` | Hardware init (`HDWNIT`) for `TDSGL` |
+| `EZNITNET.MAC` | Hardware init (`HDWNIT`) for `TDBPI` |
+| `EZNITLDR.MAC` | Hardware init (`HDWNIT`) for `TDLOAD`; also asks CP/M's BIOS for the size of the RAM disk |
+| `EZBNK.MAC` | eZ80F91 bank-select driver (`SELBNK` / `BNKINA`): switches `MBASE` (`20h` / last 64 KB of the RAM) + `RAM_ADDR_U` in ADL mode with 8 KB GP SRAM common (`E000h–FFFFh`, `RAM_CTL = 80h`) |
+| `EZCKTU1.MAC` | `UART1` circuit driver for `tdfsd` (460,800 bps default `CKTBRG = 7`, `RXSPIN = 35`; `BRG115 = 27` for 115,200) |
+| `EZCKTEMC.MAC` | eZ80F91 EMAC + `KSZ8081MNX` ARP/IPv4/UDP circuit driver (for boards with working Ethernet) |
+| `EZCONTEL.MAC` | TCP/Telnet console driver for use with `EZCKTEMC` |
 | `TDSGL.GEN` / `.PAR` | Single user, banked, no network (`STDSINGL` + `BNKMGR`) |
 | `TDBPI.GEN` / `.PAR` | Banked, with network over `UART1` (`STDMASTR` + `BNKMGR` + `BNKREQ`) |
 | `TDLOAD.GEN` / `.PAR` | Loader (`STDLOADR`, the guide's `OSLOAD.COM`); its name avoids the `OSLOAD.COM` that comes with this CP/M |
@@ -54,17 +56,17 @@ The BIOS places the external SRAM at cold boot, so the drivers must match it. Th
 Assemble the drivers with `M80` and link with `GEN` (using the TurboDOS Z80 distribution `.REL` modules). `BNKMGR` provides `LCLLOD`, so there is no `FASLOD`, and `BNKREQ` takes the place of `NETLOD`:
 
 ```text
-M80 =NITSGL
-M80 =NITNET
-M80 =NITLDR
-M80 =RTCEZ
-M80 =CONEZ
-M80 =MEMDSK
-M80 =DSKRAM
-M80 =DSKROM
-M80 =DSKSD
-M80 =CKTU1
-M80 =BNKEZ
+M80 =EZNITSGL
+M80 =EZNITNET
+M80 =EZNITLDR
+M80 =EZRTC
+M80 =EZCON
+M80 =EZMEMDSK
+M80 =EZDSKRAM
+M80 =EZDSKROM
+M80 =EZDSKSD
+M80 =EZCKTU1
+M80 =EZBNK
 GEN TDSGL.SYS ;KE000;UF8D0
 GEN TDBPI.SYS ;KE000;UF8D0
 GEN TDLOAD.COM
@@ -72,7 +74,7 @@ GEN TDLOAD.COM
 
 Earlier non-banked and banked configurations (`MINEZSGL`, `MINEZNET`, `MINEZBNK`) are in the Git history.
 
-> **Note (`RAM_CTL = 80h`):** `BNKEZ` sets `RAM_CTL = 80h` (`GPRM_EN` only, `ERAM_EN = 0`) when aligning `RAM_ADDR_U` with `MBASE`. Setting `ERAM_EN` (`40h`) would map the 8 KB EMAC SRAM over `C000h–DFFFh` in the active bank, hiding OS code/data.
+> **Note (`RAM_CTL = 80h`):** `EZBNK` sets `RAM_CTL = 80h` (`GPRM_EN` only, `ERAM_EN = 0`) when aligning `RAM_ADDR_U` with `MBASE`. Setting `ERAM_EN` (`40h`) would map the 8 KB EMAC SRAM over `C000h–DFFFh` in the active bank, hiding OS code/data.
 
 ## Starting from CP/M 2.2
 
@@ -84,7 +86,7 @@ Earlier non-banked and banked configurations (`MINEZSGL`, `MINEZNET`, `MINEZBNK`
 
 The drive that the system is loaded from becomes the system disk, where TurboDOS looks for commands that are not on the current drive. To go back to CP/M, press RESET.
 
-The CP/M BIOS leaves the 8 KB internal GP SRAM mapped at `20,E000h–20,FFFFh`. `NITLDR` moves it away (`RAM_ADDR_U = 0FFh`, `RAM_CTL = 40h`), so the high part of the system reaches the external SRAM, from where `BNKINA` copies it.
+The CP/M BIOS leaves the 8 KB internal GP SRAM mapped at `20,E000h–20,FFFFh`. `EZNITLDR` moves it away (`RAM_ADDR_U = 0FFh`, `RAM_CTL = 40h`), so the high part of the system reaches the external SRAM, from where `BNKINA` copies it.
 
 ## Drives
 
@@ -119,10 +121,10 @@ Each type of disk has its own driver. The order of the drivers in the `.GEN` fil
 
 `TDSGL` and `TDBPI` do not have this driver, which saves about 1,400 bytes of bank 0. To add it to a system:
 
-1. In `NITSGL.MAC` or `NITNET.MAC`, remove the `;` before `CALL DSKIND##`.
-2. In the `.GEN` file, remove the `;` before `DSKSF`. It must stay after the other three disk drivers.
+1. In `EZNITSGL.MAC` or `EZNITNET.MAC`, remove the `;` before `CALL DSKIND##`.
+2. In the `.GEN` file, remove the `;` before `EZDSKSF`. It must stay after the other three disk drivers.
 3. In the `.PAR` file, remove the `;` before the second `DSKAST+2A` line, and delete the first one.
-4. Assemble `DSKSF` and the changed module, and run `GEN` again.
+4. Assemble `EZDSKSF` and the changed module, and run `GEN` again.
 
 
 - With two chips, each disk is spread over both. If only the first chip answers, `P:` is on that chip alone and `O:` is not ready. The BIOS does the same, and the two layouts differ, so a disk formatted with two chips must be formatted again to use it with one. If the driver does not find as many chips as the BIOS did, neither disk is ready.
