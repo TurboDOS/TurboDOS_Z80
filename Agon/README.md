@@ -5,9 +5,8 @@ programs, the CP/M disk images on the SD card, a RAM disk, and the drives of a
 Linux server ([tdfsd](https://github.com/TurboDOS/tdfsd)): in `AGNET` over a
 serial line, in `AGETH` over Ethernet with an Olimex MOD-ENC28J60 module.
 
-**State:** `AGSGL` and `AGNET` run on an AgonLight2, `AGNET` with a USB serial
-cable to `tdfsd` (John, 2026-12-26). `AGETH` and `ENCTEST.BIN` have only run in
-the emulator, against a model of the chip.
+**State:** all three systems run on an AgonLight2 (John, 2026-12-26): `AGSGL`,
+`AGNET` with a USB serial cable to `tdfsd`, and `AGETH` with a MOD-ENC28J60 rev B.
 
 ## Install and start
 
