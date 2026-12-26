@@ -8,8 +8,9 @@ NITLDR		; Min-eZ init for the loader
 RTCMGR		; Clock manager (needed by RTCEZ)
 RTCEZ		; Timer 1 60 Hz (MADL=1 RETI.L, banked-safe) + BCD RTC
 CONEZ		; UART0 console driver (115200 8N1 RTS/CTS)
-DSKMRM		; parallel MRAM, 2 MB (driver A)
-DSKAUX		; RAM disk, ROM disk, serial flash (driver B, after DSKMRM)
-DSKSD		; microSD card (driver C, after DSKAUX)
+DSKRAM		; RAM disk and parallel MRAM (driver A)
+DSKROM		; ROM disk (driver B)
+DSKSD		; microSD card (driver C)
+MEMDSK		; common routines for DSKRAM, DSKROM and DSKSF
 ;
 ;	*** END OF GEN FILE ***

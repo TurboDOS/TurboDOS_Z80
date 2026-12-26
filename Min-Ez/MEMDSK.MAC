@@ -1,0 +1,217 @@
+	TITLE	TurboDOS Memory Disk Routines for the Min-eZ
+	SUBTTL	Shared by the disk drivers that copy from or to memory
+;
+;	MEMDSK.MAC
+;	Common module of the disk drivers DSKRAM, DSKROM and DSKSF. It is not a
+;	driver itself: every system with one of these drivers needs it once.
+;
+;	MEMDSK	serves a whole request for a disk that is plain memory
+;	CPYREC	copies one 128-byte record between bank 0 and any 24-bit address
+;	RAMDPB	(start only) where CP/M's BIOS has put its RAM disk
+;	DIRTST	(start only) does a record look like a CP/M directory?
+;
+	.Z80
+	INCLUDE	MINEZ.INC
+;
+	NAME	('MEMDSK')
+;
+	DSEG
+;
+;	24-bit addresses for the ADL=1 code. They are only in use while
+;	interrupts are off, so no semaphore is needed.
+;
+SRC24:	DB	0,0,0
+DST24:	DB	0,0,EXT_RAM
+;
+	CSEG
+;
+;	MEMDSK: serve the PDR packet at IX for a disk in memory: 128 sectors of
+;	128 bytes (16 KB) per track, at most 256 tracks. HL = its table:
+;		11 bytes  disk specification table
+;		DW	  first address of the disk, bits 23-8
+;		DW	  first address after it, bits 23-8
+;	Read, write, return DST and ready are done here; formatting is an error.
+;
+MEMDSK::LD	A,(IX+PDRFCN)
+	CP	2
+	JR	C,MD.RW
+	JR	NZ,MD.FF		; 3 = ready: yes; 4 = format: error
+	LD	(IX+PDRDST),L
+	LD	(IX+PDRDST+1),H
+MD.FF:	LD	A,0FFH
+	RET
+;
+MD.RW:	LD	DE,11
+	ADD	HL,DE
+	LD	E,(HL)			; DE = first address
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	LD	C,(HL)			; BC = first address after the disk
+	INC	HL
+	LD	B,(HL)
+	LD	A,(IX+PDRTRK+1)
+	OR	(IX+PDRSEC+1)
+	JR	NZ,MD.FF
+	LD	H,(IX+PDRTRK)		; HL = start of the track
+	LD	L,A
+	SRL	H
+	RR	L
+	SRL	H
+	RR	L
+	ADD	HL,DE
+	JR	C,MD.FF
+	LD	A,(IX+PDRSC)
+	OR	A
+	RET	Z
+	ADD	A,(IX+PDRSEC)		; A = last sector, must be on the track
+	JR	C,MD.FF
+	DEC	A
+	JP	M,MD.FF
+	RRCA				; and must be on the disk
+	AND	3FH
+	LD	E,A
+	LD	D,0
+	PUSH	HL
+	ADD	HL,DE
+	OR	A
+	SBC	HL,BC
+	POP	HL
+	JR	NC,MD.FF
+	LD	A,(IX+PDRSEC)		; HL,A = address of the first sector
+	SRL	A
+	LD	E,A
+	LD	A,D
+	RRA
+	ADD	HL,DE
+	LD	E,(IX+PDRDMA)
+	LD	D,(IX+PDRDMA+1)
+	LD	C,(IX+PDRFCN)
+	LD	B,(IX+PDRSC)
+MD.LP:	CALL	CPYREC			; one record at a time, so interrupts are
+	ADD	A,80H			; never off for long
+	JR	NC,MD.NX
+	INC	HL
+MD.NX:	EX	DE,HL
+	PUSH	BC
+	LD	BC,128
+	ADD	HL,BC
+	POP	BC
+	EX	DE,HL
+	DJNZ	MD.LP
+	XOR	A
+	RET
+;
+;	CPYREC: copy one record. HL,A = 24-bit address (A = low byte), DE =
+;	address in bank 0, C = 0: read, 1: write (to the 24-bit address).
+;	Keeps all registers.
+;
+CPYREC::PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	B,A
+	CALL	TSTIFF##		; carry = interrupts are off
+	PUSH	AF
+	DI
+	LD	A,B
+	LD	(SRC24),A
+	LD	(SRC24+1),HL
+	LD	(DST24),DE
+	JP_LIL	CR.ADL
+CR.ADL:	DB	2AH			; LD HL,(SRC24)
+	DW	SRC24
+	DB	EXT_RAM
+	DB	0EDH,5BH		; LD DE,(DST24)
+	DW	DST24
+	DB	EXT_RAM
+	BIT	0,C
+	JR	Z,CR.GO
+	EX	DE,HL
+CR.GO:	LD24BC	128
+	LDIR_L
+	JP_SIS	CR.DON
+CR.DON:	POP	AF
+	JR	C,CR.X
+	EI
+CR.X:	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	RET
+;
+;------------------------------------------------------------------------------
+;  Only for the initialization of the drivers
+;------------------------------------------------------------------------------
+	COMMON	/?INIT?/
+;
+;	RAMDPB: carry set if TDLOAD left the parameters of CP/M's RAM disk at
+;	CPMDPB and they are possible. Then HL = start of the disk (bits 23-8),
+;	DE = blocks in CP/M, C = BSH (records per block = 2 ** BSH),
+;	B = serial flash chips that the BIOS found (0-2).
+;
+;	The disk ends where the RAM ends. The BIOS places its start at 213A63H
+;	+ 3 buffers of 0, 4 or 8 KB (by the chips), rounded up to a block.
+;
+RAMDPB::LD	HL,(CPMDPB)
+	LD	DE,4454H		; "TD"
+	OR	A
+	SBC	HL,DE
+	JR	NZ,RP.NO
+	LD	A,(CPMDPB+2)		; blocks of 2, 4 or 8 KB?
+	LD	C,A
+	SUB	4
+	CP	3
+	RET	NC
+	LD	HL,(CPMDPB+3)
+	INC	HL
+	PUSH	HL
+	LD	B,C			; their size in units of 256 bytes
+	DEC	B
+RP.SZ:	ADD	HL,HL
+	DJNZ	RP.SZ
+	EX	DE,HL
+	RAMTOP				; start = end of the RAM - size
+	LD	H,A
+	INC	H
+	LD	L,0
+	OR	A
+	SBC	HL,DE
+	POP	DE
+	LD	A,H
+	CP	21H
+	JR	NZ,RP.NO
+	LD	A,L
+	CP	3BH
+	JR	C,RP.NO
+	LD	B,0
+	CP	6BH
+	RET	C
+	INC	B
+	CP	9BH
+	RET	C
+	INC	B
+	SCF
+	RET
+RP.NO:	OR	A
+	RET
+;
+;	DIRTST: carry set if the record at HL looks like a part of a CP/M
+;	directory: each of its 4 entries is free or has a user number of 0-31.
+;	Keeps HL.
+;
+DIRTST::PUSH	HL
+	LD	DE,32
+	LD	B,4
+DT.LP:	LD	A,(HL)
+	CP	0E5H
+	JR	Z,DT.OK
+	CP	20H
+	JR	NC,DT.X			; carry is clear
+DT.OK:	ADD	HL,DE
+	DJNZ	DT.LP
+	SCF
+DT.X:	POP	HL
+	RET
+;
+	END

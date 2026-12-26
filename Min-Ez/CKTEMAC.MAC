@@ -1045,7 +1045,7 @@ PRADV:	LD	HL,(DSCRB)		; next packet pointer (16-bit)
 ;-----------------------------------------------------------------------
 ;-----------------------------------------------------------------------
 ; XFRSTB: Copy XFRCNT (24-bit) bytes from XFRSRC (24-bit) to XFRDST (24-bit)
-; Uses the exact CSEG ADL=1 pattern proven in DSKMRM.MAC (no self-modifying
+; Uses the exact CSEG ADL=1 pattern proven in DSKRAM.MAC (no self-modifying
 ; code in DSEG). Called with interrupts already disabled.
 ;-----------------------------------------------------------------------
 XFRSTB:	DB	5BH, 0C3H		; JP.LIL XF.ADL (bank EXTRAM)

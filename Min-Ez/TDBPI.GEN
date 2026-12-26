@@ -12,9 +12,11 @@ NITNET		; Min-eZ init, with network
 RTCEZ		; Timer 1 60 Hz (MADL=1 RETI.L, banked-safe) + BCD RTC
 PATCH		; Patch area for 1.43 OPNFIL fix
 CONEZ		; UART0 console driver (115200 8N1 RTS/CTS)
-DSKMRM		; parallel MRAM, 2 MB (driver A)
-DSKAUX		; RAM disk, ROM disk, serial flash (driver B, after DSKMRM)
-DSKSD		; microSD card (driver C, after DSKAUX)
+DSKRAM		; RAM disk and parallel MRAM (driver A)
+DSKROM		; ROM disk (driver B)
+DSKSD		; microSD card (driver C)
+;DSKSF		; serial flash (driver D): see README before you add it
+MEMDSK		; common routines for DSKRAM, DSKROM and DSKSF
 CKTU1		; eZ80F91 UART1 (COM1, 460800 8N1) tdfsd link
 BNKEZ		; eZ80F91 MBASE + GP SRAM bank-select driver
 ;

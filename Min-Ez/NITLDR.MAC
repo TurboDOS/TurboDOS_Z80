@@ -20,14 +20,14 @@ HDWNIT::
 	OUT0	(RAMCTL),A
 	CALL	RTCNIT##		; MADL=1 IVT, BCD RTC, Timer 1 60 Hz
 	CALL	CONINA##		; UART0 console (A); needs the IVT of RTCNIT
-	CALL	DSKINA##		; parallel MRAM (DSKMRM, A)
-	CALL	DSKINB##		; RAM, ROM and serial flash disks (DSKAUX, B)
+	CALL	DSKINA##		; RAM disk and MRAM (DSKRAM, A)
+	CALL	DSKINB##		; ROM disk (DSKROM, B)
 	CALL	DSKINC##		; SD card (DSKSD, C)
 	RET
 ;
 ;	ASKCPM: get the disk parameter block of CP/M's RAM disk, drive A:, from
 ;	the BIOS (function SELDSK) and leave the values that describe the disk
-;	at CPMDPB, for DSKAUX here and in the system that is loaded.
+;	at CPMDPB, for DSKRAM here and in the system that is loaded.
 ;
 ASKCPM:	LD	HL,CPMDPB
 	LD	(HL),0			; none yet

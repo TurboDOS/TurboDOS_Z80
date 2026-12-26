@@ -10,7 +10,7 @@ Z80-mode TurboDOS drivers, system generation files (`.GEN`), and parameter files
 | Address (2 MB) | Under CP/M | Under TurboDOS |
 | :--- | :--- | :--- |
 | `20,0000h–20,FFFFh` | CP/M and BIOS | Bank 0: TurboDOS |
-| `21,0000h` to the RAM disk | BIOS buffers | restart marker of the BIOS (`21,0000h`), interrupt vectors (`21,0600h`), disk buffers (`21,0800h`) |
+| `21,0000h` to the RAM disk | BIOS buffers | restart marker of the BIOS (`21,0000h`), interrupt vectors (`21,0600h`), buffers of the serial flash driver (`21,1000h`) |
 | `21,4000h`, `21,8000h` or `21,A000h` to `3E,FFFFh` | RAM disk `A:` | RAM disk `A:`, the same files |
 | `3F,0000h–3F,FFFFh` | end of the RAM disk | Bank 1: programs (56 KB TPA) |
 
@@ -33,9 +33,11 @@ The BIOS places the external SRAM at cold boot, so the drivers must match it. Th
 | `MINEZ.INC` | eZ80F91 I/O equates, `MDRIVE` geometry, mixed-mode Z80/ADL macros (`JP_LIL`, `JP_SIS`, `CALL_IL`, `IN0`, `OUT0`) |
 | `CONEZ.MAC` | `UART0` console driver (`115200` 8N1, RTS/CTS, interrupt-driven input with a 256-byte buffer) |
 | `RTCEZ.MAC` | `STMIX` (`MADL=1`) 512-byte-aligned IVT, 60 Hz Timer 1 ISR, and BCD RTC cold-start seeding (avoids UP0139 binary-mode errata) |
-| `DSKMRM.MAC` | `MDRIVE` (`M:`) 2 MB parallel MRAM disk driver using ADL `LDIR.LIL` (CP/M 2.2-compatible 2 KB blocks) |
-| `DSKAUX.MAC` | The other CP/M disks: RAM disk (`A:`), ROM disk (`B:`, read-only) and serial flash (`P:`, and `O:` with a second chip) |
-| `DSKSD.MAC` | microSD card: the CP/M partition of the BIOS (`C:`) and RomWBW `hd1k` slices (`J:`, `K:`, `L:`, `N:`) |
+| `DSKRAM.MAC` | Disk driver A: RAM disk (`A:`) and parallel MRAM (`M:`) |
+| `DSKROM.MAC` | Disk driver B: ROM disk (`B:`) |
+| `DSKSD.MAC` | Disk driver C: microSD card: the CP/M partition of the BIOS (`C:`) and RomWBW `hd1k` slices (`J:`, `K:`, `L:`, `N:`) |
+| `DSKSF.MAC` | Serial flash (`P:`, and `O:` with a second chip). Not in the systems built here, see [Serial flash](#serial-flash) |
+| `MEMDSK.MAC` | Common module, not a driver: the copy and request routines that `DSKRAM`, `DSKROM` and `DSKSF` share |
 | `NITSGL.MAC` | Hardware init (`HDWNIT`) for `TDSGL` |
 | `NITNET.MAC` | Hardware init (`HDWNIT`) for `TDBPI` |
 | `NITLDR.MAC` | Hardware init (`HDWNIT`) for `TDLOAD`; also asks CP/M's BIOS for the size of the RAM disk |
@@ -57,8 +59,9 @@ M80 =NITNET
 M80 =NITLDR
 M80 =RTCEZ
 M80 =CONEZ
-M80 =DSKMRM
-M80 =DSKAUX
+M80 =MEMDSK
+M80 =DSKRAM
+M80 =DSKROM
 M80 =DSKSD
 M80 =CKTU1
 M80 =BNKEZ
@@ -90,14 +93,20 @@ The letters follow CP/M's where the disk exists there:
 | Drive | Disk | CP/M |
 | :--- | :--- | :--- |
 | `A:` | RAM disk, 64 KB smaller than in CP/M | `A:` |
-| `B:` | ROM disk, 224 KB of the internal flash. Read-only: writing a file gives a disk error | `B:` |
+| `B:` | ROM disk, 224 KB of the internal flash. Read-only | `B:` |
 | `C:` | microSD card, CP/M partition | `C:` |
 | `D:`–`G:` | `tdfsd` node `0101h`, drives `A:`–`D:` (`TDBPI` only) | - |
 | `H:`, `I:` | `tdfsd` node `0102h`, drives `A:`, `B:` (`TDBPI` only) | - |
 | `J:`, `K:`, `L:` | microSD card, `hd1k` slices 0 to 2 | - |
 | `M:` | Parallel MRAM, 2 MB | `M:` |
 | `N:` | microSD card, `hd1k` slice 3 | - |
-| `O:`, `P:` | Serial flash; `O:` only with two chips | `O:`, `P:` |
+| `O:`, `P:` | Not assigned (serial flash under CP/M) | `O:`, `P:` |
+
+Each type of disk has its own driver. The order of the drivers in the `.GEN` file gives them their letters (`DSKDRA`, `DSKDRB`, ...), and `DSKAST` in the `.PAR` file says which driver and unit serves each drive.
+
+### ROM disk
+
+`ROVECT = (0002)` in the `.PAR` files marks `B:` read-only from the start, as the command `SET B: ;+R` does. TurboDOS then refuses to change files before it calls the driver, and does not try to write its allocation map to the disk. The driver itself gives an error for any write. CP/M's `STAT` shows sizes of 0k on a read-only drive; TurboDOS's `DIR` shows them correctly.
 
 ### RAM disk
 
@@ -107,6 +116,14 @@ The letters follow CP/M's where the disk exists there:
 - The start of the disk depends on how many serial flash chips the BIOS finds. If that changes from one start to the next, CP/M itself no longer finds the files.
 
 ### Serial flash
+
+`TDSGL` and `TDBPI` do not have this driver, which saves about 1,400 bytes of bank 0. To add it to a system:
+
+1. In `NITSGL.MAC` or `NITNET.MAC`, remove the `;` before `CALL DSKIND##`.
+2. In the `.GEN` file, remove the `;` before `DSKSF`. It must stay after the other three disk drivers.
+3. In the `.PAR` file, remove the `;` before the second `DSKAST+2A` line, and delete the first one.
+4. Assemble `DSKSF` and the changed module, and run `GEN` again.
+
 
 - With two chips, each disk is spread over both. If only the first chip answers, `P:` is on that chip alone and `O:` is not ready. The BIOS does the same, and the two layouts differ, so a disk formatted with two chips must be formatted again to use it with one. If the driver does not find as many chips as the BIOS did, neither disk is ready.
 - A disk whose directory does not look like a CP/M directory is not ready. Format it with `@FMT` under CP/M, then start TurboDOS again.

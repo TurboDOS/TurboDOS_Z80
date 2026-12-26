@@ -1,31 +1,18 @@
-	TITLE	TurboDOS Disk Driver for the Min-eZ's other CP/M disks
-	SUBTTL	RAM disk, ROM disk and two serial flash disks
+	TITLE	TurboDOS Disk Driver for the Min-eZ's serial flash
+	SUBTTL	One or two SST26VF064B on port A
 ;
-;	DSKAUX.MAC
-;	TurboDOS Z80 Disk Driver (DSKDR@) for the disks that the board's CP/M
-;	BIOS V1.4 offers besides the parallel MRAM (DSKMRM)
+;	DSKSF.MAC
+;	TurboDOS Z80 Disk Driver (DSKDR@) for the serial flash disks of CP/M's
+;	BIOS V1.4. Needs MEMDSK.
 ;
 ;	Unit  CP/M  Disk
-;	 0     A:   RAM disk in external SRAM (contents are lost at power-off)
-;	 1     B:   ROM disk, 224 KB of the internal flash at 008000H, read-only
-;	 2     P:   serial flash: lower 4 MB of both chips, or all of a single one
-;	 3     O:   serial flash: upper 4 MB of both chips
+;	 0     P:   lower 4 MB of both chips, or all of a single one
+;	 1     O:   upper 4 MB of both chips
 ;
-;	All use the CP/M disk layouts, so both systems can use the same files.
+;	Both use the CP/M disk layouts, so both systems can use the same files.
+;	A disk whose directory does not look like a CP/M directory is not ready.
 ;
-;	RAM disk: the same one as CP/M's, with any RAM size. It ends where the
-;	RAM ends, and BIOS V1.4 places its start above its disk buffers, whose
-;	size depends on the serial flash chips. TDLOAD asks the BIOS for the
-;	disk's parameters and leaves them at CPMDPB (see NITLDR.MAC). Without
-;	them, units 0, 2 and 3 are not ready. The last 64 KB of the RAM hold the
-;	programs of a banked system, so the disk is that much smaller here. If
-;	a file is in this part already, the disk is not ready.
-;
-;	ROM disk: TurboDOS writes a label and an allocation map to the directory
-;	of a disk that has none. Directory writes go to a copy in RAM; the flash
-;	never changes. Writing file data gives a disk error.
-;
-;	Serial flash: two SST26VF064B side by side, wired to port A (data) and
+;	Two SST26VF064B side by side are wired to port A (data) and
 ;	PC5/PC6 (chip enable / clock). They must be in SQI mode and unlocked,
 ;	as the BIOS leaves them. A 4 KB sector is erased in both chips at once,
 ;	so 8 KB is the smallest unit that can be rewritten; it equals one CP/M
@@ -35,10 +22,14 @@
 ;	written when another block needs it, or SFDLY ticks after the last write
 ;	(poll routine). Each write is read back and compared.
 ;
+;	The buffers are in RAM that only CP/M's BIOS uses, below the RAM disk.
+;	How much is free there depends on the chips that the BIOS found, so the
+;	disks are not ready without the values that TDLOAD leaves at CPMDPB.
+;
 	.Z80
 	INCLUDE	MINEZ.INC
 ;
-	NAME	('DSKAUX')
+	NAME	('DSKSF')
 ;
 PADR	EQU	96H			; port A data: serial flash data, both chips
 PADDR	EQU	97H			; port A direction: 0FFH = input
@@ -52,28 +43,13 @@ BDIRTY	EQU	0FFH			; buffer state: must be written; 0 = free
 ;
 	DSEG
 ;
-;	Patch points (addresses are the upper 16 bits of 24-bit addresses)
+;	Patch points
 ;
-BUFBAS::DW	2108H			; 26 KB work area: ROM directory, buffers (the
-					; BIOS's restart marker is at 210000H)
+BUFBAS::DW	2110H			; 24 KB of buffers (address bits 23-8); the
+					; BIOS's restart marker is at 210000H, the
+					; interrupt vectors are at 210600H
 SFDLY::	DW	30			; ticks from last write to writing the flash
 ;
-;	Disk specification tables
-;
-DSTRAM:	DB	80H			; fixed; + 4, 5, 6 for 2, 4, 8 KB blocks
-RAMBLK:	DW	0			; blocks on the RAM disk
-RAMDIR:	DB	1			; directory blocks
-	DB	0			; 128-byte sectors
-	DW	128			; sectors per track (16 KB)
-RAMTRK:	DW	0			; tracks
-	DW	0			; reserved tracks
-DSTROM:	DB	84H			; fixed, 2 KB blocks
-	DW	112
-	DB	1
-	DB	0
-	DW	128
-	DW	14
-	DW	0
 DSTSF:	DB	86H			; fixed, 8 KB blocks
 	DW	1024
 	DB	3
@@ -86,11 +62,8 @@ MXSPH:	DW	1			; one request at a time
 	DW	MXSPH+2
 	DW	MXSPH+2
 ACTIVE:	DB	0			; 0FFH = a request is being served
-OKTAB:	DB	0,0FFH,0,0		; 0FFH = unit usable
+OKTAB:	DB	0,0			; 0FFH = unit usable
 SFWIDE:	DB	0			; 0FFH = two serial flash chips, 0 = one
-RAMBAS:	DW	0			; start of the RAM disk
-RAMBSH:	DB	0			; records per block = 2 ** RAMBSH
-RAMBIG:	DB	0			; 0FFH = its block numbers have 16 bits
 ;
 UNIT:	DB	0			; the current request
 WRFLG:	DB	0			; 0 = read, 1 = write
@@ -98,9 +71,7 @@ REC:	DW	0			; 128-byte record on the disk
 DMA:	DW	0			; its memory address
 CNT:	DB	0			; records left
 ;
-SRC24:	DB	0,0,0			; parameters of the ADL=1 routines
-DST24:	DB	0,0,0
-LEN24:	DB	0,0,0
+SRC24:	DB	0,0,0			; buffer address for the ADL=1 routines
 RESULT:	DB	0
 ;
 BSTAT:	DS	NBUF			; buffer states
@@ -109,7 +80,6 @@ BAGE:	DS	NBUF			; requests since last use
 CURBUF:	DB	0			; buffer found or being written
 CURBLK:	DW	0			; block wanted
 SFADR:	DB	0,0,0			; chip address: low, middle, high
-SFPTR:	DW	0			; upper 16 bits of a memory address
 PAGES:	DB	0
 TRIES:	DB	0
 LASTW:	DW	0			; tick of the last write to a buffer
@@ -120,27 +90,10 @@ YLDOK:	DB	0			; 0FFH = waiting may dispatch
 ;------------------------------------------------------------------------------
 	COMMON	/?INIT?/
 ;
-DSKIN@::
-	XOR	A			; copy the ROM disk's directory to RAM
-	LD	(SRC24),A
-	LD	(DST24),A
-	LD	(LEN24),A
-	LD	(LEN24+2),A
-	LD	HL,0080H
-	LD	(SRC24+1),HL
-	LD	HL,(BUFBAS)
-	LD	(DST24+1),HL
-	LD	A,8			; 2 KB
-	LD	(LEN24+1),A
-	CALL	MOVE24
-	CALL	RAMSET			; RAM disk as CP/M has it
-	LD	A,(RAMCHK)
-	OR	A
-	JP	Z,IN.END		; unknown: no RAM and serial flash disks
-	LD	B,A
-	XOR	A
-	CALL	DIRCHK
-	LD	A,(BIOSSF)
+DSKIN@::CALL	RAMDPB##
+	JR	NC,IN.END		; unknown
+	LD	A,B
+	LD	(BIOSSF),A
 	OR	A
 	JR	Z,IN.END		; no room for the buffers
 	LD	B,8			; a chip may answer only at a second try
@@ -166,188 +119,42 @@ IN.SF:	PUSH	BC
 IN.SFN:	DJNZ	IN.SF
 	JR	IN.END
 IN.SF0:	DEC	A
-	LD	A,2
-	JR	Z,IN.SF1		; only one: only unit 2
+	JR	Z,IN.SF1		; only one: only unit 0
 	LD	A,0FFH
 	LD	(SFWIDE),A
-	LD	A,3
-	LD	B,192			; 768 directory entries
+	LD	A,1
 	CALL	DIRCHK
-	LD	A,2
-IN.SF1:	LD	B,192
-	CALL	DIRCHK
+	XOR	A
+IN.SF1:	CALL	DIRCHK
 IN.END:	LD	DE,POLND
 	CALL	LNKPOL##
 	RET
 ;
-;	RAMSET: set up the RAM disk from the values that TDLOAD left at CPMDPB.
-;	RAMCHK stays 0 if there are none, or if they are not possible.
-;
-RAMSET:	LD	HL,(CPMDPB)
-	LD	DE,4454H		; "TD"
-	OR	A
-	SBC	HL,DE
-	RET	NZ
-	LD	A,(CPMDPB+2)		; blocks of 2, 4 or 8 KB?
-	LD	(RAMBSH),A
-	LD	C,A
-	SUB	4
-	CP	3
-	RET	NC
-	LD	A,C
-	OR	80H
-	LD	(DSTRAM),A
-	LD	HL,(CPMDPB+3)		; blocks in CP/M
-	LD	A,H
-	OR	A
-	JR	Z,RS.8
-	LD	A,0FFH
-	LD	(RAMBIG),A
-RS.8:	INC	HL
-	PUSH	HL
-	LD	B,C			; their size in units of 256 bytes
-	DEC	B
-RS.SZ:	ADD	HL,HL
-	DJNZ	RS.SZ
-	EX	DE,HL
-	RAMTOP				; start = end of the RAM - size
-	LD	H,A
-	INC	H
-	LD	L,0
-	OR	A
-	SBC	HL,DE
-	LD	(RAMBAS),HL
-	POP	DE
-	LD	A,H			; it is 213A63H + 3 buffers of 0, 4 or 8 KB,
-	CP	21H			; rounded up to a block
-	RET	NZ
-	LD	A,L
-	CP	3BH
-	RET	C
-	LD	B,0
-	CP	6BH
-	JR	C,RS.SF
-	INC	B
-	CP	9BH
-	JR	C,RS.SF
-	INC	B
-RS.SF:	LD	A,B
-	LD	(BIOSSF),A
-	LD	HL,512			; blocks in the last 64 KB
-	LD	B,C
-RS.TP:	SRL	H
-	RR	L
-	DJNZ	RS.TP
-	EX	DE,HL
-	SBC	HL,DE			; carry is clear
-	LD	(RAMBLK),HL
-	LD	B,C			; tracks = records / 128, rounded up
-RS.TR:	ADD	HL,HL
-	DJNZ	RS.TR
-	LD	DE,127
-	ADD	HL,DE
-	ADD	HL,HL
-	LD	L,H
-	LD	H,0
-	LD	(RAMTRK),HL
-	LD	HL,(CPMDPB+5)		; directory records = entries / 4
-	INC	HL
-	SRL	H
-	RR	L
-	SRL	H
-	RR	L
-	LD	A,L
-	LD	(RAMCHK),A
-	LD	B,C			; directory blocks
-RS.DR:	SRL	H
-	RR	L
-	DJNZ	RS.DR
-	LD	A,L
-	LD	(RAMDIR),A
-	RET
-;
-;	DIRCHK: unit A becomes usable if its first B records look like a CP/M
-;	directory. This keeps an unformatted disk, or one that was formatted in
-;	another layout, from being used (and written).
+;	DIRCHK: unit A becomes usable if its directory, 768 entries, looks like
+;	a CP/M directory. This keeps an unformatted disk, or one that was
+;	formatted in another layout, from being used (and written).
 ;
 DIRCHK:	LD	(UNIT),A
-	LD	A,B
-	LD	(CHKCNT),A
-	XOR	A
-	LD	(WRFLG),A
-	LD	HL,0
-	LD	(REC),HL
 	LD	HL,SECBUF
 	LD	(DMA),HL
-DC.LP:	LD	A,(UNIT)
-	OR	A
-	JR	NZ,DC.SF
-	CALL	RAMXFR
-	JR	DC.TST
-DC.SF:	CALL	SFXFR
-DC.TST:	LD	HL,SECBUF
-	LD	DE,32
-	LD	B,4
-DC.ENT:	LD	A,(HL)			; user 0-31 or a free entry
-	CP	0E5H
-	JR	Z,DC.OK
-	CP	20H
+	LD	HL,0
+	LD	(REC),HL
+	XOR	A
+	LD	(WRFLG),A
+DC.LP:	CALL	SFXFR
+	LD	HL,SECBUF
+	CALL	DIRTST##
 	RET	NC
-	LD	A,(UNIT)
-	OR	A
-	CALL	Z,DCBLK			; RAM disk: are its blocks there?
-	RET	C
-DC.OK:	ADD	HL,DE
-	DJNZ	DC.ENT
 	LD	HL,(REC)
 	INC	HL
 	LD	(REC),HL
-	LD	HL,CHKCNT
-	DEC	(HL)
+	LD	A,L
+	CP	192
 	JR	NZ,DC.LP
 	LD	A,(UNIT)
 	LD	HL,OKTAB
 	CALL	ADDHLA
 	LD	(HL),0FFH
-	RET
-;
-;	DCBLK: carry if the directory entry at HL has a block beyond the end
-;	of the RAM disk. Skips TurboDOS's label and map (no name).
-;
-DCBLK:	PUSH	HL
-	PUSH	DE
-	PUSH	BC
-	INC	HL
-	LD	A,(HL)
-	AND	7FH
-	CP	21H
-	JR	C,DB.OK
-	LD	BC,15
-	ADD	HL,BC
-	LD	DE,(RAMBLK)
-	LD	B,16
-DB.LP:	LD	C,(HL)			; block number, low byte
-	INC	HL
-	LD	A,(RAMBIG)
-	OR	A
-	JR	Z,DB.CMP
-	LD	A,(HL)			; high byte
-	INC	HL
-	DEC	B
-DB.CMP:	PUSH	HL
-	LD	H,A
-	LD	L,C
-	OR	A
-	SBC	HL,DE
-	POP	HL
-	JR	NC,DB.BAD
-	DJNZ	DB.LP
-DB.OK:	OR	A
-	JR	DB.X
-DB.BAD:	SCF
-DB.X:	POP	BC
-	POP	DE
-	POP	HL
 	RET
 ;
 ;	SFID: read the JEDEC ID in SQI mode; add the wrong bits to IDERR
@@ -374,9 +181,7 @@ IDTAB:	DB	0BBH,0FFH,22H,66H,44H,33H ; BFH 26H 43H from both, by nibbles
 ;
 ;	Data that only the initialization needs
 ;
-RAMCHK:	DB	0			; records in its directory
 BIOSSF:	DB	0			; serial flash chips the BIOS found: 0-2
-CHKCNT:	DB	0			; records left to check
 IDERR:	DB	0			; wrong ID bits: 0-3 first chip, 4-7 second
 SECBUF:	DS	128
 ;
@@ -414,7 +219,7 @@ FAIL:	LD	A,0FFH			; formatting is left to CP/M's @FMT
 ;	READY: A = 0FFH if the unit can be used, else 0
 ;
 READY:	LD	A,(UNIT)
-	CP	4
+	CP	2
 	JR	NC,RY.NO
 	LD	HL,OKTAB
 	CALL	ADDHLA
@@ -426,20 +231,10 @@ RY.NO:	XOR	A
 GETDST:	CALL	READY
 	OR	A
 	RET	Z
-	CALL	DSTPTR
+	LD	HL,DSTSF
 	LD	(IX+PDRDST),L
 	LD	(IX+PDRDST+1),H
 	LD	A,0FFH
-	RET
-;
-DSTPTR:	LD	A,(UNIT)		; HL = DST of the unit
-	LD	HL,DSTRAM
-	OR	A
-	RET	Z
-	LD	HL,DSTROM
-	DEC	A
-	RET	Z
-	LD	HL,DSTSF
 	RET
 ;
 ;	Read or write, one 128-byte record at a time
@@ -456,18 +251,10 @@ RDWR:	LD	(WRFLG),A
 	JR	NC,FAIL
 	ADD	A,A
 	LD	E,A
-	CALL	DSTPTR			; track below the number of tracks?
-	LD	BC,7
-	ADD	HL,BC
-	LD	C,(HL)
-	INC	HL
-	LD	B,(HL)
-	LD	L,(IX+PDRTRK)
+	LD	L,(IX+PDRTRK)		; track 0-511
 	LD	H,(IX+PDRTRK+1)
-	PUSH	HL
-	OR	A
-	SBC	HL,BC
-	POP	HL
+	LD	A,H
+	CP	2
 	JR	NC,FAIL
 	LD	D,L			; D,E = track * 256 + sector * 2
 	LD	A,H			; record = (H,D,E) / 2
@@ -485,28 +272,8 @@ RW.LP:	LD	A,(CNT)
 	RET	Z			; all done: A = 0
 	DEC	A
 	LD	(CNT),A
-	LD	A,(UNIT)
-	OR	A
-	JR	Z,RW.RAM
-	DEC	A
-	JR	Z,RW.ROM
 	CALL	SFXFR
-	JR	RW.NX
-RW.RAM:	LD	DE,(RAMBLK)		; beyond the last block?
-	LD	A,(RAMBSH)
-	LD	B,A
-RW.R1:	SLA	E			; blocks * records per block
-	RL	D
-	DJNZ	RW.R1
-	LD	HL,(REC)
 	OR	A
-	SBC	HL,DE
-	JP	NC,FAIL
-	CALL	RAMXFR
-	XOR	A
-	JR	RW.NX
-RW.ROM:	CALL	ROMXFR
-RW.NX:	OR	A
 	RET	NZ
 	LD	HL,(REC)
 	INC	HL
@@ -526,86 +293,19 @@ OFFSET:	LD	HL,(REC)
 	RRA
 	RET
 ;
-RAMXFR:	CALL	OFFSET
-	LD	DE,(RAMBAS)
-	ADD	HL,DE
-	JR	XFER
-;
-ROMXFR:	CALL	OFFSET
-	PUSH	AF
-	LD	A,H			; the first 2 KB are the directory
-	OR	A
-	JR	NZ,RX.DAT
-	LD	A,L
-	CP	8
-	JR	NC,RX.DAT
-	POP	AF
-	LD	DE,(BUFBAS)
-	ADD	HL,DE
-	CALL	XFER
-	XOR	A
-	RET
-RX.DAT:	POP	AF
-	LD	DE,0080H		; flash 008000H
-	ADD	HL,DE
-	LD	B,A
-	LD	A,(WRFLG)
-	OR	A
-	LD	A,B
-	JP	NZ,FAIL			; read-only
-	CALL	XFER
-	XOR	A
-	RET
-;
 ;	XFER: move the record between DMA and the 24-bit address (HL,A)
 ;
-XFER:	LD	(SRC24),A
-	LD	(SRC24+1),HL
-	LD	HL,(DMA)
-	LD	(DST24),HL
-	LD_A_MB
-	LD	(DST24+2),A
-	LD	HL,128
-	LD	(LEN24),HL
-	XOR	A
-	LD	(LEN24+2),A
-	LD	A,(WRFLG)
-	OR	A
-	JR	Z,MOVE24
-	LD	HL,SRC24		; a write: exchange the addresses
-	LD	DE,DST24
-	LD	B,3
-XF.SW:	LD	C,(HL)
-	LD	A,(DE)
-	LD	(HL),A
-	LD	A,C
-	LD	(DE),A
-	INC	HL
-	INC	DE
-	DJNZ	XF.SW
-;
-;------------------------------------------------------------------------------
-;  ADL=1 routines. Each runs with interrupts off, for at most 0.3 ms with
-;  the serial flash.
-;------------------------------------------------------------------------------
-;
-;	MOVE24: copy LEN24 bytes from SRC24 to DST24, lowest address first
-;
-MOVE24:	CALL	TSTIFF##
+XFER:	LD	DE,(DMA)
 	PUSH	AF
-	DI
-	JP_LIL	MV.ADL
-MV.ADL:	DB	2AH			; LD HL,(SRC24)
-	DW	SRC24
-	DB	EXT_RAM
-	DB	0EDH,5BH		; LD DE,(DST24)
-	DW	DST24
-	DB	EXT_RAM
-	DB	0EDH,4BH		; LD BC,(LEN24)
-	DW	LEN24
-	DB	EXT_RAM
-	LDIR_L
-	JP_SIS	ADLX
+	LD	A,(WRFLG)
+	LD	C,A
+	POP	AF
+	JP	CPYREC##
+;
+;------------------------------------------------------------------------------
+;  ADL=1 routines. Each runs with interrupts off, for at most 0.3 ms.
+;------------------------------------------------------------------------------
+;
 ADLX:	POP	AF
 	RET	C
 	EI
@@ -916,7 +616,7 @@ WT.LP:	PUSH	DE
 ;  Serial flash disks
 ;------------------------------------------------------------------------------
 ;
-;	SFXFR: read or write record REC of unit 2 or 3. A = 0 if good.
+;	SFXFR: read or write record REC of the unit. A = 0 if good.
 ;
 SFXFR:	LD	HL,(REC)		; block = record / 64
 	LD	B,6
@@ -924,9 +624,9 @@ SX.DIV:	SRL	H
 	RR	L
 	DJNZ	SX.DIV
 	LD	A,(UNIT)
-	CP	3
+	DEC	A
 	JR	NZ,SX.BLK
-	SET	2,H			; unit 3: + 1024
+	SET	2,H			; unit 1: + 1024
 SX.BLK:	LD	(CURBLK),HL
 	CALL	FIND
 	JR	Z,SX.BUF
@@ -978,9 +678,9 @@ SX.WID:	LD	HL,(REC)		; chip address = record * 64
 	LD	(SFADR),A
 	LD	B,64
 	LD	A,(UNIT)
-	CP	3
+	DEC	A
 	JR	NZ,SX.LOW
-	SET	6,H			; unit 3: + 400000H
+	SET	6,H			; unit 1: + 400000H
 SX.LOW:	LD	(SFADR+1),HL
 	LD	HL,(DMA)
 	LD	(SRC24),HL
@@ -1008,11 +708,10 @@ ADDHLA:	ADD	A,L			; HL = HL + A
 	RET	NC
 	INC	H
 	RET
-BUFADR:	LD	A,(CURBUF)		; BUFBAS + 2 KB + 8 KB * CURBUF
+BUFADR:	LD	A,(CURBUF)		; BUFBAS + 8 KB * CURBUF
 	RRCA
 	RRCA
 	RRCA
-	ADD	A,8
 	LD	E,A
 	LD	D,0
 	LD	HL,(BUFBAS)

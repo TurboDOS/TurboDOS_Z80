@@ -38,13 +38,13 @@ DEBUG   EQU     FALSE
 EXT_RAM EQU     20H             ; MBASE / upper byte of external SRAM (200000H)
 ;
 ; Hand-over from TDLOAD: NITLDR puts the values of CP/M's RAM disk (A:) here in
-; bank 0, from the disk parameter block of the BIOS; DSKAUX uses them.
+; bank 0, from the disk parameter block of the BIOS; RAMDPB in MEMDSK uses them.
 CPMDPB  EQU     50H             ; "TD", BSH, DSM (2 bytes), DRM (2 bytes)
 ;
 ; Interrupt vector table: 512 bytes on a 512-byte boundary. It is not in bank 0
 ; but in RAM that only CP/M's BIOS uses, 210600H, which the 24-bit addresses of
 ; the vectors allow. 210000H holds the BIOS's restart marker (without it the BIOS
-; clears all RAM at a reset), and the work area of DSKAUX starts at 210800H.
+; clears all RAM at a reset), and the buffers of DSKSF start at 211000H.
 IVTU    EQU     EXT_RAM+1
 IVTPAG  EQU     06H
 ;
