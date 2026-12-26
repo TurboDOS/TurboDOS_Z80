@@ -76,6 +76,25 @@ Earlier non-banked and banked configurations (`MINEZSGL`, `MINEZNET`, `MINEZBNK`
 
 > **Note (`RAM_CTL = 80h`):** `EZBNK` sets `RAM_CTL = 80h` (`GPRM_EN` only, `ERAM_EN = 0`) when aligning `RAM_ADDR_U` with `MBASE`. Setting `ERAM_EN` (`40h`) would map the 8 KB EMAC SRAM over `C000h–DFFFh` in the active bank, hiding OS code/data.
 
+## Testing in the simulator
+
+`sim/run.sh` assembles the disk and console drivers and runs them in a small eZ80 simulator, written in Python for this purpose. It needs `M80.COM`, `L80.COM`, `emu2` and `TZ80.CMD`; see the comment at its top.
+
+```sh
+EMU=... TZ80=... TOOLSZ80=... Min-Ez/sim/run.sh
+```
+
+| File | Purpose |
+| :--- | :--- |
+| `sim/ez80.py` | The eZ80 instructions that the drivers use, in Z80 and ADL mode, with 16 MB of memory |
+| `sim/devices.py` | The serial flash chips and the SD card |
+| `sim/HARNDSK.MAC`, `sim/HARNCON.MAC` | Stand in for TurboDOS (`WAIT#`, `SIGNAL#`, `DELAY#`, ...) |
+| `sim/test_disks.py` | RAM disk, ROM disk and MRAM, with 512 KB to 4 MB of RAM |
+| `sim/test_flash.py`, `sim/test_sd.py` | Serial flash with one and two chips; microSD card |
+| `sim/test_console.py` | Console, with receive interrupts at random moments |
+
+It runs one driver at a time, not a TurboDOS system. It knows nothing of timing, the clock interrupt, bank switching, the network or electrical faults, so test a changed driver on the board too.
+
 ## Starting from CP/M 2.2
 
 | Command | Loads |

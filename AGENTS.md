@@ -196,8 +196,9 @@ assemble or differs where it shouldn't. A deliberate change goes into
 
 Min-eZ systems (see Min-Ez/README.md "Building"): `M80 =module` for each
 driver, then `GEN TDSGL.SYS ;KE000;UF8D0`, `GEN TDBPI.SYS ;KE000;UF8D0`,
-`GEN TDLOAD.COM`. They are tested in the simulator and on John's board,
-which hangs off a Raspberry Pi.
+`GEN TDLOAD.COM`. After a change to a disk or console driver, run the
+simulator, `Min-Ez/sim/run.sh` (it needs `L80.COM` too), then test on John's
+board, which hangs off a Raspberry Pi.
 
 ## Rules and gotchas
 
