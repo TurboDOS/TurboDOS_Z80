@@ -27,6 +27,7 @@ The BIOS places the external SRAM at cold boot, so the drivers must match it. Th
 | `RTCEZ.MAC` | `STMIX` (`MADL=1`) 512-byte-aligned IVT, 60 Hz Timer 1 ISR, and BCD RTC cold-start seeding (avoids UP0139 binary-mode errata) |
 | `DSKMRM.MAC` | `MDRIVE` (`A:`) 2 MB parallel MRAM disk driver using ADL `LDIR.LIL` (CP/M 2.2-compatible 2 KB blocks) |
 | `DSKAUX.MAC` | The other CP/M disks: RAM disk (`K:`), ROM disk (`L:`, read-only) and serial flash (`P:`, and `O:` with a second chip) |
+| `DSKSD.MAC` | microSD card: the CP/M partition of the BIOS (`M:`) and RomWBW `hd1k` slices (`H:`, `I:`, `J:`, `N:`) |
 | `NITMEZ.MAC` | Hardware init (`HDWNIT`) for `STDSINGL` (`USE_NET = 0`) |
 | `NITNET.MAC` | Hardware init (`HDWNIT`) for non-banked `STDMASTR` (`CKTINA##` enabled) |
 | `NITBNK.MAC` | Hardware init (`HDWNIT`) for banked `STDMASTR` (calls `BNKINA##` before `RTCNIT##`) |
@@ -48,6 +49,7 @@ M80 =RTCEZ
 M80 =CONEZ
 M80 =DSKMRM
 M80 =DSKAUX
+M80 =DSKSD
 M80 =CKTU1
 GEN MINEZNET.SYS ;UF8D0
 ```
@@ -62,6 +64,7 @@ M80 =RTCEZ
 M80 =CONEZ
 M80 =DSKMRM
 M80 =DSKAUX
+M80 =DSKSD
 M80 =CKTU1
 M80 =BNKEZ
 GEN MINEZBNK.SYS ;KE000;UF8D0
@@ -88,6 +91,19 @@ CP/M 2.2 leaves the 8 KB internal GP SRAM mapped at `20,E000h–20,FFFFh`. Befor
 - A disk whose directory does not look like a CP/M directory is not ready. Format it with `@FMT` under CP/M, then start TurboDOS again.
 - Serial flash writes collect in RAM and reach the chips about half a second after the last write. Wait a moment before pressing RESET.
 - `K:` is found where BIOS V1.4 puts its RAM disk. For another BIOS version, set `RAMBAS` and `RAMBLK` in the `.PAR` file.
+
+### microSD card
+
+| TurboDOS | CP/M | Disk |
+| :--- | :--- | :--- |
+| `M:` | `C:` | 8 MB partition of type `52h`, the one that `@FMT` makes |
+| `H:`, `I:`, `J:`, `N:` | - | Slices 0 to 3 (8 MB each) of a partition of type `2Eh`, the `hd1k` layout of RomWBW |
+
+- Both partitions must be primary ones in the card's master boot record. Each system looks only for its own type, so one card can serve CP/M, TurboDOS and RomWBW, next to a FAT32 partition.
+- Drive letters differ from CP/M's: `M:` is the card here and the MRAM in CP/M (`A:` in TurboDOS).
+- A drive without a card, without its partition or with an empty or unknown directory area gives "Not ready". Run `CHANGE` before removing a card.
+- The disk buffers must be at least 512 bytes, the sector size of the card (`BUFSIZ = 2` in the `.PAR` files).
+- **Not tested on a real card yet**, only in a simulation of the SPI port with SDHC, SDSC and version 1 cards.
 
 ## Connecting to `tdfsd` over `UART1`
 
