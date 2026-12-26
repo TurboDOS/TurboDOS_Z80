@@ -4,8 +4,8 @@ Z80-mode TurboDOS 1.43 drivers, system generation files (`.GEN`), and parameter 
 
 ## Hardware & Memory Map
 
-- **CPU:** Zilog eZ80F91 @ 50 MHz running in Z80 mode (`MBASE = 04h` OS bank / `05h` TPA bank, `MADL = 1`)
-- **External SRAM:** `04,0000h–23,FFFFh` (2 MB zero-wait SRAM; bank `04h` holds OS, bank `05h` holds 56 KB User TPA in banked builds)
+- **CPU:** Zilog eZ80F91 @ 50 MHz running in Z80 mode (`MBASE = 20h` OS bank / `21h` TPA bank, `MADL = 1`)
+- **External SRAM:** `20,0000h–3F,FFFFh` (2 MB zero-wait SRAM; bank `20h` holds OS, bank `21h` holds 56 KB User TPA in banked builds)
 - **Internal GP SRAM:** `FF,E000h–FF,FFFFh` (8 KB common area `E000h–FFFFh` when `RAM_CTL = 80h`, `GPRM_EN = 1`, `ERAM_EN = 0`)
 - **Parallel MRAM (`MDRIVE`):** `D0,0000h–EF,FFFFh` (2 MB non-volatile `CS2`, 2 wait states)
 - **Console (`UART0`):** CP2105 Enhanced UART, 115,200 8N1 with hardware RTS/CTS
@@ -13,6 +13,10 @@ Z80-mode TurboDOS 1.43 drivers, system generation files (`.GEN`), and parameter 
 - **Clock:** Timer 1 at 60 Hz (`MADL = 1` IVT + `RETI.L`) and battery-backed RTC (BCD mode)
 
 Internal flash (`00,0000h–00,7FFFh` containing `eZ_RESET` and embedded CP/M 2.2) is left untouched; TurboDOS is RAM-loaded from CP/M via a transient `TDLOAD.COM` stub.
+
+### Board BIOS version
+
+The BIOS places the external SRAM at cold boot, so the drivers must match it. They are set for `EXT_RAM# = 20h`, which the BIOS uses since its V0.4 beta (beta numbers count down) and in V1.0 and later, for example V1.4. The betas V0.9 to V0.5 use `04h`: for those, set `EXT_RAM` in `MINEZ.INC` and `EXTRAM` in `CKTEMAC.MAC` to `04H` and assemble again. The version is in the CP/M sign-on line. A system built for the wrong bank does not start.
 
 ## Files
 
@@ -25,7 +29,7 @@ Internal flash (`00,0000h–00,7FFFh` containing `eZ_RESET` and embedded CP/M 2.
 | `NITMEZ.MAC` | Hardware init (`HDWNIT`) for `STDSINGL` (`USE_NET = 0`) |
 | `NITNET.MAC` | Hardware init (`HDWNIT`) for non-banked `STDMASTR` (`CKTINA##` enabled) |
 | `NITBNK.MAC` | Hardware init (`HDWNIT`) for banked `STDMASTR` (calls `BNKINA##` before `RTCNIT##`) |
-| `BNKEZ.MAC` | eZ80F91 bank-select driver (`SELBNK` / `BNKINA`): switches `MBASE` (`04h`/`05h`) + `RAM_ADDR_U` in ADL mode with 8 KB GP SRAM common (`E000h–FFFFh`, `RAM_CTL = 80h`) |
+| `BNKEZ.MAC` | eZ80F91 bank-select driver (`SELBNK` / `BNKINA`): switches `MBASE` (`20h`/`21h`) + `RAM_ADDR_U` in ADL mode with 8 KB GP SRAM common (`E000h–FFFFh`, `RAM_CTL = 80h`) |
 | `CKTU1.MAC` | `UART1` circuit driver for `tdfsd` (460,800 bps default `CKTBRG = 7`, `RXSPIN = 35`; `BRG115 = 27` for 115,200) |
 | `CKTEMAC.MAC` | eZ80F91 EMAC + `KSZ8081MNX` ARP/IPv4/UDP circuit driver (for boards with working Ethernet) |
 | `CONTEL.MAC` | TCP/Telnet console driver for use with `CKTEMAC` |
@@ -64,7 +68,7 @@ GEN MINEZBNK.SYS ;KE000;UF8D0
 
 ## Booting from CP/M 2.2
 
-CP/M 2.2 leaves the 8 KB internal GP SRAM mapped at `04,E000h–04,FFFFh`. Before copying the high image (`E000h–F8D0h`) into place, the loader stub must disable interrupts (`DI`) and remap GP SRAM to `FF,E000h–FF,FFFFh` (`RAM_ADDR_U = 0FFh`, `RAM_CTL = 40h`, `GPRM_EN = 0`) so `E000h–FFFFh` maps to external SRAM bank `04h` across `LDDR`, then jump to the TurboDOS entry point (`F8D0h` / `F8D1h`).
+CP/M 2.2 leaves the 8 KB internal GP SRAM mapped at `20,E000h–20,FFFFh`. Before copying the high image (`E000h–F8D0h`) into place, the loader stub must disable interrupts (`DI`) and remap GP SRAM to `FF,E000h–FF,FFFFh` (`RAM_ADDR_U = 0FFh`, `RAM_CTL = 40h`, `GPRM_EN = 0`) so `E000h–FFFFh` maps to external SRAM bank `20h` across `LDDR`, then jump to the TurboDOS entry point (`F8D0h` / `F8D1h`).
 
 ## Connecting to `tdfsd` over `UART1`
 

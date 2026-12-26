@@ -151,6 +151,7 @@ PHYDRG	EQU	30			; PHY_DIAG_REG (KSZ8081MNX PHY Ctrl 1)
 ;-----------------------------------------------------------------------
 ;
 EMRAMU	EQU	0FFH			; upper byte of 0FFC000H
+EXTRAM	EQU	20H			; MBASE of external SRAM = EXT_RAM in MINEZ.INC
 TXBASE	EQU	0C000H			; 2 KB Tx ring: 0FFC000H-0FFC7FFH
 TXEND	EQU	0C800H
 TXSIZE	EQU	0800H
@@ -1047,18 +1048,18 @@ PRADV:	LD	HL,(DSCRB)		; next packet pointer (16-bit)
 ; Uses the exact CSEG ADL=1 pattern proven in DSKMRM.MAC (no self-modifying
 ; code in DSEG). Called with interrupts already disabled.
 ;-----------------------------------------------------------------------
-XFRSTB:	DB	5BH, 0C3H		; JP.LIL XF.ADL (EXT_RAM = 04h)
+XFRSTB:	DB	5BH, 0C3H		; JP.LIL XF.ADL (bank EXTRAM)
 	DW	XF.ADL
-	DB	04H
+	DB	EXTRAM
 XF.ADL:	DB	2AH			; LD HL, (XFRSRC) [24-bit in ADL=1]
 	DW	XFRSRC
-	DB	04H
+	DB	EXTRAM
 	DB	0EDH, 5BH		; LD DE, (XFRDST) [24-bit in ADL=1]
 	DW	XFRDST
-	DB	04H
+	DB	EXTRAM
 	DB	0EDH, 4BH		; LD BC, (XFRCNT) [24-bit in ADL=1]
 	DW	XFRCNT
-	DB	04H
+	DB	EXTRAM
 	DB	0EDH, 0B0H		; LDIR (24-bit in ADL=1)
 	DB	40H, 0C3H		; JP.SIS XF.RET
 	DW	XF.RET
