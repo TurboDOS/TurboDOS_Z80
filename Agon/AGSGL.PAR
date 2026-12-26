@@ -1,0 +1,26 @@
+;==========================================================================
+;	AGSGL.SYS: AGONLIGHT2, SINGLE USER, BANKED
+;==========================================================================
+;
+; Build: GEN AGSGL.SYS ;KE000;UF8D0
+;
+SRHDRV = 0FF		; Search system disk (the one it was loaded from) for commands
+LDCOLD = 0		; Disable cold-start autoload
+LDWARM = 0		; Disable warm-start autoload
+ATNCHR = 01E		; Attention = ^^ (CTRL-SHIFT-6)
+CLPCHR = 03E		; Command prompt = ">"
+AUTUSR = 080		; Autologon privileged user 0
+;
+;	Letters as in CP/M 3. Drivers: A = AGDSKSD, B = AGDSKRAM
+DSKAST = 0FF,(0000),0FF,(0000)	; A:, B: kept free, as in CP/M 3
+DSKAST+06 = 02,DSKDRA,03,DSKDRA,04,DSKDRA,05,DSKDRA ; C:-F: = cpmc.dsk to cpmf.dsk
+DSKAST+12 = 06,DSKDRA,07,DSKDRA,08,DSKDRA,09,DSKDRA ; G:-J: = cpmg.dsk to cpmj.dsk
+DSKAST+1E = 0FF,(0000),0FF,(0000)	; no K:, L:
+DSKAST+24 = 00,DSKDRB	; M: RAM disk
+DSKAST+27 = 0FF,(0000),0FF,(0000),0FF,(0000)	; no N:, O:, P:
+;
+MEMRES = (0100)		; 256 B safety margin
+NMBUFS = 10		; 16 disk buffers: bank 0 has room for them
+BUFSIZ = 3		; of 1 KB (at least 2 = 512 bytes: sectors of AGDSKSD)
+;
+;	*** END OF PAR FILE ***

@@ -1,0 +1,19 @@
+	TITLE	TurboDOS Initialization Routine (AgonLight2)
+;
+;	AGNITSGL.MAC
+;	Hardware init for AGSGL (banked, no network)
+;
+	.Z80
+	NAME	('AGNITS')
+;
+	COMMON	/?INIT?/
+;
+HDWNIT::
+	CALL	BNKINA##		; common memory; must come first
+	CALL	RTCNIT##		; date, 60 Hz tick; has SETVEC for the others
+	CALL	CONINA##		; console
+	CALL	DSKINA##		; SD card images (AGDSKSD, A)
+	CALL	DSKINB##		; RAM disk (AGDSKRAM, B)
+	RET
+;
+	END

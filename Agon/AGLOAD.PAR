@@ -1,0 +1,23 @@
+;==========================================================================
+;	AGLOAD.COM: TURBODOS LOADER FOR THE AGONLIGHT2
+;==========================================================================
+;
+; Build: GEN AGLOAD.COM
+;
+;	TDOS.BIN loads and starts it under MOS, and passes on what is typed:
+;	tdos			loads C:AGSGL.SYS
+;	tdos d:name		loads name.SYS from drive d:, which becomes the
+;				system disk; without d: it tries all drives
+;
+LOADFN = 03,"AGSGL   ","SYS"	; Default file: C:AGSGL.SYS
+MEMTOP = (0000)		; No memory test
+;
+DSKAST = 0FF,(0000),0FF,(0000)	; A:, B: kept free, as in CP/M 3
+DSKAST+06 = 02,DSKDRA,03,DSKDRA,04,DSKDRA,05,DSKDRA ; C:-F: = cpmc.dsk to cpmf.dsk
+DSKAST+12 = 06,DSKDRA,07,DSKDRA,08,DSKDRA,09,DSKDRA ; G:-J: = cpmg.dsk to cpmj.dsk
+DSKAST+1E = 0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000) ; K:-P:
+;
+NMBUFS = 2
+BUFSIZ = 2		; 512-byte buffer (not smaller: sectors of AGDSKSD)
+;
+;	*** END OF PAR FILE ***

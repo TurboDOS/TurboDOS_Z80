@@ -1,0 +1,106 @@
+	TITLE	TurboDOS Disk Driver for the RAM Disk of the AgonLight2
+;
+;	AGDSKRAM.MAC
+;	Disk driver (DSKDR@) for M:, 304 KB of RAM at 07,0000h-0B,BFFFh, with
+;	the place and layout of CP/M 3's M:. The RAM above it belongs to MOS.
+;
+;	MOS clears the RAM at every reset, so there is never a disk to keep: the
+;	start formats it, as CP/M 3 does.
+;
+	.Z80
+	INCLUDE	AGON.INC
+;
+	NAME	('AGRAM')
+;
+TRACKS	EQU	19			; of 16 KB
+DIRLEN	EQU	4000H			; 512 directory entries
+;
+	COMMON	/?INIT?/
+;
+DSKIN@::JP_LIL	RI.ADL
+RI.ADL:	LD24HL	0,RAMD_U		; directory = 0E5H
+	LD24DE	1,RAMD_U
+	LD24BC	DIRLEN-1,0
+	LD	(HL),0E5H
+	LDIR_L
+	JP_SIS	RI.Z80
+RI.Z80:	RET
+;
+	DSEG
+;
+DST:	DB	84H			; fixed, 2 KB blocks
+	DW	152			; blocks
+	DB	8			; directory blocks
+	DB	0			; 128-byte sectors
+	DW	128			; sectors per track
+	DW	TRACKS
+	DW	0			; reserved tracks
+;
+;	24-bit addresses for the ADL code. Nothing here waits, so no other
+;	process can use them at the same time.
+;
+RAM24:	DB	0,0,0
+DMA24:	DB	0,0,EXT_RAM
+LEN24:	DB	0,0,0
+;
+	CSEG
+;
+;	Driver entry: IX = PDR packet
+;
+DSKDR@::LD	A,(IX+PDRFCN)
+	CP	2
+	JR	C,RDWR
+	JR	NZ,NOTDST
+	LD	HL,DST			; 2 = return DST
+	LD	(IX+PDRDST),L
+	LD	(IX+PDRDST+1),H
+NOTDST:					; 3 = ready: always; 4 = format: an error
+FAIL:	LD	A,0FFH
+	RET
+;
+RDWR:	LD	A,(IX+PDRTRK+1)
+	OR	A
+	JR	NZ,FAIL
+	LD	A,(IX+PDRTRK)
+	CP	TRACKS
+	JR	NC,FAIL
+	LD	H,A			; HL = track * 64: address bits 23-8
+	LD	L,0
+	SRL	H
+	RR	L
+	SRL	H
+	RR	L
+	LD	A,(IX+PDRSEC)		; + sector / 2; its low bit is bit 7
+	SRL	A
+	LD	E,A
+	LD	D,RAMD_U
+	LD	A,0
+	RRA
+	ADD	HL,DE
+	LD	(RAM24),A
+	LD	(RAM24+1),HL
+	LD	L,(IX+PDRDMA)
+	LD	H,(IX+PDRDMA+1)
+	LD	(DMA24),HL
+	LD	L,(IX+PDRTC)
+	LD	H,(IX+PDRTC+1)
+	LD	(LEN24),HL
+	LD	A,H
+	OR	L
+	RET	Z
+	LD	A,(IX+PDRFCN)
+	JP_LIL	RW.ADL			; interrupts may stay on: they save 24 bits
+RW.ADL:	DB	0EDH,4BH		; LD BC,(LEN24)
+	DW	LEN24
+	DB	EXT_RAM
+	LHL_M	RAM24
+	LDE_M	DMA24
+	OR	A
+	JR	Z,RW.GO
+	EX	DE,HL
+RW.GO:	LDIR_L
+	JP_SIS	RW.Z80
+RW.Z80:	XOR	A
+	RET
+;
+	END

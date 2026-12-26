@@ -1,0 +1,77 @@
+	TITLE	TurboDOS Bank-Select Driver for the AgonLight2 (eZ80F92)
+;
+;	AGBNK.MAC
+;	SELBNK: bank 0 (05,0000h) or bank 1 (06,0000h) by MBASE, with the 8 KB
+;	of on-chip RAM as common memory at E000h-FFFFh: RAM_ADDR_U follows MBASE.
+;	The same method as EZBNK on the Min-eZ. The CP/M 3 port has no common
+;	memory and copies bytes at each switch instead.
+;
+	.Z80
+	INCLUDE	AGON.INC
+;
+	NAME	('AGBNK')
+;
+	COMMON	/?INIT?/
+;
+;	BNKINA: copy 05,E000h-FFFFh to the on-chip RAM and to bank 1, and lay
+;	the on-chip RAM over bank 0. First routine that HDWNIT calls.
+;
+BNKINA::LD	A,GP_U
+	OUT0	(RAMADU),A
+	LD	A,80H			; on
+	OUT0	(RAMCTL),A
+	JP_LIL	BI_CPY
+BI_CPY:	LD24HL	GP_RAM,EXT_RAM
+	LD24DE	GP_RAM,GP_U
+	LD24BC	2000H,0
+	LDIR_L
+	LD24HL	GP_RAM,EXT_RAM		; bank 1 has the same bytes under it: for
+	LD24DE	GP_RAM,PRG_RAM		; the moment between the two registers
+	LD24BC	2000H,0
+	LDIR_L
+	JP_SIS	BI_Z80
+BI_Z80:	LD	A,EXT_RAM
+	OUT0	(RAMADU),A
+	RET
+;
+	COMMON	/?BANK?/
+;
+;	SELBNK: select bank A. Preserves all registers but A. MBASE can only be
+;	loaded in ADL mode, so a part of it is in bank 0, at a 24-bit address.
+;
+SELBNK::
+	OR	A
+	JR	NZ,SB_B1
+	LD	A,I			; P/V = IFF2 (interrupts enabled?)
+	DI
+	LD	A,EXT_RAM		; bank 0 (preserves P/V)
+	JP	PE,SB_E0
+	JP_LIL	SB_AD0,EXT_RAM
+SB_E0:
+	JP_LIL	SB_AD1,EXT_RAM
+SB_B1:
+	LD	A,I			; P/V = IFF2
+	DI
+	LD	A,PRG_RAM		; bank 1 (preserves P/V)
+	JP	PE,SB_E0
+	JP_LIL	SB_AD0,EXT_RAM
+SB_RET:
+	RET
+;
+;------------------------------------------------------------------------------
+;  Bank 0 Code Segment (always at 05,xxxxh in ADL=1)
+;------------------------------------------------------------------------------
+	CSEG
+;
+SB_AD0:					; ADL=1, interrupts stay disabled
+	LD_MB_A				; MBASE = bank 0 or 1
+	OUT0	(RAMADU),A		; RAM_ADDR_U = MBASE (GP SRAM at E000-FFFF)
+	JP_SIS	SB_RET
+;
+SB_AD1:					; ADL=1, re-enable interrupts
+	LD_MB_A
+	OUT0	(RAMADU),A
+	EI
+	JP_SIS	SB_RET
+;
+	END

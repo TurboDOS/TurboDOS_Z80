@@ -1,0 +1,13 @@
+;=====================================================
+;   TURBODOS FOR THE AGONLIGHT2: AGLOAD.COM
+;   STANDARD LOADER (OSLOAD), STARTED BY TDOS.BIN
+;=====================================================
+;
+STDLOADR	; Standard loader
+AGNITLDR	; AgonLight2 init for the loader
+RTCMGR		; Clock manager (needed by AGRTC)
+AGRTC		; Clock: 60 Hz tick
+AGCON		; Console: screen and keyboard (VDP)
+AGDSKSD		; Disk images on the SD card (driver A)
+;
+;	*** END OF GEN FILE ***

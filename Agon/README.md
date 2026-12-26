@@ -1,0 +1,146 @@
+# TurboDOS 1.44 for the AgonLight2 (eZ80F92)
+
+Banked TurboDOS for the Olimex AgonLight2 and the Agon Light: 56 KB for
+programs, the CP/M disk images on the SD card, a RAM disk, and in `AGNET` the
+drives of a Linux server ([tdfsd](https://github.com/TurboDOS/tdfsd)) over a
+serial line.
+
+**State:** tested in the Agon emulator with MOS 3.0.2, not yet on a board.
+
+## Install and start
+
+1. Make a directory on the SD card, for example `/tdos`, with `tdos.bin`,
+   `agload.com` and a disk image `cpmc.dsk`.
+2. The image must hold `AGSGL.SYS` and/or `AGNET.SYS` and the TurboDOS
+   commands. Any image of the
+   [CP/M 3](https://github.com/SanPollo/agoncpm3) or
+   [CP/M 2.2](https://github.com/nihirash/Agon-CPM2.2) port works, so the files
+   can also be copied into an image that CP/M already uses.
+3. At the MOS prompt:
+
+| Command | Loads |
+| :--- | :--- |
+| `cd /tdos` | (the images must be in the current directory) |
+| `tdos` | `C:AGSGL.SYS`, single user |
+| `tdos c:agnet` | `C:AGNET.SYS`, with the network |
+
+The drive that the system is loaded from becomes the system disk. RESET goes
+back to MOS. The attention key is Ctrl-^ (Ctrl-Shift-6).
+
+## Drives
+
+The letters follow CP/M 3:
+
+| Drive | Disk |
+| :--- | :--- |
+| `C:` to `J:` | `cpmc.dsk` to `cpmj.dsk`, 8 MB each. Without its image a drive is not ready |
+| `M:` | RAM disk, 304 KB. Empty at each start, because MOS clears the RAM at a reset |
+| `K:`, `L:`, `N:`, `O:`, `P:` | `A:` to `E:` of `tdfsd` (`AGNET` only) |
+| `A:`, `B:` | not assigned (floppy disks in CP/M 3) |
+
+An image must have its full 8 MB. Don't use one image under two systems at the
+same time.
+
+## Date and time
+
+`TDOS.BIN` reads the clock of the VDP (the ESP32) before the start, because it
+doesn't answer in its terminal mode. That clock has no battery: without a date
+from MOS, set it with TurboDOS's `DATE`. `DATE` doesn't set the VDP's clock.
+Needs a MOS with `mos_unpackrtc` (3.0.2 has it).
+
+## Network
+
+`AGNET` uses UART1 at 115200 baud, 8N1, without RTS/CTS. On the UEXT connector:
+
+| UEXT pin | Signal | To a **3.3 V** USB serial cable |
+| :--- | :--- | :--- |
+| 2 | GND | GND |
+| 3 | PC0, TXD1 (out) | RXD |
+| 4 | PC1, RXD1 (in) | TXD |
+
+Leave the power wire of the cable off. A cable with 5 V signals can damage the
+eZ80. In the configuration of `tdfsd` (the name of the port differs per cable):
+
+```text
+tty = /dev/serial/by-id/usb-... 115200
+```
+
+`tdfsd` gives the Agon its node number. `CKTBRG` in `AGNET.PAR` sets another
+speed; only 115200 is tested.
+
+## Files
+
+`AG` starts the names, so that they are not confused with those of other boards.
+
+| File | Description |
+| :--- | :--- |
+| `AGON.INC` | Memory map, MOS functions, eZ80 macros |
+| `AGCON.MAC` | Console driver: screen and keyboard, through the VDP on UART0 |
+| `AGRTC.MAC` | Clock: 60 Hz tick from PRT 1, date and time |
+| `AGBNK.MAC` | Bank-select driver (`SELBNK`) |
+| `AGDSKSD.MAC` | Disk driver A: images on the SD card, through MOS |
+| `AGDSKRAM.MAC` | Disk driver B: RAM disk |
+| `AGCKTU1.MAC` | Circuit driver for `tdfsd` on UART1 |
+| `AGNITSGL`, `AGNITNET`, `AGNITLDR` | `HDWNIT` of the two systems and the loader |
+| `AGSGL.GEN` / `.PAR` | Single user, banked (`STDSINGL` + `BNKMGR`) |
+| `AGNET.GEN` / `.PAR` | Banked, with network (`STDMASTR` + `BNKMGR` + `BNKREQ`) |
+| `AGLOAD.GEN` / `.PAR` | The standard loader (`STDLOADR`, the guide's `OSLOAD.COM`) |
+| `TDOS.ASM` | MOS program that starts the loader. MOS cannot run a `.COM` file |
+| `build.sh`, `test/` | Build and test |
+
+`AGCON`, `AGBNK` and `AGCKTU1` come from the Min-eZ's `EZCON`, `EZBNK` and
+`EZCKTU1`. The frame logic of `AGCKTU1` is the same: a change of the link
+protocol goes into both.
+
+## Memory
+
+| Address | Use |
+| :--- | :--- |
+| `04,0000h` | `TDOS.BIN`; afterwards only its clock reading is used |
+| `05,0000h` | bank 0: TurboDOS |
+| `06,0000h` | bank 1: programs |
+| `07,0000h`-`0B,BFFFh` | RAM disk |
+| `0B,C000h`-`0B,FFFFh` | MOS, which the disk driver needs |
+
+The 8 KB of RAM on the eZ80 chip are common memory, `E000h`-`FFFFh` of either
+bank, by moving them along with `MBASE`.
+
+## Building
+
+```sh
+EMU=... TZ80=... TOOLSZ80=... build/build-dist.sh DIST
+EMU=... TZ80=... TOOLSZ80=... EZ80ASM=... Agon/build.sh DIST OUTDIR
+```
+
+`EZ80ASM` is [agon-ez80asm](https://github.com/AgonPlatform/agon-ez80asm), for
+`TDOS.ASM`. The rest is as in the main README. Without the script: `M80 =module`
+for each driver, then `GEN AGSGL.SYS ;KE000;UF8D0`,
+`GEN AGNET.SYS ;KE000;UF8D0` and `GEN AGLOAD.COM`.
+
+## Testing
+
+`test/gate.py` starts the systems in
+[fab-agon-emulator](https://github.com/tomm/fab-agon-emulator) (commit
+`068a3cb`, with `test/emulator.patch`, `cargo build --release -p
+agon-cli-emulator`) and checks disks, clock, console and network, also with
+MOS's own SD card code. See the comment at its top.
+
+The command-line emulator stands in for the real VDP: it doesn't show how
+TurboDOS looks on the terminal, and doesn't test the special keys.
+
+## Differences from the Implementor's Guide
+
+Entry points, register use, semaphores and one-time code in `?INIT?` follow the
+*Z80 Implementor's Guide*. The machine forces these differences:
+
+- **The clock interrupt does not end in `ISRXIT#`** and has its own stack. MOS
+  runs the eZ80 in mixed memory mode, where only `RETI.L` can return. So there
+  is no time slice from the clock: other processes run when the current one
+  calls TurboDOS. A tick that comes while MOS runs is made up at the next one.
+- **The receive interrupts don't use `INTSTK#` or `SIGNAL#`.** They run in ADL
+  mode and only fill a buffer; a poll routine signals the semaphore.
+- **Part of `SELBNK` is in bank 0**, not in `?BANK?`: only ADL code can change
+  `MBASE`.
+- **The SD card driver waits inside MOS.** Its file functions return when the
+  transfer is done, so other processes stand still for that time.
+- **A program of our own starts the standard loader**, because MOS can't.

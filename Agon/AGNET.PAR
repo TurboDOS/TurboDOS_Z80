@@ -1,0 +1,34 @@
+;==========================================================================
+;	AGNET.SYS: AGONLIGHT2, BANKED + NETWORK OVER UART1
+;==========================================================================
+;
+; Build: GEN AGNET.SYS ;KE000;UF8D0
+;
+SRHDRV = 0FF		; Search system disk (the one it was loaded from) for commands
+LDCOLD = 0		; Disable cold-start autoload
+LDWARM = 0		; Disable warm-start autoload
+ATNCHR = 01E		; Attention = ^^ (CTRL-SHIFT-6)
+CLPCHR = 03E		; Command prompt = ">"
+AUTUSR = 080		; Autologon privileged user 0
+;
+;	Network: 1 circuit via AGCKTU1 (UART1, 115200 8N1) to tdfsd, 0101h
+NMBCKT = 1
+CKTAST = (0100),CKTDRA	; our node; tdfsd assigns one (HELNOD = 0100h)
+DEFDID = (0101)		; default destination: tdfsd
+;CKTBRG = 5		; 230400 baud instead of 115200; not tested
+;
+;	Letters as in CP/M 3. Drivers: A = AGDSKSD, B = AGDSKRAM
+;	tdfsd gets letters that CP/M 3 has no disk for
+DSKAST = 0FF,(0000),0FF,(0000)	; A:, B: kept free, as in CP/M 3
+DSKAST+06 = 02,DSKDRA,03,DSKDRA,04,DSKDRA,05,DSKDRA ; C:-F: = cpmc.dsk to cpmf.dsk
+DSKAST+12 = 06,DSKDRA,07,DSKDRA,08,DSKDRA,09,DSKDRA ; G:-J: = cpmg.dsk to cpmj.dsk
+DSKAST+1E = 80,(0101),81,(0101)	; K:, L: = tdfsd A:, B:
+DSKAST+24 = 00,DSKDRB	; M: RAM disk
+DSKAST+27 = 82,(0101),83,(0101),84,(0101)	; N:, O:, P: = tdfsd C:, D:, E:
+;
+MEMRES = (0100)		; 256 B safety margin
+NMBUFS = 8		; 8 local disk buffers
+BUFSIZ = 3		; of 1 KB (at least 2 = 512 bytes: sectors of AGDSKSD)
+NMBMBS = 4		; 4 message buffers for tdfsd
+;
+;	*** END OF PAR FILE ***

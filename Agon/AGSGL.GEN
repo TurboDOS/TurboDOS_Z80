@@ -1,0 +1,16 @@
+;=====================================================
+;   TURBODOS FOR THE AGONLIGHT2: AGSGL.SYS
+;   SINGLE USER, BANKED, NO NETWORK
+;=====================================================
+;
+STDSINGL	; Standard single-user without spooler
+BNKMGR		; Banked-memory manager (56 KB TPA in bank 1)
+CPMSUP		; Seldom-used CP/M functions
+AGNITSGL	; AgonLight2 init
+AGRTC		; Clock: 60 Hz tick, date from the VDP
+AGCON		; Console: screen and keyboard (VDP)
+AGDSKSD		; Disk images on the SD card (driver A)
+AGDSKRAM	; RAM disk (driver B)
+AGBNK		; Bank-select driver
+;
+;	*** END OF GEN FILE ***
