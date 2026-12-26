@@ -26,6 +26,7 @@ The BIOS places the external SRAM at cold boot, so the drivers must match it. Th
 | `CONEZ.MAC` | `UART0` console driver (`115200` 8N1, RTS/CTS, interrupt-driven input with a 256-byte buffer) |
 | `RTCEZ.MAC` | `STMIX` (`MADL=1`) 512-byte-aligned IVT, 60 Hz Timer 1 ISR, and BCD RTC cold-start seeding (avoids UP0139 binary-mode errata) |
 | `DSKMRM.MAC` | `MDRIVE` (`A:`) 2 MB parallel MRAM disk driver using ADL `LDIR.LIL` (CP/M 2.2-compatible 2 KB blocks) |
+| `DSKAUX.MAC` | The other CP/M disks: RAM disk (`K:`), ROM disk (`L:`, read-only) and two serial flash disks (`O:`, `P:`) |
 | `NITMEZ.MAC` | Hardware init (`HDWNIT`) for `STDSINGL` (`USE_NET = 0`) |
 | `NITNET.MAC` | Hardware init (`HDWNIT`) for non-banked `STDMASTR` (`CKTINA##` enabled) |
 | `NITBNK.MAC` | Hardware init (`HDWNIT`) for banked `STDMASTR` (calls `BNKINA##` before `RTCNIT##`) |
@@ -46,6 +47,7 @@ M80 =NITNET
 M80 =RTCEZ
 M80 =CONEZ
 M80 =DSKMRM
+M80 =DSKAUX
 M80 =CKTU1
 GEN MINEZNET.SYS ;UF8D0
 ```
@@ -59,6 +61,7 @@ M80 =NITBNK
 M80 =RTCEZ
 M80 =CONEZ
 M80 =DSKMRM
+M80 =DSKAUX
 M80 =CKTU1
 M80 =BNKEZ
 GEN MINEZBNK.SYS ;KE000;UF8D0
@@ -69,6 +72,21 @@ GEN MINEZBNK.SYS ;KE000;UF8D0
 ## Booting from CP/M 2.2
 
 CP/M 2.2 leaves the 8 KB internal GP SRAM mapped at `20,E000h–20,FFFFh`. Before copying the high image (`E000h–F8D0h`) into place, the loader stub must disable interrupts (`DI`) and remap GP SRAM to `FF,E000h–FF,FFFFh` (`RAM_ADDR_U = 0FFh`, `RAM_CTL = 40h`, `GPRM_EN = 0`) so `E000h–FFFFh` maps to external SRAM bank `20h` across `LDDR`, then jump to the TurboDOS entry point (`F8D0h` / `F8D1h`).
+
+## The board's other CP/M disks
+
+`DSKAUX` gives TurboDOS the disks that BIOS V1.4 offers under CP/M, with the same layout, so both systems use the same files:
+
+| TurboDOS | CP/M | Disk |
+| :--- | :--- | :--- |
+| `K:` | `A:` | RAM disk, 1944 KB. In the banked system it is 1888 KB, separate from CP/M's, and starts empty each time |
+| `L:` | `B:` | ROM disk, 224 KB of the internal flash. Read-only: writing a file gives a disk error |
+| `P:` | `P:` | Serial flash, first 8 MB |
+| `O:` | `O:` | Serial flash, second 8 MB |
+
+- The driver reads the ID of both serial flash chips at start. If either answers wrongly, `O:` and `P:` are not ready.
+- Serial flash writes collect in RAM and reach the chips about half a second after the last write. Wait a moment before pressing RESET.
+- If there is no CP/M directory at the RAM disk's address (another BIOS version may have it elsewhere), `K:` is not ready. Set `RAMBAS` and `RAMBLK` in the `.PAR` file.
 
 ## Connecting to `tdfsd` over `UART1`
 
