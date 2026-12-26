@@ -5,7 +5,8 @@ programs, the CP/M disk images on the SD card, a RAM disk, and in `AGNET` the
 drives of a Linux server ([tdfsd](https://github.com/TurboDOS/tdfsd)) over a
 serial line.
 
-**State:** tested in the Agon emulator with MOS 3.0.2, not yet on a board.
+**State:** `AGSGL` runs on an AgonLight2 (John, 2026-12-26). `AGNET` is tested in
+the Agon emulator (MOS 3.0.2) only, not yet with a cable on the board.
 
 ## Install and start
 

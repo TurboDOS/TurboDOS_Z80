@@ -80,7 +80,8 @@ of each file). `cmds/build.sh OUTDIR` builds them. It needs `M80.COM` and
 The drivers for RomWBW boards are in
 [TurboDOS/RomWBW](https://github.com/TurboDOS/RomWBW). Here are those for two
 eZ80 boards: [`Min-Ez/`](Min-Ez/README.md) (Min-eZ V1.1M) and
-[`Agon/`](Agon/README.md) (Olimex AgonLight2; tested in an emulator only).
+[`Agon/`](Agon/README.md) (Olimex AgonLight2; the network
+system is tested in an emulator only).
 
 ## Assemble and compare
 
