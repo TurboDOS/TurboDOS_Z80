@@ -286,12 +286,15 @@ def card(check, tmp):
     a = Agon(None, f'{tmp}/console.log', ['--sdcard-img', img])
     try:
         check('boots', 'TurboDOS 1.44' in a.start('tdos'))
-        a.cmd('copy rand.bin d:', 60)
         a.not_ready('dir e:')
         check('drive without an image is not ready', True)
+        # Then a reset. RAND.BIN ends with half a sector, so nothing may follow
+        # the copy: any other work can make MOS write what it still holds
+        a.cmd('copy rand.bin d:', 60)
+        time.sleep(3)
     finally:
         a.stop()
-    check('copy on the card: same bytes', from_card(img, 'CPMD.DSK', 'RAND.BIN') == RAND)
+    check('copy on the card, then a reset: same bytes', from_card(img, 'CPMD.DSK', 'RAND.BIN') == RAND)
 
 
 def noise(port, stop):
