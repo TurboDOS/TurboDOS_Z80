@@ -48,6 +48,12 @@
 ;  ATTTMO ticks it is detached, so that a dead client cannot stop the
 ;  machine: a program waits when the output buffer is full.
 ;
+;  With several consoles (AGSES on the AgonLight2) put ATTACH in the
+;  CONAST entry of one of them; its channel is remembered from the calls.
+;  A console driver whose console is not on the screen makes the program
+;  wait. It can ask ATTON, B = channel, if somebody is attached to it
+;  (A not 0, B and C kept) and then go on without showing the character.
+;
 ;  Patch points: ATTTMO (word) and ATTYLD (byte).
 ;  ATTYLD = 0FF is for machines whose clock interrupt cannot end in
 ;  ISRXIT# (the AgonLight2). There a program that polls for a key, such as
@@ -69,12 +75,14 @@
 ;                 CONRMU by J. E. Lauber and M. J. Winter), error-message
 ;                 mode sent to the remote, input waits in a poll routine,
 ;                 one-time code in ?INIT?, ATTYLD
+;  12/27/26 jrl   Function 2 uses the channel of the console served, not
+;                 that of the first CONAST entry; ATTON
 ;----------------------------------------------------------------------
 	.Z80
 	TITLE	ATTACH
 	NAME	('ATTACH')
-	PUBLIC	ATTACH,ATTTMO,ATTYLD
-	EXTRN	ATNCHR,CKTAST,CONAST,CONDRA,DELAY,LNKPOL
+	PUBLIC	ATTACH,ATTTMO,ATTYLD,ATTON
+	EXTRN	ATNCHR,CKTAST,CONDRA,DELAY,LNKPOL
 	EXTRN	SIGNAL,TICCNT,UNLINK,WAIT
 
 BUFLEN	EQU	127	; buffers: with the count, one record
@@ -90,7 +98,7 @@ FROMID:	DB	'FROM'
 ATCHFL:	DB	0	; 1 = somebody is attached
 ALWINP:	DB	0	; FF = local console locked
 OWAIT:	DB	0	; FF = a program waits on OUTSPH
-INPCHN:	DB	0	; console channel for INPLR
+CHANL:	DB	0	; console channel, from the last call
 LASTTK:	DW	0	; TICCNT at the last call
 YLDTCK:	DW	0	; TICCNT at the last turn given (ATTYLD)
 ATINFO:	DB	'ATTACH',VERSN,NFUNC	; attach reply: keep these together
@@ -122,7 +130,9 @@ INPSPH:	DW	0	; input available
 ;  ATTACH - The console driver.
 ;    B = channel, E = operation, C = character
 ;------------------------------------------------------------
-ATTACH::	LD	A,E
+ATTACH::	LD	A,B
+	LD	(CHANL),A
+	LD	A,E
 	OR	A
 	JR	Z,CONSTA
 	DEC	A
@@ -195,8 +205,6 @@ CONINP:	LD	A,(IPTR)
 	CALL	WAIT
 	POP	BC
 	PUSH	BC
-	LD	A,B
-	LD	(INPCHN),A
 	LD	DE,INPPOL
 	CALL	LNKPOL
 	CALL	INPLR	; pretest
@@ -229,7 +237,7 @@ INPPOL:	DW	0,0
 INPLR:	LD	A,(IPTR)
 	OR	A
 	JR	NZ,INPSIG
-	LD	A,(INPCHN)
+	LD	A,(CHANL)
 	LD	B,A
 	LD	E,0	; the driver's status never dispatches
 	CALL	GOCON
@@ -317,6 +325,16 @@ PUTWT:	PUSH	BC
 	CALL	WAIT
 	POP	BC
 	JR	PUTREM
+
+;------------------------------------------------------------
+;  ATTON - A not 0 = somebody is attached to channel B. Keeps BC.
+;------------------------------------------------------------
+ATTON::	LD	A,(CHANL)
+	CP	B
+	LD	A,0
+	RET	NZ
+	LD	A,(ATCHFL)
+	RET
 
 ;------------------------------------------------------------
 ;  EMPTY - The output was taken or dropped, let the writer go on.
@@ -412,7 +430,7 @@ SETINP:	LD	A,0FFH
 	RET
 
 OUTLOC:	LD	C,H
-	LD	A,(CONAST)	; our channel
+	LD	A,(CHANL)	; our channel
 	LD	B,A
 	LD	E,2
 	JP	CONDRA
