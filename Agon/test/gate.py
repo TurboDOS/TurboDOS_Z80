@@ -19,12 +19,14 @@ ethbad   the same with lost frames, a transmitter that stalls, and the errata of
          the chip's revision B4
 noeth    AGETH without the module: the local drives work
 attach   AGATT: the console used from Linux, with tdattach
+ses      AGMUL: two sessions, Alt-F1 and Alt-F2, both at work at the same time,
+         on the disks and with tdfsd, and keys that must not switch
 enctest  ENCTEST.BIN with the module and tdfsd, without tdfsd, without a link
          and without the module
 
 AGON_EMU agon-cli-emulator of fab-agon-emulator with test/emulator.patch,
          started from its own folder, where its MOS is
-TDFSD    the tdfsd program (net, eth, ethbad, attach, enctest)
+TDFSD    the tdfsd program (net, eth, ethbad, attach, ses, enctest)
 TDATTACH scripts/tdattach of TurboDOS/tdfsd (attach)
 
 All run at the same time. Prints a line per check; exits with 1 if one
@@ -40,6 +42,10 @@ EMU = os.path.abspath(os.environ['AGON_EMU'])
 EMUDIR = EMU.split('/target/')[0]
 RAND = random.Random(1).randbytes(100096)       # whole records
 UGLY = bytes([0x7E, 0x7D]) * 5000 + bytes(112)  # doubled in tdfsd's frames
+BIG = RAND * 8
+# Program that asks for a key all the time (C-function 6) and prints it as two
+# letters, A = 0 to P = 15. q ends it
+KEYS = bytes.fromhex('0E061EFFCD0500 B728F6 FE71C8 F50F0F0F0FCD1B01 F1CD1B01 18E5 E60FC6415F0E02C30500')
 PROMPT = rb'\d+[A-P]>$'
 PAPER = b''.join(b'Line %03d for the printer\r\n' % i for i in range(20)) + b'\f'
 # LST.COM prints PAPER with C-function 5: LD HL,PAPER / loop: LD A,(HL), OR A,
@@ -107,7 +113,7 @@ def images(d):
     for f in ('tdos.bin', 'enctest.bin', 'agload.com'):
         open(f'{d}/{f}', 'wb').write(open(f'{out}/{f}', 'rb').read())
     c = cpmimg.new()
-    for f in [*(f'{out}/{s}.sys' for s in ('agsgl', 'agnet', 'ageth', 'agatt')), *sorted(glob.glob(f'{comdir}/*.COM'))]:
+    for f in [*(f'{out}/{s}.sys' for s in ('agsgl', 'agnet', 'ageth', 'agatt', 'agmul')), *sorted(glob.glob(f'{comdir}/*.COM'))]:
         cpmimg.write(c, os.path.basename(f), open(f, 'rb').read())
     cpmimg.write(c, 'RAND.BIN', RAND)
     cpmimg.write(c, 'UGLY.BIN', UGLY)
@@ -456,6 +462,99 @@ def attach(check, tmp):
             p.kill()
 
 
+def ses(check, tmp):
+    sd = f'{tmp}/sd/td'
+    images(sd)
+    c = bytearray(open(f'{sd}/cpmc.dsk', 'rb').read())
+    cpmimg.write(c, 'BIG.BIN', BIG)
+    cpmimg.write(c, 'KEYS.COM', KEYS)
+    cpmimg.write(c, 'ONE.DO', b'DIR C:ONE.DO\r\nBANK\r\nDIR C:RAND.BIN\r\n\x1a')
+    cpmimg.write(c, 'TWO.DO', b'COPY C:BIG.BIN J:\r\nBANK\r\nDIR C:UGLY.BIN\r\n\x1a')
+    open(f'{sd}/cpmc.dsk', 'wb').write(c)
+    servers, _, uport = start_servers(tmp)
+    a = Agon(f'{tmp}/sd', f'{tmp}/console.log', env={'ENC28J60': f'mcast:230.0.0.1:{uport}'}.items())
+
+    def screen(n, end=PROMPT, seconds=30):
+        """Alt-F1 or Alt-F2. The patched emulator takes 1Ch for the Alt key"""
+        time.sleep(.3)
+        a.buf = b''
+        a.send('\x1c\x1bO' + 'PQ'[n - 1])
+        return a.wait(rb'(?s)\x1b\[\?47' + b'lh'[n - 1:n] + b'.*' + end, seconds)
+
+    try:
+        check('boots AGMUL', 'TurboDOS 1.44' in a.start('tdos c:agmul'))
+        check('second session signs on', 'TurboDOS 1.44' in screen(2))
+        check('command in session 2', 'RAND' in a.cmd('dir c:'))
+        a.cmd('d:')
+        screen(1, b'')
+        check('session 1 has its own drive', '0C>' in a.cmd('date'))
+        check('BANK 0 is refused', 'Insufficient memory' in a.cmd('bank 0'))
+        screen(2, b'')
+        check('session 2 kept its own', '0D>' in a.cmd('date'))
+
+        # both sessions copy at the same time, with different data in their banks
+        a.send('copy c:big.bin e:')
+        a.wait(rb'BIG +\.BIN')
+        t = time.time()
+        check('left during a copy', 'copied' not in screen(1, b''))
+        a.cmd('copy c:ugly.bin g:', 60)
+        a.cmd('copy c:rand.bin m:', 60)
+        a.cmd('copy m:rand.bin h:', 60)
+        check('session 1 works during it', True, f'{time.time() - t:.0f} s')
+        check('session 2 went on', 'copied' in screen(2, PROMPT, 60), f'{time.time() - t:.0f} s')
+
+        # and over the network
+        a.send('copy k:down.bin e:')
+        a.wait(rb'DOWN +\.BIN')
+        check('left during a copy from tdfsd', 'copied' not in screen(1, b''))
+        a.cmd('copy c:rand.bin o:up.bin', 90)
+        a.cmd('copy o:down.bin g:', 90)
+        screen(2, PROMPT, 90)
+
+        # each session its own DO file: 2 begins, 1 runs its own, 2 goes on
+        a.send('do c:two')
+        a.wait(rb'BIG +\.BIN')
+        screen(1, b'')
+        time.sleep(.3)
+        a.send('do c:one')
+        t = a.wait(rb'(?s)RAND .*' + PROMPT)
+        check('DO in session 1', 'UGLY' not in t, t)
+        t = screen(2, rb'UGLY .*' + PROMPT)
+        check('DO in session 2, left in the middle', 'RAND' not in t, t)
+
+        # a program that waits for a key, then one that never stops asking for one
+        a.send('copy')
+        a.wait(rb'\* $')
+        screen(1, b'')
+        check('session 1 works while a program in session 2 waits', 'RAND' in a.cmd('dir m:'))
+        screen(2, b'')
+        a.cmd('')
+        a.send('c:keys')
+        time.sleep(2)
+        screen(1, b'')
+        t = time.time()
+        a.cmd('copy m:rand.bin i:', 60)
+        check('and while one asks for keys all the time', 'RAND' in a.cmd('dir i:'), f'{time.time() - t:.0f} s')
+        screen(2, b'')
+        a.send('a\x1bOQ')                       # a, F2 without Alt, RETURN
+        t = a.wait(rb'BLEPFB')
+        check('F2 without Alt goes to the program', 'GB' in t and '\x1b[?47' not in t, t)
+        a.send('\x1b')
+        check('and the ESC key', a.wait(rb'BL'))
+        a.send('q')
+        a.wait(PROMPT)
+        a.cmd('')
+        check('session 2 ends it', 'RAND' in a.cmd('dir h:'))
+    finally:
+        a.stop()
+        for s in servers:
+            s.kill()
+    for x, f, data in (('e', 'BIG.BIN', BIG), ('i', 'RAND.BIN', RAND), ('g', 'UGLY.BIN', UGLY), ('h', 'RAND.BIN', RAND),
+                       ('e', 'DOWN.BIN', RAND), ('g', 'DOWN.BIN', RAND)):
+        check(f'{x.upper()}:{f}: same bytes', image_file(sd, x, f) == data)
+    check('O:UP.BIN: same bytes', server_file(tmp, 'memb', 'UP.BIN') == RAND)
+
+
 def enctest(check, tmp):
     img = card_image(tmp)       # MOS sets up the SPI port only for a real card
     servers, _, uport = start_servers(tmp)
@@ -508,4 +607,4 @@ def run(name):
 
 
 with cf.ThreadPoolExecutor(8) as ex:
-    sys.exit(0 if all(list(ex.map(run, which or ['sgl', 'net', 'card', 'eth', 'ethbad', 'noeth', 'attach', 'enctest']))) else 1)
+    sys.exit(0 if all(list(ex.map(run, which or ['sgl', 'net', 'card', 'eth', 'ethbad', 'noeth', 'attach', 'ses', 'enctest']))) else 1)

@@ -1,0 +1,21 @@
+	TITLE	TurboDOS Initialization Routine (AgonLight2, sessions)
+;
+;	AGNITSES.MAC
+;	Hardware init for AGMUL (banked, network, two sessions)
+;
+	.Z80
+	NAME	('AGNITM')
+;
+	COMMON	/?INIT?/
+;
+HDWNIT::
+	CALL	BNKINA##		; common memory; must come first
+	CALL	RTCNIT##		; date, 60 Hz tick; has SETVEC for the others
+	CALL	CONINA##		; consoles
+	CALL	DSKINA##		; SD card images (AGDSKSD, A)
+	CALL	DSKINB##		; RAM disk (AGDSKRAM, B)
+	CALL	CKTINA##		; circuit driver for tdfsd
+	JP	SESNIT##		; the other sessions; after RTCNIT, which
+					; reads the clock from their bank
+;
+	END

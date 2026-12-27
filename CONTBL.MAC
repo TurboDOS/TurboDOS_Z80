@@ -4,7 +4,7 @@
 ; Links CONMGR to the console driver (patch points CONAST, ATNCHR, RESCHR,
 ; ABTCHR, ECOCHR, PRTCHR, ATNBEL).
 ;
-; Segment sizes: DSEG=9 bytes
+; Segment sizes: DSEG=18 bytes
 ; Public symbols:
 ;   CONAST  console assignment table (CONTBL)
 ;   ATNCHR  attention character (default ^S)
@@ -15,18 +15,26 @@
 ;   ATNBEL  attention bell character (^G)
 ; External references:
 ;   CONDRA
+;   ?UND?   default of undefined externals
 ;----------------------------------------------------------------------------
 	.Z80
 	TITLE	CONTBL
 	NAME	('CONTBL')
 	PUBLIC	CONAST,ATNCHR,RESCHR,ABTCHR
 	PUBLIC	ECOCHR,PRTCHR,ATNBEL
-	EXTRN	CONDRA
+	EXTRN	CONDRA,?UND?
 
 	DSEG
 ; CONAST - console assignment table (CONTBL)
 CONAST::	DB	00H
 	DW	CONDRA
+; entries 2 to 4: consoles of more user sessions
+	DB	00H
+	DW	?UND?
+	DB	00H
+	DW	?UND?
+	DB	00H
+	DW	?UND?
 ; ATNCHR - attention character (default ^S)
 ATNCHR::	DB	13H
 ; RESCHR - resume character (default ^Q)

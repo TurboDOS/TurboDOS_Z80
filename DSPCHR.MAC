@@ -4,7 +4,7 @@
 ; Multi-task dispatcher: shares the processor among processes; also
 ; semaphores, message nodes, delay queue, create-process.
 ;
-; Segment sizes: CSEG=651 bytes, DSEG=74 bytes
+; Segment sizes: CSEG=654 bytes, DSEG=74 bytes
 ; Public symbols:
 ;   TICCNT
 ;   RDYSPH
@@ -42,6 +42,7 @@
 ;   LNKEND  link node DE at the end of the list whose head is at HL
 ;   RETHLR  store HL as the caller's returned HL
 ;   TSTIFF  return carry set iff Z80 interrupts are disabled
+;   SESSWP  optional: swap the state of the local user before a process resumes
 ;   UNLINK  unlink a node from a doubly-linked list (HL=node)
 ;   XTNTRY  recursive (kernel-internal) entry for T-functions: preserves and restores the caller's saved registers and flag
 ;----------------------------------------------------------------------------
@@ -55,7 +56,7 @@
 	PUBLIC	GETDDF,SETPPC
 	EXTRN	ALLOC,DEALOC,EXITA,GETDER,GETHLR,INTSP
 	EXTRN	INTSTK,LNKBEG,LNKEND,RETHLR,TSTIFF,UNLINK
-	EXTRN	XTNTRY
+	EXTRN	SESSWP,XTNTRY
 
 	DSEG
 TICCNT::	DB	00H,00H
@@ -368,6 +369,7 @@ LC019F:	CALL	LC023A
 RESUME::	LD	A,(RDYSPH)
 	OR	A
 	JR	Z,LC0167
+	CALL	SESSWP	; several user sessions (optional): load the state of the next process
 	DI	
 	LD	HL,LD0002
 	RES	6,(HL)
