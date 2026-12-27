@@ -1,0 +1,12 @@
+[package]
+name = "minez-board"
+version = "0.1.0"
+edition = "2021"
+description = "Min-eZ V1.1M (eZ80F91) simulator that runs a whole TurboDOS system"
+
+[dependencies]
+ez80 = "=0.6.1"
+
+[profile.release]
+debug = 1
+overflow-checks = false

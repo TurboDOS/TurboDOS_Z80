@@ -1,0 +1,825 @@
+	TITLE	Test program for a banked TurboDOS on the Min-eZ
+;
+;	TSTSES.MAC
+;	For test_sessions.py. Prints a line "name: ok" or "name: BAD" per check,
+;	then "done".
+;
+;	TSTSES F	function calls, with buffers at the end of the TPA too
+;	TSTSES E d:	disk error routine (T-function 7), d: = a drive that is not ready
+;	TSTSES W	abort address (T-function 8): waits for the attention key
+;	TSTSES C	calculates without calling TurboDOS, and checks all registers
+;	TSTSES L	locks a record of LOCK.DAT, as told on the keyboard
+;	TSTSES N name	prints the command tail and the second file name
+;
+	.Z80
+	NAME	('TSTSES')
+	CSEG
+;
+BDOS	EQU	5
+TFCN	EQU	50H
+;
+START:	LD	HL,(6)			; keep the stack away from the buffers
+	LD	(TOP),HL		; at the end of the TPA
+	LD	SP,STACK
+	LD	A,(5DH)
+	CP	'F'
+	JP	Z,FCNS
+	CP	'E'
+	JP	Z,ERRS
+	CP	'W'
+	JP	Z,ABRT
+	CP	'C'
+	JP	Z,CALC
+	CP	'L'
+	JP	Z,LOCKS
+	CP	'N'
+	JP	Z,NAMES
+	RST	0
+;
+;	Print the text after the call, then ok if Z, else BAD
+;
+RESULT:	EX	(SP),HL
+	PUSH	AF
+	CALL	TEXT
+	POP	AF
+	EX	(SP),HL
+	PUSH	HL
+	LD	HL,OK
+	JR	Z,RS.1
+	LD	HL,BAD
+RS.1:	CALL	TEXT
+	POP	HL
+	RET
+TEXT:	LD	A,(HL)			; to 0, HL = after it
+	INC	HL
+	OR	A
+	RET	Z
+	PUSH	HL
+	LD	E,A
+	LD	C,2
+	CALL	BDOS
+	POP	HL
+	JR	TEXT
+OK:	DB	': ok',13,10,0
+BAD:	DB	': BAD',13,10,0
+DONE:	LD	HL,DONEM
+	CALL	TEXT
+	LD	C,0
+	JP	BDOS
+DONEM:	DB	'done',13,10,0
+HEXHL:	LD	A,H
+	CALL	HEXA
+	LD	A,L
+HEXA:	PUSH	AF
+	RRCA
+	RRCA
+	RRCA
+	RRCA
+	CALL	HEXD
+	POP	AF
+HEXD:	AND	0FH
+	ADD	A,90H
+	DAA
+	ADC	A,40H
+	DAA
+	PUSH	HL
+	LD	E,A
+	LD	C,2
+	CALL	BDOS
+	POP	HL
+	RET
+CMPB:	LD	A,(DE)			; compare BC bytes at DE and HL: Z if equal
+	CP	(HL)
+	RET	NZ
+	INC	DE
+	INC	HL
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,CMPB
+	RET
+CMP16:	OR	A			; Z if HL = DE
+	SBC	HL,DE
+	RET
+;
+;------------------------------------------------------------------------------
+;	F: function calls
+;------------------------------------------------------------------------------
+;
+FCNS:	LD	HL,(TOP)
+	CALL	HEXHL
+	LD	HL,TPAM
+	CALL	TEXT
+	LD	HL,(1)			; BIOS table on a page boundary
+	LD	A,L
+	CP	3
+	CALL	RESULT
+	DB	'BIOS table',0
+	LD	A,(BDOS)		; CALL 5 and the T-function entry are jumps
+	CP	0C3H
+	JR	NZ,F.ENT
+	LD	A,(TFCN)
+	CP	0C3H
+F.ENT:	CALL	RESULT
+	DB	'entries',0
+;
+;	Registers and base page
+;
+	LD	IX,1234H
+	LD	IY,5678H
+	EXX
+	LD	BC,1111H
+	LD	DE,2222H
+	LD	HL,3333H
+	EXX
+	EX	AF,AF'
+	LD	A,44H
+	EX	AF,AF'
+	LD	C,25
+	CALL	BDOS
+	PUSH	IX
+	POP	HL
+	LD	DE,1234H
+	CALL	CMP16
+	JR	NZ,F.REG
+	PUSH	IY
+	POP	HL
+	LD	DE,5678H
+	CALL	CMP16
+	JR	NZ,F.REG
+	EXX
+	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	EXX
+	POP	HL
+	LD	DE,1111H
+	CALL	CMP16
+	POP	HL
+	JR	NZ,F.REG1
+	LD	DE,2222H
+	CALL	CMP16
+	POP	HL
+	JR	NZ,F.REG
+	LD	DE,3333H
+	CALL	CMP16
+	JR	F.REG
+F.REG1:	POP	HL
+F.REG:	CALL	RESULT
+	DB	'registers',0
+;
+;	Print string: 300 characters that end at the last byte of the TPA
+;
+	LD	HL,(TOP)
+	DEC	HL
+	LD	(HL),'$'
+	LD	B,30
+F.STR:	PUSH	BC
+	LD	B,10
+	LD	A,'9'
+F.STR1:	DEC	HL
+	LD	(HL),A
+	DEC	A
+	DJNZ	F.STR1
+	POP	BC
+	DJNZ	F.STR
+	EX	DE,HL
+	LD	C,9
+	CALL	BDOS
+	LD	HL,CRLF
+	CALL	TEXT
+	LD	HL,(TOP)		; print block
+	LD	DE,-301
+	ADD	HL,DE
+	LD	(CCB),HL
+	LD	HL,300
+	LD	(CCB+2),HL
+	LD	DE,CCB
+	LD	C,111
+	CALL	BDOS
+	LD	HL,0			; length 0
+	LD	(CCB+2),HL
+	LD	DE,CCB
+	LD	C,111
+	CALL	BDOS
+	LD	HL,CRLF
+	CALL	TEXT
+	XOR	A
+	CALL	RESULT
+	DB	'print block',0
+;
+	LD	HL,(TOP)		; edited line, to the end of the TPA
+	LD	DE,-12
+	ADD	HL,DE
+	LD	(HL),10
+	EX	DE,HL
+	PUSH	DE
+	LD	C,10
+	CALL	BDOS
+	LD	HL,CRLF
+	CALL	TEXT
+	POP	DE
+	INC	DE
+	LD	HL,LINE
+	LD	BC,8
+	CALL	CMPB
+	CALL	RESULT
+	DB	'line input',0
+;
+;	Dates
+;
+	LD	DE,DATE1
+	LD	C,105
+	CALL	BDOS
+	LD	DE,DATE2
+	LD	C,155
+	CALL	BDOS
+	LD	DE,DATE1
+	LD	HL,DATE2
+	LD	BC,3
+	CALL	CMPB
+	JR	NZ,F.DAT
+	LD	A,(DATE1+5)
+	CP	77H			; no more than asked for
+F.DAT:	CALL	RESULT
+	DB	'date and time',0
+;
+;	Parse filename: result, delimiter address and FCB
+;
+	LD	DE,PFCB
+	LD	C,152
+	CALL	BDOS
+	LD	DE,NAMTXT+9
+	CALL	CMP16
+	JR	NZ,F.PAR
+	LD	DE,FCB2
+	LD	HL,NAMFCB
+	LD	BC,12
+	CALL	CMPB
+F.PAR:	CALL	RESULT
+	DB	'parse filename',0
+;
+;	Disk parameter block, free space
+;
+	LD	C,31
+	CALL	BDOS
+	LD	A,H			; in this bank, and filled in
+	CP	0FEH
+	JR	C,F.DPB
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	LD	B,(HL)			; BSH
+	INC	HL
+	LD	A,(HL)			; BLM = 2 ** BSH - 1
+	INC	A
+F.BLM:	SRL	A
+	DJNZ	F.BLM
+	CP	1
+	JR	NZ,F.DPBE
+	LD	A,D
+	OR	E
+	SUB	1			; sectors per track not 0
+	SBC	A,A
+F.DPBE:	OR	A
+	JR	F.DPBR
+F.DPB:	OR	0FFH
+F.DPBR:	CALL	RESULT
+	DB	'disk parameters',0
+;
+	LD	HL,(TOP)		; DMA address: last record of the TPA
+	LD	DE,-128
+	ADD	HL,DE
+	LD	(LSTREC),HL
+	EX	DE,HL
+	LD	C,26
+	CALL	BDOS
+	LD	C,25
+	CALL	BDOS
+	LD	E,A
+	LD	C,46
+	CALL	BDOS
+	LD	HL,(LSTREC)
+	LD	A,(HL)
+	INC	HL
+	OR	(HL)
+	SUB	1
+	SBC	A,A
+	CALL	RESULT
+	DB	'free space',0
+;
+;	File: 300 records written 100 at a time, from the end of the TPA. Each
+;	record is filled with its number.
+;
+	LD	DE,FCB
+	LD	C,19
+	CALL	BDOS
+	LD	DE,FCB
+	LD	C,22
+	CALL	BDOS
+	INC	A
+	JP	Z,F.WRX
+	LD	HL,(TOP)
+	LD	DE,-100*128
+	ADD	HL,DE
+	LD	(BIGBUF),HL
+	LD	HL,0
+F.WR:	PUSH	HL
+	CALL	FILREC
+	LD	DE,(BIGBUF)
+	LD	C,26
+	CALL	BDOS
+	LD	E,100
+	LD	C,44
+	CALL	BDOS
+	LD	DE,FCB
+	LD	C,21
+	CALL	BDOS
+	POP	HL
+	OR	A
+	JP	NZ,F.WRX
+	LD	DE,100
+	ADD	HL,DE
+	LD	DE,300
+	PUSH	HL
+	CALL	CMP16
+	POP	HL
+	JR	NZ,F.WR
+	LD	E,1
+	LD	C,44
+	CALL	BDOS
+	LD	DE,FCB
+	LD	C,16
+	CALL	BDOS
+	INC	A
+F.WRX:	SUB	1
+	SBC	A,A
+	CALL	RESULT
+	DB	'write 100 records at a time',0
+;
+	CALL	OPEN			; read them one by one
+	LD	HL,0
+F.RD:	PUSH	HL
+	LD	DE,(LSTREC)
+	LD	C,26
+	CALL	BDOS
+	LD	DE,FCB
+	LD	C,20
+	CALL	BDOS
+	POP	HL
+	OR	A
+	JR	NZ,F.RDE
+	LD	DE,(LSTREC)
+	CALL	CHKREC
+	JR	NZ,F.RDX
+	INC	HL
+	JR	F.RD
+F.RDE:	CP	1			; end of file after 300
+	JR	NZ,F.RDX
+	LD	DE,300
+	CALL	CMP16
+F.RDX:	CALL	RESULT
+	DB	'read one at a time',0
+;
+	LD	HL,170			; random: 100 records from number 170, and
+	LD	(FCB+33),HL		; the record number stays
+	XOR	A
+	LD	(FCB+35),A
+	LD	DE,(BIGBUF)
+	LD	C,26
+	CALL	BDOS
+	LD	E,100
+	LD	C,44
+	CALL	BDOS
+	LD	DE,FCB
+	LD	C,33
+	CALL	BDOS
+	OR	A
+	JR	NZ,F.RNX
+	LD	HL,(FCB+33)
+	LD	DE,170
+	CALL	CMP16
+	JR	NZ,F.RNX
+	LD	HL,170
+	LD	DE,(BIGBUF)
+F.RN:	PUSH	DE
+	CALL	CHKREC
+	POP	DE
+	JR	NZ,F.RNX
+	PUSH	HL
+	LD	HL,128
+	ADD	HL,DE
+	EX	DE,HL
+	POP	HL
+	INC	HL
+	PUSH	HL
+	PUSH	DE
+	LD	DE,270
+	CALL	CMP16
+	POP	DE
+	POP	HL
+	JR	NZ,F.RN
+F.RNX:	PUSH	AF
+	LD	E,1
+	LD	C,44
+	CALL	BDOS
+	POP	AF
+	CALL	RESULT
+	DB	'read 100 at random',0
+;
+;	Search: a directory entry comes to the DMA address
+;
+	LD	DE,(LSTREC)
+	LD	C,26
+	CALL	BDOS
+	LD	DE,FCB
+	LD	C,17
+	CALL	BDOS
+	CP	4
+	JR	NC,F.SRB
+	RRCA
+	RRCA
+	RRCA
+	LD	E,A
+	LD	D,0
+	LD	HL,(LSTREC)
+	ADD	HL,DE
+	INC	HL
+	LD	DE,FCB+1
+	LD	BC,8
+	CALL	CMPB
+	JR	NZ,F.SRX
+	LD	DE,FCB			; next: more entries, then 0FFH
+F.SRN:	LD	C,18
+	CALL	BDOS
+	INC	A
+	JR	NZ,F.SRN
+	JR	F.SRX
+F.SRB:	OR	0FFH
+F.SRX:	CALL	RESULT
+	DB	'search',0
+;
+;	The directory through the BIOS: track 0, sector 1 of the drive of this
+;	program has an entry of user 0, a label or an empty one
+;
+	LD	C,25
+	CALL	BDOS
+	LD	C,A
+	LD	E,0
+	LD	HL,(1)
+	LD	L,1BH			; SELDSK
+	CALL	JPHL
+	LD	BC,0
+	LD	HL,(1)
+	LD	L,1EH			; SETTRK
+	CALL	JPHL
+	LD	BC,1
+	LD	HL,(1)
+	LD	L,21H			; SETSEC
+	CALL	JPHL
+	LD	BC,(LSTREC)
+	LD	HL,(1)
+	LD	L,24H			; SETDMA
+	CALL	JPHL
+	LD	HL,(LSTREC)
+	LD	(HL),77H
+	LD	HL,(1)
+	LD	L,27H			; READ
+	CALL	JPHL
+	OR	A
+	JR	NZ,F.BIO
+	LD	HL,(LSTREC)
+	LD	A,(HL)
+	CP	77H
+	LD	A,0
+	JR	NZ,F.BIO
+	DEC	A
+F.BIO:	OR	A
+	CALL	RESULT
+	DB	'BIOS disk read',0
+;
+	LD	E,0FFH			; bank: 1, and bank 0 is refused
+	LD	C,43
+	CALL	TFCN
+	CP	1
+	JR	NZ,F.BNK
+	LD	E,0
+	LD	C,43
+	CALL	TFCN
+	CP	0FFH
+F.BNK:	CALL	RESULT
+	DB	'bank select',0
+;
+	LD	DE,FCB
+	LD	C,19
+	CALL	BDOS
+	OR	A
+	CALL	RESULT
+	DB	'delete',0
+	JP	DONE
+;
+JPHL:	JP	(HL)
+OPEN:	XOR	A
+	LD	(FCB+12),A
+	LD	(FCB+32),A
+	LD	DE,FCB
+	LD	C,15
+	JP	BDOS
+FILREC:	LD	DE,(BIGBUF)		; 100 records from number HL
+	LD	A,100
+FR.1:	LD	B,64
+FR.2:	LD	C,A
+	LD	A,L
+	LD	(DE),A
+	INC	DE
+	LD	A,H
+	LD	(DE),A
+	INC	DE
+	LD	A,C
+	DJNZ	FR.2
+	INC	HL
+	DEC	A
+	JR	NZ,FR.1
+	RET
+CHKREC:	LD	B,64			; Z if record at DE has number HL
+CK.1:	LD	A,(DE)
+	CP	L
+	RET	NZ
+	INC	DE
+	LD	A,(DE)
+	CP	H
+	RET	NZ
+	INC	DE
+	DJNZ	CK.1
+	XOR	A
+	RET
+;
+;------------------------------------------------------------------------------
+;	E: disk errors. The routine first says retry (A = 0), then abort (A = -1),
+;	which calls the abort routine
+;------------------------------------------------------------------------------
+;
+ERRS:	LD	DE,ABTRTN
+	LD	C,8
+	CALL	TFCN
+	LD	DE,ERRRTN
+	LD	C,7
+	CALL	TFCN
+	LD	DE,6CH			; the drive of the second name on the command line
+	LD	A,(DE)
+	OR	A
+	JP	Z,DONE
+	LD	DE,FCBE
+	LD	(DE),A
+	LD	IX,1234H
+	LD	C,15
+	CALL	BDOS
+	PUSH	IX
+	POP	HL
+	LD	DE,1234H
+	CALL	CMP16
+	JR	NZ,E.X
+	LD	HL,(ERRCNT)		; and ABTCNT
+	LD	DE,0102H
+	CALL	CMP16
+E.X:	CALL	RESULT
+	DB	'error routine',0
+	LD	DE,0
+	LD	C,7
+	CALL	TFCN
+	LD	DE,0
+	LD	C,8
+	CALL	TFCN
+	JP	DONE
+ERRRTN:	LD	HL,ERRCNT
+	INC	(HL)
+	LD	A,(HL)
+	LD	BC,0
+	LD	DE,0
+	LD	HL,0
+	DEC	A
+	RET	Z
+	LD	A,0FFH
+	RET
+;
+;------------------------------------------------------------------------------
+;	W: the attention key and then the abort key call the routine
+;------------------------------------------------------------------------------
+;
+ABRT:	LD	DE,ABTRTN
+	LD	C,8
+	CALL	TFCN
+	LD	HL,WAITM
+	CALL	TEXT
+	LD	(ABTSP),SP
+AB.LP:	LD	E,'.'
+	LD	C,2
+	CALL	BDOS
+	LD	DE,2
+	LD	C,2
+	CALL	TFCN			; a short delay
+	LD	A,(ABTCNT)
+	OR	A
+	JR	Z,AB.LP
+	LD	HL,0			; it has returned to where it was called
+	ADD	HL,SP
+	LD	DE,(ABTSP)
+	CALL	CMP16
+	CALL	RESULT
+	DB	'abort routine',0
+	JP	DONE
+ABTRTN:	LD	HL,ABTCNT
+	INC	(HL)
+	RET
+;
+;------------------------------------------------------------------------------
+;	C: loops with fixed values in all registers, 20 * 65536 times, without a
+;	function call. The clock must not change any of them.
+;------------------------------------------------------------------------------
+;
+CALC:	LD	HL,WAITM
+	CALL	TEXT
+	LD	SP,CALSTK
+	LD	A,20
+	LD	(OUTER),A
+	LD	IX,1357H
+	LD	IY,2468H
+	LD	BC,0123H
+	LD	DE,4567H
+	LD	HL,89ABH
+	EXX
+	EX	AF,AF'
+	LD	A,5AH
+	EX	AF,AF'
+	LD	DE,0FEDCH
+	LD	BC,0
+CC.LP:	PUSH	BC
+	PUSH	IX
+	POP	HL
+	LD	A,H
+	XOR	L
+	CP	13H XOR 57H
+	JR	NZ,CC.BAD
+	PUSH	IY
+	POP	HL
+	LD	A,H
+	XOR	L
+	CP	24H XOR 68H
+	JR	NZ,CC.BAD
+	EXX
+	LD	A,B
+	XOR	C
+	XOR	D
+	XOR	E
+	XOR	H
+	XOR	L
+	EXX
+	CP	01H XOR 23H XOR 45H XOR 67H XOR 89H XOR 0ABH
+	JR	NZ,CC.BAD
+	EX	AF,AF'
+	CP	5AH
+	JR	NZ,CC.BAD
+	EX	AF,AF'
+	LD	HL,0FEDCH
+	OR	A
+	SBC	HL,DE
+	JR	NZ,CC.BAD
+	POP	HL
+	SBC	HL,BC
+	JR	NZ,CC.BD1
+	LD	HL,0
+	ADD	HL,SP
+	PUSH	DE
+	LD	DE,CALSTK
+	SBC	HL,DE
+	POP	DE
+	JR	NZ,CC.BD1
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,CC.LP
+	LD	HL,OUTER
+	DEC	(HL)
+	JR	NZ,CC.LP
+	JR	CC.X
+CC.BAD:	POP	BC
+CC.BD1:	OR	0FFH
+CC.X:	LD	SP,STACK
+	PUSH	AF
+	LD	HL,(CANARY)
+	LD	DE,0C0DEH
+	CALL	CMP16
+	POP	DE
+	JR	NZ,CC.Y
+	PUSH	DE
+	POP	AF
+CC.Y:	CALL	RESULT
+	DB	'registers in a long calculation',0
+	JP	DONE
+;
+;------------------------------------------------------------------------------
+;	N: what the command interpreter left in the base page
+;------------------------------------------------------------------------------
+;
+NAMES:	XOR	A
+	LD	(6DH+11),A		; after the name
+	LD	HL,80H
+	LD	E,(HL)
+	LD	D,0
+	INC	HL
+	ADD	HL,DE
+	LD	(HL),A
+	LD	HL,81H
+	CALL	TEXT
+	LD	HL,SLASH
+	CALL	TEXT
+	LD	HL,6DH
+	CALL	TEXT
+	LD	HL,CRLF
+	CALL	TEXT
+	JP	DONE
+;
+;------------------------------------------------------------------------------
+;	L: keys: l lock record 5, u unlock it, q end. Prints the result
+;------------------------------------------------------------------------------
+;
+LOCKS:	LD	HL,LCKFCB
+	LD	DE,FCB
+	LD	BC,36
+	LDIR
+	LD	DE,FCB
+	LD	C,15
+	CALL	BDOS
+	INC	A
+	JR	NZ,L.OPEN
+	LD	DE,FCB
+	LD	C,22
+	CALL	BDOS
+	LD	B,10
+L.FILL:	PUSH	BC
+	LD	DE,FCB
+	LD	C,21
+	CALL	BDOS
+	POP	BC
+	DJNZ	L.FILL
+	LD	DE,FCB
+	LD	C,16
+	CALL	BDOS
+	JP	DONE
+L.OPEN:	LD	HL,5
+	LD	(FCB+33),HL
+	LD	HL,WAITM
+	CALL	TEXT
+L.LP:	LD	C,6
+	LD	E,0FFH
+	CALL	BDOS
+	OR	A
+	JR	Z,L.LP
+	CP	'q'
+	JR	Z,L.Q
+	CP	'l'
+	LD	C,42
+	JR	Z,L.DO
+	LD	C,43
+L.DO:	LD	DE,FCB
+	CALL	BDOS
+	CALL	HEXA
+	LD	HL,CRLF
+	CALL	TEXT
+	JR	L.LP
+L.Q:	LD	DE,FCB
+	LD	C,16
+	CALL	BDOS
+	JP	DONE
+;
+TPAM:	DB	' = end of TPA',13,10,0
+WAITM:	DB	'running',13,10,0
+SLASH:	DB	'/',0
+CRLF:	DB	13,10,0
+LINE:	DB	7,'abcdefg'
+PFCB:	DW	NAMTXT,FCB2
+NAMTXT:	DB	' b:tst.xy,rest',0
+NAMFCB:	DB	2,'TST     XY '
+FCB2:	DS	36
+CCB:	DW	0,0
+DATE1:	DB	77H,77H,77H,77H,77H,77H,77H
+DATE2:	DB	77H,77H,77H,77H,77H,77H,77H
+FCB:	DB	0,'TSTSES  $$$'
+	DS	24
+FCBE:	DB	0,'NOFILE  X  '
+	DS	24
+LCKFCB:	DB	0,'LOCK',' '+80H,'   DAT'	; f5: open for shared use
+	DS	24
+ERRCNT:	DB	0
+ABTCNT:	DB	0
+ABTSP:	DW	0
+OUTER:	DB	0
+TOP:	DW	0
+LSTREC:	DW	0
+BIGBUF:	DW	0
+CANARY:	DW	0C0DEH			; the clock must not use the program's stack
+	DS	4
+CALSTK:	DS	64
+STACK:
+	END	START
