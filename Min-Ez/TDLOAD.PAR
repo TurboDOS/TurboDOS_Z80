@@ -13,8 +13,9 @@ MEMTOP = (0000)		; No memory test
 ;
 ;	Local disks only, letters as in the systems it loads
 DSKAST = 00,DSKDRA,00,DSKDRB,00,DSKDRC	; A: RAM disk, B: ROM disk, C: SD card
-DSKAST+09 = 0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000) ; D:-I:
-DSKAST+1B = 01,DSKDRC,02,DSKDRC,03,DSKDRC ; J:, K:, L: = SD card, hd1k slices 0-2
+;	D: to I: none
+DSKAST+09 = 0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000)
+DSKAST+1B = 01,DSKDRC,02,DSKDRC,03,DSKDRC ; J:-L: SD card, hd1k slices 0-2
 DSKAST+24 = 01,DSKDRA,04,DSKDRC	; M: parallel MRAM; N: = SD card, hd1k slice 3
 DSKAST+2A = 0FF,(0000),0FF,(0000)	; no O:, P:
 ;

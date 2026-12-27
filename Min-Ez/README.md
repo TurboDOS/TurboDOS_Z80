@@ -2,6 +2,8 @@
 
 Z80-mode TurboDOS drivers, system generation files (`.GEN`), and parameter files (`.PAR`) for the **Min-eZ V1.1M** eZ80F91 AcclaimPlus! SBC (50 MHz).
 
+A zip with a standalone single-user system, all sources and a microSD card image is in [`images/turbodos-1.44-minez.zip`](../images/turbodos-1.44-minez.zip). `package/` here has its settings, DO files and guide; [`package/README.md`](../package/README.md) says how it is made.
+
 ## Hardware & Memory Map
 
 - **CPU:** Zilog eZ80F91 @ 50 MHz running in Z80 mode (`MBASE = 20h` for the OS bank, `MADL = 1`)

@@ -179,7 +179,8 @@ disagree, tell John before you pick one.
 | `cmds/` | DATE and DIR sources, `cmds/build.sh OUTDIR` |
 | `Min-Ez/` | Min-eZ drivers (`.MAC`, CRLF), `.GEN`/`.PAR` for TDSGL, TDBPI and the loader TDLOAD; its README has the memory map, the drives and the differences from the guide |
 | `Agon/` | AgonLight2 (eZ80F92, MOS) drivers (`.MAC`, CRLF), `.GEN`/`.PAR` for AGSGL, AGNET (serial), AGETH (Ethernet; AGATT is the same with ATTACH), AGMUL (AGETH with two sessions), AGALL (AGMUL with ATTACH) and the loader AGLOAD, `build.sh`, `test/gate.py`; see its README |
-| `images/` | the bootable 1.44 SIMH release image (zip) |
+| `package/` | `mkpackage.py BOARD OUTDIR` makes the standalone zip of a board (settings in `BOARD/package/`), `simtest.py` rebuilds it under TurboDOS in SIMH and compares; see its README |
+| `images/` | the bootable 1.44 SIMH release image and the Min-eZ package (zips) |
 
 ## Build and test
 
@@ -200,6 +201,9 @@ driver, then `GEN TDSGL.SYS ;KE000;UF8D0`, `GEN TDBPI.SYS ;KE000;UF8D0`,
 `GEN TDLOAD.COM`. After a change to a disk or console driver, run the
 simulator, `Min-Ez/sim/run.sh` (it needs `L80.COM` too), then test on John's
 board, which hangs off a Raspberry Pi. It also tests the line editor `FANLED`.
+
+Min-eZ package: after a change to a module, a Min-eZ driver, `.GEN` or `.PAR`,
+`package/mkpackage.py Min-Ez OUTDIR` and `package/simtest.py` (package/README.md).
 
 AgonLight2 systems: `Agon/build.sh DIST OUTDIR`, then `Agon/test/gate.py` in the
 Agon emulator (Agon/README.md "Testing"), then John's board.
@@ -224,8 +228,8 @@ Agon emulator (Agon/README.md "Testing"), then John's board.
 
 * Commit messages: a subject line, then a short body on what changed and
   why. Name the module or `Min-eZ` in the subject.
-* Don't commit `.REL`, `.COM`, `.SYS` or listings; the release image in
-  `images/` is the exception.
+* Don't commit `.REL`, `.COM`, `.SYS` or listings; the zips in
+  `images/` are the exception.
 * Update README.md (and Min-Ez/README.md) when a module, a system or the
   build changes.
 
