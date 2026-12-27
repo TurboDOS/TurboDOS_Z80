@@ -141,7 +141,7 @@ The CP/M BIOS leaves the 8 KB internal GP SRAM mapped at `20,E000h–20,FFFFh`. 
 
 ## Two sessions
 
-`TDMUL` serves two users: session 1 on `UART0`, session 2 on `UART1`, both 115,200 8N1 with RTS/CTS (`CONBRG` in `TDMUL.PAR`). These are the two serial ports of the board's USB connector. `UART1` is then not free for `tdfsd`, so there is no network. **Tested in the simulator only, not yet on a board.**
+`TDMUL` serves two users: session 1 on `UART0`, session 2 on `UART1`, both 115,200 8N1 with RTS/CTS (`CONBRG` in `TDMUL.PAR`). These are the two serial ports of the board's USB connector. `UART1` is then not free for `tdfsd`, so there is no network. Stop `tdfsd` on the Pi before you start `TDMUL`: if it still has the port open, its frames arrive in session 2 as typed input (`~`, `^@`) and parts of the output are missing. On the board both sessions start and take commands (27 December 2026). Both under load have been tested in the simulator only (`sim/sessions.sh`).
 
 | Address (2 MB) | Contents |
 | :--- | :--- |
