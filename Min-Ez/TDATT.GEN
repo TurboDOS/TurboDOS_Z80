@@ -1,0 +1,64 @@
+;=====================================================
+;   TURBODOS FOR MIN-EZ V1.1M: TDATT.SYS
+;   ONE TERMINAL, AND FOUR SESSIONS TO ATTACH TO OVER THE NETWORK
+;=====================================================
+;
+; The modules of STDMASTR, but EZCONTBL in place of CONTBL
+LCLUSR		; Local user
+LCLMSG
+LCLTBL
+CMDINT		; Command interpreter
+AUTLOD		; Autoload
+AUTLOG		; Automatic log-on
+NETSVC		; Serve requests of other machines
+DSPOOL
+FLUSHR		; Buffer flush process
+OSNTRY		; Function calls
+FILMGR		; Files
+FILSUP
+FILCOM
+FILLOK		; File and record locks
+FFOMGR		; FIFOs
+DRVLOK		; Drive locks
+BUFMGR		; Disk buffers
+DSKMGR		; Disks
+DSKTBL
+NONFIL		; Non-file functions
+CONMGR		; Consoles
+EZCONTBL	; Console table for up to 8 sessions, in place of CONTBL
+DOMGR		; DO files
+FANLED		; Line editor
+LSTMGR		; Printers
+LSTTBL
+SPOOLR		; Print spooler
+SPLMSG
+COMMGR		; Comm channel
+NETMGR		; Network
+NETTBL
+RTCMGR		; Date and time
+DSPCHR		; Dispatcher for several processes
+MEMMGR		; Memory
+COMSUB		; Common subroutines
+SYSNIT		; Cold start
+; Network
+CPMSUP		; Seldom-used CP/M functions
+NETREQ		; Make requests of other systems (tdfsd)
+MSGFMT		; Message formatter (needed by NETREQ)
+BNKREQ		; Banked NETLOD, NETRDF, NETWRF (tdfsd drives)
+; Min-eZ
+EZBKMGR		; Bank manager without common memory, in place of BNKMGR
+EZBNK2		; Bank driver for it, in place of EZBNK
+EZSES		; Sessions, each with 63 KB for programs
+EZTSL		; Time slice between programs
+EZNITATT	; Min-eZ init
+EZRTC		; Timer 1 60 Hz + BCD RTC
+EZCON		; Console on UART0 (115200 8N1 RTS/CTS): console driver A
+EZDSKRAM	; RAM disk and parallel MRAM (driver A)
+EZDSKROM	; ROM disk (driver B)
+EZDSKSD		; microSD card (driver C)
+EZMEMDSK	; common routines for EZDSKRAM, EZDSKROM and EZDSKSD
+EZCKTU1		; UART1 (COM1, 460800 8N1) tdfsd link
+USRSUP		; User-defined functions, for EZATT
+EZATT		; Consoles of the sessions to attach to: console driver B
+;
+;	*** END OF GEN FILE ***

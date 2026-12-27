@@ -4,7 +4,7 @@
     test_sessions.py BOARD OUTDIR COMDIR [test]...
 
 BOARD    the simulator (cargo build --release in board/)
-OUTDIR   TDLOAD.COM, TDMUL.SYS, TDSGL.SYS and TSTSES.COM
+OUTDIR   TDLOAD.COM, TDMUL.SYS, TDSGL.SYS, TDBPI.SYS, TDATT.SYS and TSTSES.COM
 COMDIR   folder with the TurboDOS commands (COPY.COM, DIR.COM, M80.COM, ...)
 
 sgl      TDSGL, the single-user system: shows that the simulator is right
@@ -14,14 +14,20 @@ both     two sessions at work at the same time: commands with file names, DO fil
 locks    record locks between the two sessions
 keys     attention and abort keys, pasted text, a terminal that is not connected
 ram      RAM disk with 512 KB, 1, 2 and 4 MB of RAM
+net      TDBPI with a tdfsd at UART1: copies both ways, also while it is busy
+attach   TDATT: users of tdattach get sessions, leave them and come back; LOGON
+load     TDATT: all five sessions at work at the same time
+
+The last three need TDFSD = checkout of TurboDOS/tdfsd, after make. Without it they
+are left out.
 
 Prints a line per test; exits with 1 if one fails. Console logs are in the folder
 that it names.
 """
 import concurrent.futures as cf
-import os, random, sys, tempfile, threading, time, traceback
+import os, pty, random, re, signal, socket, subprocess, sys, tempfile, threading, time, traceback, tty
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from board import Board, disk, files
+from board import Board, Terminal, disk, files
 
 exe, out, comdir, *which = sys.argv[1:]
 COM = {(0, n.upper()): open(os.path.join(comdir, n), 'rb').read()
@@ -33,7 +39,7 @@ def find(name):
     return open(os.path.join(out, f), 'rb').read()
 
 
-for n in ('TDMUL.SYS', 'TDSGL.SYS', 'TSTSES.COM'):
+for n in ('TDMUL.SYS', 'TDSGL.SYS', 'TDBPI.SYS', 'TDATT.SYS', 'TSTSES.COM'):
     COM[0, n] = find(n)
 LOADER = next(os.path.join(out, n) for n in os.listdir(out) if n.upper() == 'TDLOAD.COM')
 RAND = random.Random(1).randbytes(64 * 1024)
@@ -54,7 +60,7 @@ def start(name, port, system='TDMUL', mram=(), **kw):
     tmp = os.path.join(TOP, name)
     os.makedirs(tmp)
     b = Board(exe, LOADER, tmp, port, 'M:' + system, mram={**COM, **dict(mram)}, card=card(tmp + '/card.img'), **kw)
-    for t in b.t[:1 if system == 'TDSGL' else 2]:
+    for t in b.t[:2 if system == 'TDMUL' else 1]:
         t.wait(PROMPT)
     return b
 
@@ -225,13 +231,240 @@ def ram(port):
     return 'free on A: ' + ' '.join(r)
 
 
-TESTS = [sgl, fcn, both, locks, keys, ram]
+# ---- with tdfsd ----------------------------------------------------------------
+
+LOGON = {(31, 'WARMSTRT.AUT'): COM[0, 'LOGON.COM'], (1, 'LOGOFF.COM'): COM[0, 'LOGOFF.COM'],
+         (31, 'USERID.SYS'): b'JOHN,,0P\r\nMARY,SECRET,1\r\n'}
+
+
+SERVERS = []
+
+
+class Net:
+    """The two tdfsd of the lab: 0101h, the controller, and 0102h, a member on the
+    same Ethernet segment (UDP multicast) that has the board on its circuit 3"""
+
+    def __init__(self, tmp):
+        self.tmp, self.p = tmp, []
+        with socket.socket() as s, socket.socket(type=socket.SOCK_DGRAM) as u:
+            s.bind(('127.0.0.1', 0))
+            u.bind(('127.0.0.1', 0))
+            self.port, ether = s.getsockname()[1], u.getsockname()[1]
+        for n, conf in (('ctrl', 'listen = none\nnode = 0x0101\nmac = 02:00:54:44:01:01\nprobe = 1\n'),
+                        ('memb', f'listen = 127.0.0.1:{self.port}\ncontroller = no\nnode = 0x0102\n'
+                                 'local_node = 0x0301\nmac = 02:00:54:44:01:02\n')):
+            d = f'{tmp}/{n}'
+            os.makedirs(d)
+            open(d + '/down.bin', 'wb').write(RAND)
+            open(d + '.conf', 'w').write(f'{conf}ether = mcast:230.0.0.1:{ether}\nsysdir = {d}\ndrive A = {d}\n')
+            log = open(d + '.log', 'wb')
+            self.p.append(subprocess.Popen([TDFSD + '/tdfsd', '-c', d + '.conf', '-vv'], stdout=log, stderr=log))
+            SERVERS.append(self.p[-1])
+            time.sleep(1)
+
+    def node(self):
+        return re.findall(r'is node 0x(03\w\w)', open(self.tmp + '/memb.log').read())[0]
+
+    def file(self, server, name):
+        d = f'{self.tmp}/{server}'
+        return open(next(f'{d}/{f}' for f in os.listdir(d) if f.upper() == name), 'rb').read()
+
+    def tdattach(self, *args, tool=None):
+        r = subprocess.run([tool or TDFSD + '/scripts/tdattach', '-s', f'127.0.0.1:{self.port}', *args, self.node()],
+                           capture_output=True, stdin=subprocess.DEVNULL)
+        return (r.stdout + r.stderr).decode('latin1')
+
+    def close(self):
+        for p in self.p:
+            p.kill()
+
+
+class User(Terminal):
+    """Somebody who runs tdattach in a terminal"""
+
+    def __init__(self, net, name, *args, log=None):
+        self.name, self.buf, self.log = name, b'', open(log or f'{net.tmp}/{name}.log', 'ab')
+        self.pid, self.fd = pty.fork()
+        if not self.pid:
+            tool = TDFSD + '/scripts/tdattach'
+            os.execv(tool, [tool, '-s', f'127.0.0.1:{net.port}', '--as', name, *args, net.node()])
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        try:
+            while d := os.read(self.fd, 4096):
+                self.log.write(d)
+                self.log.flush()
+                self.buf += d
+        except OSError:
+            pass
+
+    def send(self, text):
+        os.write(self.fd, text.encode('latin1') if isinstance(text, str) else text)
+
+    def attached(self):
+        """The session it gets"""
+        return re.search(r'session (\d)( again)?', self.wait(rb'Attached to .*detach\.')).group(0)
+
+    def logon(self, password=None):
+        self.send('\r')
+        self.wait(rb'user id: *$')
+        self.send(self.name + '\r')
+        if password:
+            self.wait(rb'(?i)password: *$')
+            self.send(password + '\r')
+        self.wait(PROMPT)
+
+    def leave(self):
+        self.send('\x1dd')
+        os.waitpid(self.pid, 0)
+        time.sleep(.2)
+        return self.buf.decode('latin1')
+
+    def vanish(self):
+        os.kill(self.pid, signal.SIGKILL)
+        os.waitpid(self.pid, 0)
+
+
+def net(port):
+    n = Net(TOP + '/net-servers')
+    b = start('net', port, 'TDBPI', tdfsd=n.port)
+    t = b.t[0]
+    for x, s in (('D', 'ctrl'), ('H', 'memb')):
+        at = int(b.stat()['ticks'])
+        assert 'copied to' in t.run(f'COPY {x}:DOWN.BIN A: ;N')
+        speed = len(RAND) / 1000 * 60 / (int(b.stat()['ticks']) - at)
+        assert 'copied to' in t.run(f'COPY A:DOWN.BIN {x}:UP.BIN ;N')
+        assert n.file(s, 'UP.BIN') == RAND, s
+    b.flush()
+    assert b.ramd()['DOWN.BIN'] == RAND
+    end(b)
+    n.close()
+    return f'{speed:.0f} KB/s from tdfsd'
+
+
+def attach(port):
+    n = Net(TOP + '/attach-servers')
+    away = b'COPY H:DOWN.BIN A:M1.DAT ;N\r\nCOPY A:M1.DAT A:M2.DAT ;N\r\n'
+    b = start('attach', port, 'TDATT', mram={**LOGON, (0, 'AWAY.DO'): away}, tdfsd=n.port)
+    assert n.tdattach('--status').count(': free') == 4
+    john = User(n, 'JOHN')
+    assert john.attached() == 'session 2'
+    john.logon()
+    functions(john)
+    assert 'DOWN' in john.run('DIR H:')
+    # answers while the terminal of the board calculates
+    b.t[0].send('TSTSES C\r')
+    b.t[0].wait(rb'running')
+    at, k = int(b.stat()['ticks']), 0
+    while b'calculation' not in b.t[0].buf:
+        assert 'TDATT' in john.run('DIR TDATT.*')
+        k += 1
+    speed = (int(b.stat()['ticks']) - at) / 60 / max(1, k)
+    assert k > 1, k
+    b.t[0].wait(PROMPT)
+    # a program goes on without its user
+    john.run('A:')
+    john.send('DO M:AWAY\r')
+    john.wait(rb'COPY H:')
+    assert 'Session 2 goes on' in john.leave()
+    assert re.search(r'session 2: left by JOHN, still logged on in user area 0', n.tdattach('--status'))
+    # somebody else gets another session, and not this one
+    mary = User(n, 'MARY')
+    assert mary.attached() == 'session 3'
+    mary.logon('SECRET')
+    assert 'left by JOHN' in n.tdattach('--as', 'MARY', '-n', '2', '-c', '')
+    assert 'in use by MARY' in n.tdattach('--as', 'JOHN', '-n', '3', '-c', '')
+    assert 'has 2 to 5' in n.tdattach('-n', '1', '-c', '')
+    time.sleep(3)
+    john = User(n, 'JOHN')
+    assert john.attached() == 'session 2 again'
+    john.wait(PROMPT)
+    r = john.run('DIR')
+    assert 'M1' in r and 'M2' in r, r
+    # attention and abort
+    john.send('M:TSTSES W\r')
+    john.wait(rb'running')
+    john.send('\x1da')
+    john.wait(rb'\x07')
+    john.send('\x03')
+    assert 'abort routine: ok' in john.wait(PROMPT)
+    # after a log-off the session is free
+    mary.send('LOGOFF\r')
+    mary.wait(rb'user id: *$')
+    assert 'goes on' not in mary.leave()
+    assert 'session 3: free' in n.tdattach('--status')
+    # all in use
+    more = [User(n, f'U{i}') for i in range(3)]
+    assert sorted(u.attached() for u in more) == ['session 3', 'session 4', 'session 5']
+    assert 'no session is free' in n.tdattach('-c', '')
+    assert 'user id' in n.tdattach('--as', 'BOSS', '-f', '-n', '4', '-p', 'user id: *', '-c', '')
+    # the connection is lost: detached after 10 s
+    john.vanish()
+    assert 'session 2: in use by JOHN' in n.tdattach('--status')
+    at = int(b.stat()['ticks'])
+    while int(b.stat()['ticks']) < at + 700:
+        time.sleep(.05)
+    assert 'session 2: left by JOHN' in n.tdattach('--status')
+    for u in more:
+        u.send('\x1dd')
+    # a client of before, which knows nothing of sessions
+    if old := os.environ.get('OLDATTACH'):
+        assert 'version 3, free' in n.tdattach('--status', tool=old)
+        assert 'user id' in n.tdattach('-p', 'user id: *', '-c', '', tool=old)
+    end(b)
+    n.close()
+    return f'DIR takes {speed:.1f} s while the terminal calculates'
+
+
+def load(port):
+    n = Net(TOP + '/load-servers')
+    for k in range(5):                          # COPY opens a file for itself alone
+        open(f'{n.tmp}/memb/down{k}.bin', 'wb').write(RAND[:20480])
+    b = start('load', port, 'TDATT', mram=LOGON, tdfsd=n.port)
+    users = [User(n, 'JOHN', '--new', log=f'{n.tmp}/user{i}.log') for i in range(4)]
+    for u in users:
+        u.attached()
+        u.logon()
+    pool, stop = cf.ThreadPoolExecutor(5), threading.Event()
+
+    def tails(t, k):
+        i = 0
+        while not stop.is_set():
+            i += 1
+            r = t.run(f'TSTSES N NO{k}{i:03}.X{k}')
+            assert f' N NO{k}{i:03}.X{k}/NO{k}{i:03}  X{k} ' in r, r
+        return i
+
+    f = [pool.submit(tails, t, k) for k, t in enumerate(b.t + users)]
+    time.sleep(15)
+    stop.set()
+    count = sum(x.result() for x in f)
+
+    def work(t, k):
+        for c in (f'COPY H:DOWN{k}.BIN A:D{k}.DAT ;N', f'COPY A:D{k}.DAT D:U{k}.DAT ;N', f'COPY A:D{k}.DAT C:E{k}.DAT ;N'):
+            r = t.run(c, seconds=120)
+            assert 'copied to' in r, r
+        assert 'calculation: ok' in t.run('TSTSES C', seconds=120)
+
+    for j in [pool.submit(work, t, k) for k, t in enumerate(b.t + users)]:
+        j.result()
+    b.flush()
+    r = b.ramd()
+    assert all(r[f'D{k}.DAT'] == RAND[:20480] == n.file('ctrl', f'U{k}.DAT') for k in range(5))
+    end(b)
+    n.close()
+    return f'{count} commands in 5 sessions'
+
+
+TDFSD = os.environ.get('TDFSD')
+TESTS = [sgl, fcn, both, locks, keys, ram] + ([net, attach, load] if TDFSD else [])
 
 
 def one(n):
     f, t = TESTS[n], time.time()
     try:
-        r = f(7300 + 20 * n)
+        r = f(10000 + os.getpid() % 400 * 100 + 10 * n)
         return True, f'{f.__name__}: ok{f", {r}" if r else ""} ({time.time() - t:.0f} s)'
     except Exception:
         return False, f'{f.__name__}: FAILED\n{traceback.format_exc()}'
@@ -245,4 +478,6 @@ if __name__ == '__main__':
         for good, line in pool.map(one, todo):
             print(line, flush=True)
             ok &= good
+    for p in SERVERS:
+        p.kill()
     os._exit(not ok)

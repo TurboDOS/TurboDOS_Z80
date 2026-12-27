@@ -46,7 +46,7 @@ The Min-eZ's own source files start with `EZ`, so that they are not confused wit
 | `EZNITNET.MAC` | Hardware init (`HDWNIT`) for `TDBPI` |
 | `EZNITLDR.MAC` | Hardware init (`HDWNIT`) for `TDLOAD`; also asks CP/M's BIOS for the size of the RAM disk |
 | `EZBNK.MAC` | eZ80F91 bank-select driver (`SELBNK` / `BNKINA`): switches `MBASE` (`20h` / last 64 KB of the RAM) + `RAM_ADDR_U` in ADL mode with 8 KB GP SRAM common (`E000h–FFFFh`, `RAM_CTL = 80h`) |
-| `EZCKTU1.MAC` | `UART1` circuit driver for `tdfsd` (460,800 bps default `CKTBRG = 7`, `RXSPIN = 35`; `BRG115 = 27` for 115,200) |
+| `EZCKTU1.MAC` | `UART1` circuit driver for `tdfsd` (460,800 bps default `CKTBRG = 7`; 27 for 115,200). A receive interrupt fills a buffer of 512 bytes, so nothing is lost while a program calculates |
 | `EZCKTEMC.MAC` | eZ80F91 EMAC + `KSZ8081MNX` ARP/IPv4/UDP circuit driver (for boards with working Ethernet) |
 | `EZCONTEL.MAC` | TCP/Telnet console driver for use with `EZCKTEMC` |
 | `TDSGL.GEN` / `.PAR` | Single user, banked, no network (`STDSINGL` + `BNKMGR`) |
@@ -54,10 +54,14 @@ The Min-eZ's own source files start with `EZ`, so that they are not confused wit
 | `TDMUL.GEN` / `.PAR` | Two sessions on the two serial ports, no network: see [Two sessions](#two-sessions) |
 | `EZBKMGR.MAC` | Bank manager without common memory, in place of `BNKMGR` (`TDMUL`, and `AGBIG` in `Agon/`) |
 | `EZBNK2.MAC` | Bank driver for `EZBKMGR`, in place of `EZBNK`: the way into and out of a program's bank, and copies between the banks |
-| `EZSES.MAC` | Two user sessions: swaps the state of the local user (`TDMUL`, and `AGBIG` in `Agon/`) |
+| `EZSES.MAC` | Several user sessions: swaps the state of the local user (`TDMUL`, `TDATT`, and `AGBIG` in `Agon/`) |
 | `EZTSL.MAC` | Time slice: stops a program that calculates, so that the other session runs (`TDMUL`) |
 | `EZCON2.MAC` | Console driver for `UART0` and `UART1`, in place of `EZCON` (`TDMUL`) |
 | `EZNITSES.MAC` | Hardware init (`HDWNIT`) for `TDMUL` |
+| `TDATT.GEN` / `.PAR` | One terminal, network, and four sessions to attach to: see [Sessions over the network](#sessions-over-the-network) |
+| `EZATT.MAC` | Console driver of the sessions that people attach to (`TDATT`), with the T-function 41 calls for `tdattach` |
+| `EZCONTBL.MAC` | `CONTBL` for up to eight sessions (`TDATT`) |
+| `EZNITATT.MAC` | Hardware init (`HDWNIT`) for `TDATT` |
 | `TDLOAD.GEN` / `.PAR` | Loader (`STDLOADR`, the guide's `OSLOAD.COM`); its name avoids the `OSLOAD.COM` that comes with this CP/M |
 
 ## Building
@@ -80,6 +84,8 @@ GEN TDSGL.SYS ;KE000;UF8D0
 GEN TDBPI.SYS ;KE000;UF8D0
 GEN TDLOAD.COM
 ```
+
+`TDMUL.SYS` and `TDATT.SYS` have no options. Assemble the other modules that their `.GEN` files name first.
 
 For `TDMUL`, also assemble `EZBKMGR`, `EZBNK2`, `EZSES`, `EZTSL`, `EZCON2` and `EZNITSES`. It has no common memory, so `GEN` gets no `;K`:
 
@@ -111,11 +117,13 @@ EMU=... TZ80=... TOOLSZ80=... Min-Ez/sim/run.sh
 
 It runs one driver at a time, not a TurboDOS system. It knows nothing of timing, the clock interrupt, bank switching, the network or electrical faults, so test a changed driver on the board too.
 
-`sim/sessions.sh` starts whole systems, `TDMUL` and `TDSGL`, with `TDLOAD` in a second simulator (`sim/board/`, in Rust, with the eZ80 emulator of the crate `ez80`):
+`sim/sessions.sh` starts whole systems, `TDMUL`, `TDATT`, `TDSGL` and `TDBPI`, with `TDLOAD` in a second simulator (`sim/board/`, in Rust, with the eZ80 emulator of the crate `ez80`):
 
 ```sh
-EMU=... TZ80=... TOOLSZ80=... Min-Ez/sim/sessions.sh DIST COMDIR
+EMU=... TZ80=... TOOLSZ80=... TDFSD=... Min-Ez/sim/sessions.sh DIST COMDIR
 ```
+
+`TDFSD` is a checkout of tdfsd after `make`. Without it the tests of the network (`TDBPI`, `TDATT`) are left out.
 
 | File | Purpose |
 | :--- | :--- |
@@ -158,6 +166,38 @@ The CP/M BIOS leaves the 8 KB internal GP SRAM mapped at `20,E000h–20,FFFFh`. 
 - A program with interrupts off, or in ADL mode, is not stopped by the time slice.
 - The disk error routine of a program (T-function 7) must not call TurboDOS, as the *Programmer's Guide* says. It has a small stack of its own.
 - Without a terminal program on its port, a session waits at its next output. The other one goes on.
+
+## Sessions over the network
+
+`TDATT` has one terminal, on `UART0`, and the network of `TDBPI` on `UART1`. Besides the session of the terminal it has four more, which people use from Linux with `tdattach` (`scripts/` in [tdfsd](https://github.com/TurboDOS/tdfsd), described in its `docs/attach.md`):
+
+```sh
+tdattach 0329               # the session you left, or else the first free one
+tdattach -n 3 0329          # session 3
+tdattach --status 0329      # who has which session
+```
+
+The number is the board's node, from `tdfsd`'s log. All of [Two sessions](#two-sessions) is true here too: 63 KB for each session, no `BANK 0`, and so on.
+
+- **The sessions exist from the start**, each with 64 KB at the end of the RAM, so the RAM disk `A:` is 256 KB smaller than in `TDBPI`. A file that CP/M or another system has put there makes `A:` not ready.
+- **A session goes on when its user detaches** (Ctrl-] `d`), or when the connection is lost, after 10 seconds. The next `tdattach` of the same user goes back to it. The last 255 characters of output are kept for that.
+- **A session is free again after `LOGOFF`.** While its user is logged on, nobody else gets it, except with `tdattach -f -n`.
+- **These sessions start with `LOGON`.** `ATTACH` has no password, and everybody who reaches `tdfsd`'s port can attach. Session 1, on the terminal, logs on by itself as before.
+- The terminal's own session is not one to attach to.
+- The board serves requests of other machines (`NETSVC`), as `TDBPI` does, so they can also reach its disks.
+
+`LOGON` needs two files in user area 31 of the disk that `TDATT` is loaded from. For `M:`, and a `USERID.SYS` made on the drive that is `H:` here:
+
+```text
+0M>COPY LOGON.COM 31M:WARMSTRT.AUT
+0M>COPY H:USERID.SYS 31M:
+```
+
+Do that before you start `TDATT`, or start it again. Without them a session shows the prompt `31M>`, with which nobody can do anything. `USERID.SYS` has a line for each user, `userid,password,user area` and `P` for a privileged user (*User's Guide*, `LOGON` command), for example `MARY,SECRET,1` or `JOHN,SECRET,0P`. A user who is not privileged only sees the files of their own area and the global ones, and that is true for `LOGOFF.COM` too.
+
+For another number of sessions, up to eight in all, change `CONAST`, `NMBSES` and `RAMBKS` in `TDATT.PAR`.
+
+Tested in the simulator only, with the real `tdfsd` and `tdattach`.
 
 ## Drives
 
@@ -229,9 +269,9 @@ tty = /dev/serial/by-id/usb-Silicon_Labs_Min-eZ-USB_CP2105_Bridge_Controller_Min
 The drivers follow the *Z80 Implementor's Guide*: entry points, register use, semaphores, and one-time code and data in `?INIT?`, which TurboDOS gives back after the start. The board forces these differences:
 
 - **Interrupt vectors are outside bank 0**, at `21,0600h`, not in `?PAGE?`. The eZ80F91 needs them on a 512-byte boundary; `?PAGE?` guarantees 256. This also saves bank 0 space.
-- **The clock interrupt does not end in `ISRXIT#`** and uses its own stack. In mixed memory mode the CPU saves the interrupted state on the ADL stack, which only `RETI.L` can restore, and `ISRXIT#` ends in a Z80 `RETI`. So there is no time slice from the clock: other processes run when the current one calls TurboDOS. `TDMUL` has one: `EZTSL` changes the address that the interrupt returns to.
+- **The clock interrupt does not end in `ISRXIT#`** and uses its own stack. In mixed memory mode the CPU saves the interrupted state on the ADL stack, which only `RETI.L` can restore, and `ISRXIT#` ends in a Z80 `RETI`. So there is no time slice from the clock: other processes run when the current one calls TurboDOS. `TDMUL` and `TDATT` have one: `EZTSL` changes the address that the interrupt returns to.
 - **Part of `SELBNK` is in bank 0**, not in `?BANK?`: `MBASE` can only be changed by code that runs in ADL mode, which has a fixed 24-bit address.
-- **`EZBKMGR` and `EZBNK2` have no `SELBNK` and no `?BANK?` segment** (`TDMUL`). The guide's bank driver needs common memory; these do without.
-- **The console's receive interrupt does not use `INTSTK#`, `SIGNAL#` or `RETI`.** It runs in ADL mode on the ADL stack and only fills a buffer. A process that waits for input waits with `WAIT#`, and a poll routine signals the semaphore.
+- **`EZBKMGR` and `EZBNK2` have no `SELBNK` and no `?BANK?` segment** (`TDMUL`, `TDATT`). The guide's bank driver needs common memory; these do without.
+- **The receive interrupts of the console and of the link to `tdfsd` do not use `INTSTK#`, `SIGNAL#` or `RETI`.** They run in ADL mode on the ADL stack and only fill a buffer. A process that waits for input waits with `WAIT#`, and a poll routine signals the semaphore.
 - **`HDWNIT` of the loader calls CP/M's BIOS** once, for the size of the RAM disk.
 - **Waits of up to 20 microseconds**, for one byte to the SD card, are loops. Longer ones use `DELAY#`.

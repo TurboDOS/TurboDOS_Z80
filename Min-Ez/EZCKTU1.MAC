@@ -1,5 +1,16 @@
 	TITLE	TurboDOS network circuit driver for tdfsd
-	SUBTTL	eZ80F91 UART1 (Min-eZ COM1, 115200 8N1)
+	SUBTTL	eZ80F91 UART1 (Min-eZ COM1), 8N1 with RTS
+;
+;	EZCKTU1.MAC
+;	Received bytes come by interrupt. The UART holds 16, which is 0.35 ms at
+;	460800 baud, and the poll routine only runs when TurboDOS dispatches: 60
+;	times a second while a program calculates. So a receive interrupt puts
+;	them into a ring, from which the poll routine takes the frames. tdfsd has
+;	one message under way at a time, and the ring holds the longest. RTS goes
+;	off while it is nearly full, for a tdfsd that has "rtscts" for the port.
+;
+;	The interrupt routine runs in ADL mode, as that of EZCON. CKTIN@ must be
+;	called after RTCNIT, which builds the vector table.
 
 	.Z80
 	INCLUDE	MINEZ.INC
@@ -35,11 +46,13 @@ TPEER	EQU	180			; 3 s at 60 Hz
 MAXRX	EQU	196			; largest unstuffed frame
 MAXMSG	EQU	184			; largest TurboDOS message
 RXPOLL	EQU	250			; most bytes taken per poll
+RNGLEN	EQU	512			; receive ring; its code depends on 512
+U1VEC	EQU	74H			; vector offset of UART1 (PS0192)
+IER_RX	EQU	01H			; IER receive interrupt enable (bit 0)
 
 	DSEG
 
 CKTBRG::DB	7			; patch: UART1 BRG low (7 = 446429 bps ~ 460800 @ 50MHz)
-RXSPIN::DB	35			; patch: status checks for next byte of burst
 PEERAD::DW	0101H			; patch: address of tdfsd
 ;
 HELPL:	DB	3,0			; HELLO payload: version 3, flags
@@ -62,7 +75,12 @@ RESC:	DB	0			; 0FFH = last byte was ESC
 ROVF:	DB	0			; 0FFH = frame too long
 RLEN:	DB	0			; bytes in RBUF
 RXCNT:	DB	0			; bytes left for this poll
-RXSPN:	DB	0			; status checks left before the poll ends
+RXIN:	DW	RING			; next free place in the ring, and next byte
+	DB	EXT_RAM			; to take. 24-bit addresses; equal = empty
+RXOUT:	DW	RING
+	DB	EXT_RAM
+RTSOFF:	DB	0			; 0FFH = RTS is off
+RING:	DS	RNGLEN
 RBUF:	DS	MAXRX+4			; frame being received (unstuffed)
 SLOTF:	DB	0			; 0FFH = SLOT holds a message
 SLOT:	DS	MAXRX			; message for the circuit process
@@ -100,8 +118,11 @@ TXFC:	DW	0			; TXFRM: CRC
 	COMMON	/?INIT?/		; one-time initialisation
 ;
 CKTIN@::
+	LD	L,U1VEC
+	LD	DE,RXISR
+	CALL	SETVEC##		; in EZRTC
 	XOR	A
-	OUT0	(U1IER),A		; polled I/O (no UART1 interrupts)
+	OUT0	(U1IER),A		; no UART1 interrupts during set-up
 	LD	A,LCTL_D		; DLAB=1
 	OUT0	(U1LCTL),A
 	LD	A,(CKTBRG)		; 115200 baud default (27 @ 50MHz)
@@ -114,6 +135,8 @@ CKTIN@::
 	OUT0	(U1FCTL),A
 	LD	A,MCTL_D OR MCTL_R	; assert DTR & RTS
 	OUT0	(U1MCTL),A
+	LD	A,IER_RX		; interrupt on each received byte
+	OUT0	(U1IER),A		; (polled output)
 	LD	HL,(TICCNT##)		; seed 32-bit boot id
 	LD	A,R
 	XOR	L
@@ -369,29 +392,33 @@ POLL:	PUSH	BC
 	PUSH	HL
 	LD	A,RXPOLL
 	LD	(RXCNT),A
-	XOR	A			; no burst yet
-	LD	(RXSPN),A
-PL.ST:	IN0	A,(U1LSR)		; UART1 line status
-	BIT	0,A			; LSR_DR (data ready)?
-	JR	NZ,PL.GO
-	LD	HL,RXSPN		; none: while a burst is arriving, spin
-	LD	A,(HL)			; briefly for the next byte
+PL.ST:	LD	HL,(RXOUT)
+	LD	DE,(RXIN)
 	OR	A
-	JR	Z,PL.T
-	DEC	(HL)
-	JR	PL.ST
-PL.GO:	AND	LSR_ER			; framing / overrun / parity / break?
-	JR	Z,PL.OK
-	IN0	A,(U1RBR)		; flush bad byte
-	JR	PL.ST
-PL.OK:	IN0	A,(U1RBR)
+	SBC	HL,DE
+	JR	Z,PL.EM			; ring empty
+	ADD	HL,DE
+	LD	C,(HL)
+	INC	HL
+	LD	DE,RING+RNGLEN
+	OR	A
+	SBC	HL,DE
+	ADD	HL,DE
+	JR	NZ,PL.NW
+	LD	HL,RING
+PL.NW:	LD	(RXOUT),HL
+	LD	A,C
 	CALL	RXBYTE
-	LD	A,(RXSPIN)
-	LD	(RXSPN),A
 	LD	HL,RXCNT
 	DEC	(HL)
+	JR	NZ,PL.ST
+PL.EM:	LD	HL,RTSOFF		; there is room now
+	XOR	A
+	CP	(HL)
 	JR	Z,PL.T
-	JR	PL.ST
+	LD	(HL),A
+	LD	A,MCTL_D OR MCTL_R	; (if the ring has filled up again, the
+	OUT0	(U1MCTL),A		; next byte takes RTS off again)
 PL.T:	CALL	TIMERS
 	CALL	TSTIFF##		; send pending ACK/PONG/PING/HELLO
 	PUSH	AF			; unless a sender owns the line
@@ -415,6 +442,67 @@ PL.X:	POP	HL
 	POP	DE
 	POP	BC
 	RET
+;
+;	RXISR: receive interrupt, entered in ADL mode through the vector table of
+;	EZRTC. It uses 24-bit addresses, whichever bank is selected, and leaves
+;	MBASE alone.
+;
+RXISR:	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+RI.NXT:	IN0	A,(U1LSR)
+	BIT	0,A			; LSR_DR: another byte?
+	JR	Z,RI.X
+	AND	LSR_ER			; overrun, parity, framing, break?
+	LD	C,A
+	IN0	A,(U1RBR)
+	LD	B,A			; B = byte
+	LD	A,C
+	OR	A
+	JR	NZ,RI.NXT		; yes: drop it, and the CRC finds it
+	DB	2AH			; LD HL,(RXIN) in ADL=1
+	DW	RXIN
+	DB	EXT_RAM
+	LD	(HL),B			; there is always one free place
+	INC	HL
+	LD24DE	RING+RNGLEN,EXT_RAM
+	OR	A
+	SBC	HL,DE
+	ADD	HL,DE
+	JR	NZ,RI.NW
+	LD24HL	RING,EXT_RAM
+RI.NW:	DB	0EDH,5BH		; LD DE,(RXOUT) in ADL=1
+	DW	RXOUT
+	DB	EXT_RAM
+	OR	A
+	SBC	HL,DE
+	JR	Z,RI.NXT		; full: the byte is lost
+	LD	A,H			; HL = bytes in the ring, modulo 512
+	ADD	HL,DE
+	DB	22H			; LD (RXIN),HL in ADL=1
+	DW	RXIN
+	DB	EXT_RAM
+	LD	C,L			; L of the count = L - E
+	RRA				; 256 or more?
+	JR	NC,RI.NXT
+	LD	A,C
+	SUB	E
+	RLA
+	JR	NC,RI.NXT		; less than 384
+	LD	A,MCTL_D		; nearly full: RTS off
+	OUT0	(U1MCTL),A
+	LD	A,0FFH
+	DB	32H			; LD (RTSOFF),A in ADL=1
+	DW	RTSOFF
+	DB	EXT_RAM
+	JR	RI.NXT
+RI.X:	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	EI
+	RETI_L
 ;
 ;	RXBYTE: one received byte in A
 ;

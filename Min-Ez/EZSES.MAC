@@ -18,13 +18,19 @@
 ;	other session can run in between, so these bytes are swapped too (AGSES
 ;	does not do this).
 ;
-;	Session n has entry n of CONAST. Session 1 has the bank that PRGBNK has at
+;	Session n has entry n of CONAST. With more than four sessions EZCONTBL takes
+;	the place of CONTBL. Session 1 has the bank that PRGBNK has at
 ;	the start, and each other one the bank SESSTP * 64 KB below the one before.
 ;	On the Min-eZ these are the last 64 KB of the RAM and those below them.
-;	RAMBKS (EZDSKRAM) keeps the RAM disk out of them: set it to the number of
-;	sessions. On the AgonLight2 SESSTP is 2, because bank 0 lies between them.
+;	NMBSES, a patch point, is the number of sessions, 2 to 8. RAMBKS (EZDSKRAM)
+;	keeps the RAM disk out of their banks: set it to the same number. On the
+;	AgonLight2 SESSTP is 2, because bank 0 lies between them.
 ;	Only bank 1 can be used for programs: MEMBLL in the .PAR file makes BANK 0
 ;	fail, because all sessions would share it.
+;
+;	SESUSR, a patch point, is AUTUSR for sessions 2 and up: 0FF = no automatic
+;	log-on, so they start in user area 31 and show what WARMSTRT.AUT there
+;	does, normally LOGON. With 0FE they have the AUTUSR of session 1.
 ;
 ;	.GEN: with STDMASTR's modules, EZBKMGR, EZBNK2 and EZTSL. On the AgonLight2
 ;	AGBNK2 and AGTSL2 in place of the last two.
@@ -33,7 +39,7 @@
 ;
 	NAME	('EZSES')
 ;
-NSES	EQU	2			; sessions; each needs a bank and a console
+MAXSES	EQU	8			; most sessions; each needs a bank and a console
 ;
 ;	Session table entry
 SENODE	EQU	0			; process, as in the ready list (word)
@@ -41,12 +47,17 @@ SEAREA	EQU	2			; saved state (word)
 SEBANK	EQU	4			; upper byte of the bank for programs
 SELEN	EQU	5
 ;
+;	Process descriptor: user number, and node for the ready list (DSPCHR)
+PDUSER	EQU	64
+PDNODE	EQU	10FH
+;
 	DSEG
 ;
-SESTAB:	DW	0,0
-	DB	0			; SESNIT fills in the banks
-	DW	0,0
+SESTAB:	REPT	MAXSES*SELEN		; SESNIT fills it in
 	DB	0
+	ENDM
+NMBSES::DB	2			; patch point: number of sessions
+SESUSR::DB	0FEH			; patch point: AUTUSR of sessions 2 and up
 SESSTP::DB	1			; patch point: distance of the banks, in 64 KB
 SESCUR:	DW	SESTAB			; entry whose state is in place
 LASTTK:	DB	0			; TICCNT at the last SETDRF or SESSWP
@@ -60,6 +71,7 @@ SEGTAB:	DW	MEMRES##,LCLDSE##
 	DW	FANDSG##,FANDSE##
 	DW	COLCNT##,COLDSE##
 	DW	AUTDSG##,AUTDSE##
+	DW	AUTUSR##,AUTUSR##+1
 	DW	TSBEG##,TSEND##		; EZTSL
 SEGBAS:	DW	0,1			; base page, from the end of SESNIT on:
 	DW	5CH,0A4H		; drive and user, file names, command tail
@@ -103,8 +115,9 @@ SESSWP::LD	A,(TICCNT##)
 	LD	HL,(SWRET)
 	JP	(HL)
 ;
-SWAP:	LD	HL,SESTAB
-	LD	B,NSES
+SWAP:	LD	A,(NMBSES)
+	LD	B,A
+	LD	HL,SESTAB
 SW.FND:	LD	A,(HL)			; a session?
 	INC	HL
 	CP	E
@@ -174,6 +187,26 @@ CS.BAK:	NOP				; DE = area again
 	POP	HL
 	JR	CS.LOP
 ;
+;	SESUNO: A = user number of session A, for console drivers without a
+;	terminal of their own (EZATT). Not for the session whose state is in place
+;	for the first time: its entry has no process yet.
+;
+SESUNO::LD	E,A
+	ADD	A,A
+	ADD	A,A
+	ADD	A,E			; * SELEN
+	LD	E,A
+	LD	D,0
+	LD	HL,SESTAB-SELEN+SENODE
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	HL,PDUSER-PDNODE
+	ADD	HL,DE
+	LD	A,(HL)
+	RET
+;
 	COMMON	/?INIT?/
 ;
 ;	SESNIT: called by HDWNIT, before SYSNIT calls LCLNIT for session 1
@@ -217,7 +250,7 @@ SN.ALL:	LD	HL,BASLEN
 	LD	C,L
 	LD	B,H
 	LD	HL,SESTAB+SEAREA
-	LD	A,NSES
+	LD	A,(NMBSES)
 SN.ARE:	PUSH	AF
 	PUSH	HL
 	PUSH	BC
@@ -252,8 +285,9 @@ SN.ARE:	PUSH	AF
 	LD	DE,SELEN
 	LD	A,(SESSTP)
 	LD	C,A
+	LD	A,(NMBSES)
+	LD	B,A
 	LD	A,(PRGBNK##)
-	LD	B,NSES
 SN.BNK:	LD	(HL),A
 	SUB	C
 	ADD	HL,DE
@@ -267,7 +301,11 @@ SN.SES:	PUSH	AF
 	PUSH	HL
 	LD	(CONNUM##),A
 	CALL	LCLNIT##		; process and command line buffer
-	POP	HL
+	LD	A,(SESUSR)
+	CP	0FEH
+	JR	Z,SN.USR
+	LD	(AUTUSR##),A
+SN.USR:	POP	HL
 	PUSH	HL
 	CALL	SAVSES
 	LD	HL,SESTAB
@@ -277,8 +315,11 @@ SN.SES:	PUSH	AF
 	ADD	HL,DE
 	POP	AF
 	INC	A
-	CP	NSES+1
-	JR	C,SN.SES
+	LD	C,A
+	LD	A,(NMBSES)
+	CP	C
+	LD	A,C
+	JR	NC,SN.SES
 	LD	HL,4			; from now on with the base page
 	LD	(SEGBAS),HL
 	RET

@@ -1,0 +1,22 @@
+	TITLE	TurboDOS Initialization Routines (Min-eZ V1.1M, sessions and network)
+;
+;	EZNITATT.MAC
+;	Hardware init for TDATT (sessions over the network, no common memory)
+;
+	.Z80
+	NAME	('EZNITA')
+;
+	COMMON	/?INIT?/
+;
+HDWNIT::
+	CALL	BNKINA##		; on-chip RAM off, bank for programs
+	CALL	RTCNIT##		; MADL=1 IVT, BCD RTC, Timer 1 60 Hz
+	CALL	TSNIT##			; time slice; needs the vector of RTCNIT
+	CALL	CONINA##		; terminal; needs the IVT of RTCNIT
+	CALL	DSKINA##		; RAM disk and MRAM (EZDSKRAM, A)
+	CALL	DSKINB##		; ROM disk (EZDSKROM, B)
+	CALL	DSKINC##		; SD card (EZDSKSD, C)
+	CALL	CKTINA##		; UART1 network link; needs the IVT too
+	JP	SESNIT##		; the other sessions
+;
+	END
