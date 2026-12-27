@@ -170,7 +170,13 @@ with TurboDOS's file locks between them. Without the Ethernet module it runs too
 - A program that only calculates shares the processor with the other session, 60
   turns a second (`AGTSL`). One that turns interrupts off, or runs in the eZ80's
   ADL mode, is not interrupted.
-- The network drives work in both. `AGMUL` has no `ATTACH`.
+- The network drives and the printer work in both.
+
+`AGALL` is `AGMUL` with `ATTACH` on **session 2**. So a user on Linux, or a script,
+has session 2 while session 1 belongs to the keyboard. While somebody is attached,
+session 2 goes on working when it is not on the screen, but what it prints then
+is only shown on Linux. As with `AGATT`, there is no password. To give Linux
+session 1 instead, change the last line in `build.sh` to `CONAST = 0,(ATTACH)`.
 
 How it works: there is one copy of the code. `LCLUSR`, `CMDINT`, `BNKMGR`,
 `DOMGR`, `FANLED`, `CONMGR` and `AUTLOD` keep the state of the one local user at
@@ -185,7 +191,7 @@ another way to keep the screens, and a bank each, out of the RAM disk.
 
 ## Printing
 
-Printer `A:` and queue `A:` of `AGNET`, `AGETH` and `AGATT` are those of `tdfsd`
+Printer `A:` and queue `A:` of `AGNET`, `AGETH`, `AGATT`, `AGMUL` and `AGALL` are those of `tdfsd`
 node `0101h` (`printer A` in its configuration says where a job goes). Programs
 print to the spooler, on `K:`.
 

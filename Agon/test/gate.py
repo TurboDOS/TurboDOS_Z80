@@ -21,13 +21,15 @@ noeth    AGETH without the module: the local drives work
 attach   AGATT: the console used from Linux, with tdattach
 ses      AGMUL: two sessions, Alt-F1 and Alt-F2, both at work at the same time,
          on the disks and with tdfsd, and keys that must not switch
+both     AGALL: session 2 used from Linux while session 1 is on the screen, and
+         printing from both
 enctest  ENCTEST.BIN with the module and tdfsd, without tdfsd, without a link
          and without the module
 
 AGON_EMU agon-cli-emulator of fab-agon-emulator with test/emulator.patch,
          started from its own folder, where its MOS is
-TDFSD    the tdfsd program (net, eth, ethbad, attach, ses, enctest)
-TDATTACH scripts/tdattach of TurboDOS/tdfsd (attach)
+TDFSD    the tdfsd program (net, eth, ethbad, attach, ses, both, enctest)
+TDATTACH scripts/tdattach of TurboDOS/tdfsd (attach, both)
 
 All run at the same time. Prints a line per check; exits with 1 if one
 fails, and keeps the console logs in the folder that it names.
@@ -113,7 +115,7 @@ def images(d):
     for f in ('tdos.bin', 'enctest.bin', 'agload.com'):
         open(f'{d}/{f}', 'wb').write(open(f'{out}/{f}', 'rb').read())
     c = cpmimg.new()
-    for f in [*(f'{out}/{s}.sys' for s in ('agsgl', 'agnet', 'ageth', 'agatt', 'agmul')), *sorted(glob.glob(f'{comdir}/*.COM'))]:
+    for f in [*(f'{out}/{s}.sys' for s in ('agsgl', 'agnet', 'ageth', 'agatt', 'agmul', 'agall')), *sorted(glob.glob(f'{comdir}/*.COM'))]:
         cpmimg.write(c, os.path.basename(f), open(f, 'rb').read())
     cpmimg.write(c, 'RAND.BIN', RAND)
     cpmimg.write(c, 'UGLY.BIN', UGLY)
@@ -379,6 +381,22 @@ def noeth(check, tmp):
         a.stop()
 
 
+def gather(s, end, seconds=20):
+    """Output of the attached console, up to END"""
+    got, t = b'', time.time()
+    while not re.search(end, got):
+        if time.time() - t > seconds:
+            raise TimeoutError(f'attached: no {end!r}, but {got[-200:]!r}')
+        got += s.io()[1]
+    return got.decode('latin1')
+
+
+def keys(s, text):
+    for c in text.encode():
+        while not s.io(c)[0]:
+            pass
+
+
 def attach(check, tmp):
     td = importlib.machinery.SourceFileLoader('tdattach', os.environ['TDATTACH']).load_module()
     img = card_image(tmp)
@@ -386,19 +404,6 @@ def attach(check, tmp):
     for i in range(160):                        # DIR stops twice: "<CR> to Continue"
         open(f'{tmp}/ctrl/F{i:03}.TXT', 'w').close()
     a = Agon(None, f'{tmp}/console.log', ['--sdcard-img', img], env={'ENC28J60': f'mcast:230.0.0.1:{uport}'}.items())
-
-    def gather(s, end, seconds=20):
-        got, t = b'', time.time()
-        while not re.search(end, got):
-            if time.time() - t > seconds:
-                raise TimeoutError(f'attached: no {end!r}, but {got[-200:]!r}')
-            got += s.io()[1]
-        return got.decode('latin1')
-
-    def keys(s, text):
-        for c in text.encode():
-            while not s.io(c)[0]:
-                pass
 
     try:
         check('boots AGATT', 'TurboDOS 1.44' in a.start('tdos c:agatt'))
@@ -568,6 +573,67 @@ def ses(check, tmp):
     check('O:UP.BIN: same bytes', server_file(tmp, 'memb', 'UP.BIN') == RAND)
 
 
+def both(check, tmp):
+    td = importlib.machinery.SourceFileLoader('tdattach', os.environ['TDATTACH']).load_module()
+    img = card_image(tmp)
+    servers, port, uport = start_servers(tmp, 'ctrl')
+    a = Agon(None, f'{tmp}/console.log', ['--sdcard-img', img], env={'ENC28J60': f'mcast:230.0.0.1:{uport}'}.items())
+    line = rb'(?s)\n.*' + PROMPT
+
+    def screen(n, end=b''):
+        time.sleep(.3)
+        a.buf = b''
+        a.send('\x1c\x1bO' + 'PQ'[n - 1])
+        return a.wait(rb'(?s)\x1b\[\?47' + b'lh'[n - 1:n] + b'.*' + end)
+
+    try:
+        check('boots AGALL', 'TurboDOS 1.44' in a.start('tdos c:agall'))
+        node = int(re.search(r'is node (0x01[2-9A-F][0-9A-F])', open(f'{tmp}/ctrl.log').read())[1], 16)
+        s = td.Session(td.Link('127.0.0.1', port), node)
+        check('attached', s.on)
+        keys(s, '\r')                           # its sign-on waited for the screen
+        gather(s, line)
+        a.buf = b''
+        keys(s, 'dir c:\r')
+        check('session 2 from Linux, not on the screen', 'RAND' in gather(s, line))
+        check('session 1 shows nothing of it', not a.buf, a.buf)
+        keys(s, 'd:\r')
+        gather(s, line)
+        keys(s, 'copy c:rand.bin d:two.bin\r')
+        time.sleep(1)
+        check('session 1 works during a copy in 2', 'RAND' in a.cmd('dir c:', 60))
+        gather(s, line, 60)
+        check('session 1 has its own drive', '0C>' in a.cmd(''))
+        printing(check, a, tmp)
+        keys(s, 'lst\r')                        # C-function 5 in both
+        a.cmd('lst', 60)
+        gather(s, line, 60)
+        time.sleep(5)
+        data = [open(f, 'rb').read() for f in glob.glob(f'{tmp}/ctrl/spool/*.prn')]
+        check('both print at the same time', len(data) == 6 and set(data) == {PAPER}, [len(d) for d in data])
+        screen(2)
+        a.send('date')
+        check('typed in session 2, seen from Linux', re.search(r'\d+:\d+:\d+', gather(s, line)))
+        a.wait(line)
+        a.buf = b''
+        keys(s, 'date\r')
+        gather(s, line)
+        check('and the other way round', re.search(rb'\d+:\d+:\d+', a.wait(line).encode()))
+        s.end()
+        check('session 2 after the detach', '0D>' in a.cmd('date'))
+        screen(1)
+        check('session 1 after it', '0C>' in a.cmd('date'))
+        s = td.Session(td.Link('127.0.0.1', port), node)
+        keys(s, 'dir c:\r')
+        check('attached again', s.on and 'RAND' in gather(s, line))
+        s.end()
+    finally:
+        a.stop()
+        for p in servers:
+            p.kill()
+    check('D:TWO.BIN: same bytes', from_card(img, 'CPMD.DSK', 'TWO.BIN') == RAND)
+
+
 def enctest(check, tmp):
     img = card_image(tmp)       # MOS sets up the SPI port only for a real card
     servers, _, uport = start_servers(tmp)
@@ -620,4 +686,4 @@ def run(name):
 
 
 with cf.ThreadPoolExecutor(8) as ex:
-    sys.exit(0 if all(list(ex.map(run, which or ['sgl', 'net', 'card', 'eth', 'ethbad', 'noeth', 'attach', 'ses', 'enctest']))) else 1)
+    sys.exit(0 if all(list(ex.map(run, which or ['sgl', 'net', 'card', 'eth', 'ethbad', 'noeth', 'attach', 'ses', 'both', 'enctest']))) else 1)

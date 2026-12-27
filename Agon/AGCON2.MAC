@@ -16,7 +16,9 @@
 ;
 ;	Only the console on the screen gets keys and shows its output. The other
 ;	one's output waits, and with it the program, once it has something to
-;	print. A switch waits for the end of an escape sequence.
+;	print. A switch waits for the end of an escape sequence. While somebody
+;	is attached to the console (ATTACH, optional), its output doesn't wait
+;	but is not shown here.
 ;
 ;	Input is by interrupt into a 256-byte ring for each console. When it is
 ;	full, characters are lost: RTS is not used, because it would keep the
@@ -334,8 +336,7 @@ CN_OUT:	PUSH	BC
 	POP	BC
 	LD	A,(SCRCON)
 	CP	B
-	LD	HL,1			; not on the screen: look again every tick
-	JR	NZ,CO_WT
+	JR	NZ,CO_HID
 	CALL	ROOM
 	JR	NZ,CO_PUT
 	LD	HL,0
@@ -343,6 +344,11 @@ CO_WT:	PUSH	BC
 	CALL	DELAY##
 	POP	BC
 	JR	CN_OUT
+CO_HID:	CALL	ATTON##			; not on the screen
+	OR	A
+	RET	NZ			; somebody attached sees it
+	LD	HL,1			; look again every tick
+	JR	CO_WT
 CO_PUT:	OUT0	(U0THR),C
 	LD	HL,TXROOM
 	DEC	(HL)
@@ -401,7 +407,10 @@ CN_OPT:	PUSH	BC
 	CALL	CO_PUT
 	LD	A,0FFH
 	RET
-COP_NO:	XOR	A
+COP_NO:	CALL	ATTON##
+	OR	A
+	RET	Z
+	LD	A,0FFH
 	RET
 ;
 ;  8, 9: enter and leave error-message mode: CR-LF
