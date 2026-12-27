@@ -177,7 +177,7 @@ tdattach -n 3 0329          # session 3
 tdattach --status 0329      # who has which session
 ```
 
-The number is the board's node, from `tdfsd`'s log. `tdattach` has to connect to the `tdfsd` that has the board's serial line, so run it there, or name it with `-s`: another `tdfsd` does not pass its calls on. All of [Two sessions](#two-sessions) is true here too: 63 KB for each session, no `BANK 0`, and so on.
+The number is the board's node in hexadecimal, as `tdfsd`'s log gives it (`is node 0x0320`). `tdattach` has to connect to the `tdfsd` that has the board's serial line, so run it there, or name it with `-s`: another `tdfsd` does not pass its calls on. That `tdfsd` needs `listen = 127.0.0.1:7010` in its configuration. All of [Two sessions](#two-sessions) is true here too: 63 KB for each session, no `BANK 0`, and so on.
 
 - **The sessions exist from the start**, each with 64 KB at the end of the RAM, so the RAM disk `A:` is 256 KB smaller than in `TDBPI`. A file that CP/M or another system has put there makes `A:` not ready.
 - **A session goes on when its user detaches** (Ctrl-] `d`), or when the connection is lost, after 10 seconds. The next `tdattach` of the same user goes back to it. The last 255 characters of output are kept for that.
@@ -197,7 +197,7 @@ Do that before you start `TDATT`, or start it again. Without them a session show
 
 For another number of sessions, up to eight in all, change `CONAST`, `NMBSES` and `RAMBKS` in `TDATT.PAR`.
 
-Tested in the simulator only, with the real `tdfsd` and `tdattach`.
+Tested in the simulator with the real `tdfsd` and `tdattach`. On the board, it starts and a first `tdattach` gets a session (2026-12-27); several sessions at once are not tried there yet.
 
 ## Drives
 
