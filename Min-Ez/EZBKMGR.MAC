@@ -1,0 +1,1106 @@
+	TITLE	TurboDOS Bank Manager without Common Memory (eZ80)
+	SUBTTL	Takes the place of BNKMGR, for one or more user sessions
+;
+;	EZBKMGR.MAC
+;	Each program has a bank of its own, and nothing is shared between that
+;	bank and bank 0. BNKMGR needs a common segment (?BANK?) for its code,
+;	its buffers and the stack that is in use while SELBNK changes the bank.
+;	Here none of that has to be common:
+;
+;	* The way in follows M. J. Winter's BNKFCN (BMXBMG): save the program's
+;	  stack pointer, take a stack of the system, and have nothing on any
+;	  stack while the bank changes.
+;	* The eZ80 can jump to a 24-bit address. So the code that changes the
+;	  bank is in bank 0 only (EZBNK2), and the program's bank needs just the
+;	  5-byte jump to it.
+;	* It can also copy between 24-bit addresses. So BNKIN and BNKOUT move
+;	  data straight between a program and the buffers here in bank 0.
+;
+;	What a program's bank holds:
+;	  0000H-00FFH	base page
+;	  0100H-FE05H	the program: 63.3 KB
+;	  FE06H-FFFFH	entry of CALL 5 (its address is in 0006H, as in CP/M),
+;			the jumps to bank 0 and the BIOS branch table (FF00H).
+;			Written again before each program starts
+;
+;	The handling of the functions is that of BNKMGR. The differences:
+;	* C-function 31 returns a copy of the disk parameter block in the
+;	  program's bank; BNKMGR returns its buffer in the common segment
+;	* The BIOS disk calls keep their track, sector and FCB in the program's
+;	  bank. The branch table of LCLUSR has them in bank 0
+;	* C-functions 111 and 112 with length 0 print nothing
+;
+;	The state of the local user is one piece, CURBNK to BNKDSE, which EZSES
+;	swaps when there are several sessions. BANK 0 works as in BNKMGR in a
+;	system with one session. With more, refuse it with MEMBLL: see EZSES.
+;
+;	.GEN: with EZBNK2 in place of EZBNK, and without BNKMGR. No ;K option.
+;
+	.Z80
+	INCLUDE	MINEZ.INC
+;
+	NAME	('EZBKMG')
+;
+	PUBLIC	CURBNK,LCLLOD,CHKDMA,MOVDMA,XFRBNK,SMBFCN
+	PUBLIC	SETBDA,GETBDA,SETBMC,GETBMC,BNKDSE
+	PUBLIC	BKCENT,BKTENT,BKEENT,PBRET
+;
+PTOP	EQU	0FE06H			; entry of CALL 5 = end of the program area
+;
+;------------------------------------------------------------------------------
+;  State of the local user
+;------------------------------------------------------------------------------
+	DSEG
+;
+CURBNK:	DB	1			; bank for programs: 1, or 0
+PDMA:	DW	0			; DMA address in the program's bank
+PMSC:	DB	0			; its multi-sector count - 1
+CTFLAG:	DB	0			; not 0 = C-function
+CCBFCN:	DB	0			; C-function 111 or 112
+RETA:	DB	0			; registers of the program: A
+REGC:	DB	0			; C
+REGB:	DB	0			; B
+REGDE:	DW	0
+REGHL:	DW	0
+XFRLEN:	DW	0			; C-functions 111, 112: length left
+XFRFCB	EQU	XFRLEN			; others: address of the program's FCB
+FCBADR:	DW	0			; DE before it was changed to FBUF
+SRCFCB:	DW	0			; FCB of C-function 17, for 18
+FCBLEN:	DW	0			; bytes of the FCB to copy
+ERRADR:	DW	0			; T-function 7
+ABTADR:	DW	0			; T-function 8
+PFNBLK:	DW	DBUF,FBUF		; parameters of C-function 152
+CCB:	DW	DBUF			; parameters of C-functions 111, 112
+CCBLEN:	DW	0
+PSP:	DW	0			; the program's stack pointer
+KSP:	DW	0			; ours while an error routine runs.
+					; C-function 47 also borrows it: CHNFCN
+					; writes to the 2 bytes before DBUF
+DBUF:	DS	128			; record. DBUF and FBUF together take the
+FBUF:	DS	132			; 260 bytes of a long string
+	DS	80
+KSTK:					; stack while a function is prepared
+BNKDSE:
+;
+XFRMAX	EQU	260			; bytes of a string at a time
+FBCR	EQU	FBUF+32			; current record in FBUF
+;
+;------------------------------------------------------------------------------
+;  Data that all sessions share
+;------------------------------------------------------------------------------
+;
+BPAGE:	JP	PBIOS+3			; 0000H: warm start
+	DW	0			; 0003H: I/O byte, drive and user
+	JP	PTOP			; 0005H: C-functions
+BPTFCN:	JP	PBTF			; 0050H: T-functions
+ZERO:	DW	0
+;
+;	The top of the program's bank. BIOS calls as in LCLUSR.
+;
+PBIMG:
+	.PHASE	PTOP
+	JP	PBCF
+PBCF:	JP_LIL	GATEC##			; to BKCENT
+PBTF:	JP_LIL	GATET##			; to BKTENT
+PBERR:	JP_LIL	GATEE##			; to BKEENT
+PBRET:	RET				; end of a function
+PBDPB:	DS	15			; disk parameter block for C-function 31
+PBTRK:	DW	0
+PBSEC:	DW	0
+PBFCB:	DB	0,'$       DSK'
+	DS	21
+PBREC:	DW	0
+	DB	0
+;
+PBCBT:	LD	C,0FFH
+	JR	PB.5
+PBWBT:	LD	C,0
+	JR	PB.5
+PBCST:	LD	C,11
+	JR	PB.5
+PBCIN:	LD	C,3
+	JR	PB.5
+PBCOT:	LD	E,C
+	LD	C,4
+	JR	PB.5
+PBLST:	LD	E,C
+	LD	C,5
+PB.5:	JP	5
+PBSEL:	LD	E,C
+	LD	C,14
+	CALL	5
+	DEC	HL
+	RET
+PBHOM:	LD	BC,0
+PBSTR:	LD	(PBTRK),BC
+	RET
+PBSSE:	DEC	BC
+	LD	(PBSEC),BC
+	RET
+PBDMA:	LD	D,B
+	LD	E,C
+	LD	C,26
+	JR	PB.5
+PBRD:	LD	C,33
+	JR	PB.RW
+PBWR:	LD	C,34
+PB.RW:	PUSH	BC			; record = track * sectors + sector
+	LD	C,25
+	CALL	5
+	LD	E,A
+	LD	C,20
+	CALL	50H			; A = block size, HL = sectors per track
+PB.SH:	DEC	A
+	JP	M,PB.MUL
+	ADD	HL,HL
+	JR	PB.SH
+PB.MUL:	EX	DE,HL
+	LD	HL,0
+	XOR	A
+	PUSH	AF
+	LD	BC,(PBTRK)
+PB.ML:	LD	A,B
+	OR	C
+	JR	Z,PB.ADD
+	ADD	HL,DE
+	JR	NC,PB.MN
+	POP	AF
+	INC	A
+	PUSH	AF
+PB.MN:	DEC	BC
+	JR	PB.ML
+PB.ADD:	POP	AF
+	LD	DE,(PBSEC)
+	ADD	HL,DE
+	JR	NC,PB.GO
+	INC	A
+PB.GO:	LD	(PBREC),HL
+	LD	(PBREC+2),A
+	LD	DE,PBFCB
+	PUSH	DE
+	LD	C,15
+	CALL	5
+	POP	DE
+	POP	BC
+	OR	A
+	RET	NZ
+	JR	PB.5
+PBLTS:	OR	0FFH
+	RET
+PBTRN:	INC	BC
+	LD	H,B
+	LD	L,C
+	RET
+;
+;	Stack for an error routine of the program (T-function 7), which may
+;	not call TurboDOS. Its RET goes to PBERR.
+;
+	DS	0FF00H-$-2
+PBESTK:	DW	PBERR
+PBIOS:	JP	PBCBT			; BOOT
+	JP	PBWBT			; WBOOT
+	JP	PBCST			; CONST
+	JP	PBCIN			; CONIN
+	JP	PBCOT			; CONOUT
+	JP	PBLST			; LIST
+	JP	PBCOT			; PUNCH
+	JP	PBCIN			; READER
+	JP	PBHOM			; HOME
+	JP	PBSEL			; SELDSK
+	JP	PBSTR			; SETTRK
+	JP	PBSSE			; SETSEC
+	JP	PBDMA			; SETDMA
+	JP	PBRD			; READ
+	JP	PBWR			; WRITE
+	JP	PBLTS			; LISTST
+	JP	PBTRN			; SECTRAN
+	.DEPHASE
+PBLEN	EQU	$-PBIMG
+;
+;------------------------------------------------------------------------------
+;  Ways between the banks. EZBNK2 has changed the bank; SP is still the
+;  program's, so nothing can be pushed before it is saved.
+;------------------------------------------------------------------------------
+	CSEG
+;
+BKCENT:	LD	A,0FFH			; C-function
+	JR	FCNENT
+BKTENT:	XOR	A			; T-function
+FCNENT:	LD	(PSP),SP
+	LD	SP,KSTK
+	CALL	FCN
+	LD	SP,(PSP)
+	JP	RTPRG##
+;
+;	The kernel calls ERRINT for a disk error if the program has set an
+;	error address, and ABTINT if it has set an abort address
+;
+ERRINT:	LD	(KSP),SP
+	LD	SP,PBESTK
+	LD	HL,(ERRADR)
+	JP	GOPRG##
+BKEENT:	LD	SP,(KSP)		; the program's error routine has returned
+	RET
+;
+ABTINT:	LD	SP,(PSP)
+	LD	HL,(ABTADR)
+	LD	A,0FFH
+	JP	GOPRG##
+;
+;	XFRBNK: called by LCLUSR when a program is loaded and the base page in
+;	bank 0 is ready. Starts it, unless it is in bank 0.
+;
+XFRBNK:	LD	A,(CURBNK)
+	OR	A
+	RET	Z
+	LD	SP,KSTK
+	LD	DE,80H
+	LD	C,26
+	CALL	LCNTRY##		; default DMA address
+	LD	HL,5CH			; FCBs and command tail
+	LD	DE,5CH
+	LD	BC,0A4H
+	CALL	BNKOUT##
+	LD	HL,(3)
+	LD	(BPAGE+3),HL
+	LD	HL,BPAGE
+	LD	DE,0
+	LD	BC,8
+	CALL	BNKOUT##
+	LD	HL,BPTFCN
+	LD	DE,50H
+	LD	BC,3
+	CALL	BNKOUT##
+	LD	HL,PBIMG
+	LD	DE,PTOP
+	LD	BC,PBLEN
+	CALL	BNKOUT##
+	LD	HL,ZERO			; a RET of the program is a warm start
+	LD	DE,PTOP-2
+	LD	BC,2
+	CALL	BNKOUT##
+	LD	SP,PTOP-2
+	LD	HL,100H
+	JP	GOPRG##
+;
+;------------------------------------------------------------------------------
+;  Functions: move what the registers point to into bank 0, call LCLUSR, and
+;  move the results back
+;------------------------------------------------------------------------------
+;
+FCN:	LD	(CTFLAG),A
+	PUSH	AF
+	XOR	A
+	CALL	SAVREG
+	LD	HL,36
+	LD	(FCBLEN),HL
+	POP	AF
+	LD	HL,LODREG		; at the end
+	PUSH	HL
+	OR	A
+	LD	A,(REGC)
+	JR	NZ,FC.C
+	LD	HL,TFTAB
+	CP	44
+	JR	FC.TST
+FC.C:	CP	128
+	JR	NC,FC.HI
+	LD	HL,CFTAB
+	CP	48
+	JR	C,FC.GO
+	SUB	104
+	LD	HL,CF104
+	CP	9
+	JR	FC.TST
+FC.HI:	CP	143
+	JP	Z,DOFCN
+	CP	152
+	JP	Z,C152
+	CP	153
+	JP	Z,DOFCN
+	CP	155
+	JP	Z,C155
+	SUB	134
+	LD	HL,CF134
+	CP	9
+FC.TST:	RET	NC
+FC.GO:	LD	C,A
+	LD	B,0
+	ADD	HL,BC
+	ADD	HL,BC
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	EX	DE,HL
+	LD	A,H
+	OR	L
+	RET	Z
+	JP	(HL)
+;
+CFTAB:	DW	DOFCN			; 0
+	DW	DOFCN			; 1
+	DW	DOFCN			; 2
+	DW	DOFCN			; 3
+	DW	DOFCN			; 4
+	DW	DOFCN			; 5
+	DW	DOFCN			; 6
+	DW	DOFCN			; 7
+	DW	DOFCN			; 8
+	DW	C9			; 9	print string
+	DW	C10			; 10	read console buffer
+	DW	DOFCN			; 11
+	DW	DOFCN			; 12
+	DW	DOFCN			; 13
+	DW	DOFCN			; 14
+	DW	FCBFCN			; 15
+	DW	FCBFCN			; 16
+	DW	C17			; 17	search for first
+	DW	C18			; 18	search for next
+	DW	FCBFCN			; 19
+	DW	C20			; 20	read sequential
+	DW	C21			; 21	write sequential
+	DW	FCBFCN			; 22
+	DW	FCBFCN			; 23
+	DW	DOFCN			; 24
+	DW	DOFCN			; 25
+	DW	DOFCN			; 26
+	DW	DOFCN			; 27
+	DW	DOFCN			; 28
+	DW	DOFCN			; 29
+	DW	FCBFCN			; 30
+	DW	C31			; 31	disk parameter block
+	DW	DOFCN			; 32
+	DW	READ			; 33	read random
+	DW	WRITE			; 34	write random
+	DW	FCBFCN			; 35
+	DW	FCBFCN			; 36
+	DW	DOFCN			; 37
+	DW	DOFCN			; 38
+	DW	DOFCN			; 39
+	DW	WRITE			; 40	write random with zero fill
+	DW	DOFCN			; 41
+	DW	LOCK			; 42	lock record
+	DW	LOCK			; 43	unlock record
+	DW	DOFCN			; 44
+	DW	DOFCN			; 45
+	DW	C46			; 46	free space
+	DW	C47			; 47	chain to program
+CF104:	DW	C104			; 104	set date and time
+	DW	C105			; 105	get date and time
+	DW	DOFCN			; 106
+	DW	C107			; 107	serial number
+	DW	DOFCN			; 108
+	DW	DOFCN			; 109
+	DW	DOFCN			; 110
+	DW	C111			; 111	print block
+	DW	C112			; 112	list block
+CF134:	DW	QMAKE			; 134	make queue
+	DW	QOPEN			; 135	open queue
+	DW	QMAKE			; 136	delete queue
+	DW	QREAD			; 137	read queue
+	DW	QREAD			; 138
+	DW	QWRITE			; 139	write queue
+	DW	QWRITE			; 140
+	DW	DOFCN			; 141
+	DW	DOFCN			; 142
+TFTAB:	DW	DOFCN			; 0
+	DW	0			; 1	create process: not from a program
+	DW	DOFCN			; 2
+	DW	0			; 3	memory: not from a program
+	DW	0			; 4
+	DW	0			; 5	messages: not from a program
+	DW	0			; 6
+	DW	T7			; 7	set error address
+	DW	T8			; 8	set abort address
+	DW	DOFCN			; 9
+	DW	DOFCN			; 10
+	DW	DOFCN			; 11
+	DW	DOFCN			; 12
+	DW	DOFCN			; 13
+	DW	DOFCN			; 14
+	DW	FCBCAL			; 15	load file
+	DW	T16			; 16	activate do-file
+	DW	DOFCN			; 17
+	DW	T18			; 18	send command line
+	DW	DOFCN			; 19
+	DW	DOFCN			; 20
+	DW	DOFCN			; 21
+	DW	T22			; 22	physical disk access
+	DW	DOFCN			; 23
+	DW	DOFCN			; 24
+	DW	DOFCN			; 25
+	DW	DOFCN			; 26
+	DW	DOFCN			; 27
+	DW	DOFCN			; 28
+	DW	DOFCN			; 29
+	DW	FCBCAL			; 30	queue a print file
+	DW	DOFCN			; 31
+	DW	0			; 32
+	DW	T33			; 33	remote console I/O
+	DW	DOFCN			; 34
+	DW	DOFCN			; 35
+	DW	DOFCN			; 36
+	DW	DOFCN			; 37
+	DW	DOFCN			; 38
+	DW	DOFCN			; 39
+	DW	DOFCN			; 40
+	DW	T41			; 41	user-defined function
+	DW	DOFCN			; 42
+	DW	DOFCN			; 43
+;
+;	Print string: in pieces, until one holds the delimiter
+;
+C9:	CALL	CLRRET
+	LD	DE,0FFFFH
+	LD	C,110
+	CALL	LCNTRY##		; what is the delimiter?
+	LD	(FBUF),A
+	LD	HL,(REGDE)
+C9.LP:	PUSH	HL
+	CALL	RECIN
+	LD	DE,DBUF
+	PUSH	DE
+	LD	C,9
+	CALL	LCNTRY##		; FBUF ends it
+	POP	HL
+	LD	BC,128
+	LD	A,(FBUF)
+	CPIR
+	POP	HL
+	RET	Z
+	LD	BC,128
+	ADD	HL,BC
+	JR	C9.LP
+;
+C10:	CALL	CLRRET
+	LD	HL,(REGDE)
+	PUSH	HL
+	LD	DE,DBUF
+	PUSH	DE
+	LD	BC,1
+	CALL	BNKIN##
+	POP	DE
+	LD	C,10
+	CALL	LCNTRY##
+	LD	HL,DBUF+1
+	LD	C,(HL)
+	LD	B,0
+	INC	BC
+	POP	DE
+	INC	DE
+	JP	BNKOUT##
+;
+C17:	LD	HL,(REGDE)
+	LD	(SRCFCB),HL
+	JR	SRCH
+C18:	LD	HL,(SRCFCB)
+	LD	(REGDE),HL
+SRCH:	CALL	FCBFCN
+	LD	A,(RETA)
+	INC	A
+	RET	Z
+	JP	RECOUT
+;
+C31:	LD	C,31
+	CALL	LCNTRY##
+	LD	DE,PBDPB
+	PUSH	DE
+	LD	BC,15
+	CALL	BNKOUT##
+	POP	HL
+	JP	SETRET
+;
+C46:	CALL	DOFCN
+	LD	HL,DBUF
+	LD	DE,(PDMA)
+	LD	BC,3
+	JP	BNKOUT##
+;
+C47:	CALL	DMAIN
+	JP	DOFCN
+;
+C104:	LD	HL,(REGDE)
+	LD	DE,DBUF
+	LD	(REGDE),DE
+	LD	BC,4
+	CALL	BNKIN##
+	JP	DOFCN
+;
+C105:	LD	HL,4
+	LD	C,105
+	JR	GETDAT
+C107:	LD	HL,6
+	LD	C,107
+	JR	GETDAT
+C155:	LD	HL,5
+	LD	C,155
+GETDAT:	PUSH	HL			; HL = length of the result
+	LD	DE,DBUF
+	PUSH	DE
+	CALL	LCNTRY##
+	PUSH	HL
+	LD	HL,(REGDE)
+	EX	(SP),HL
+	CALL	SAVREG
+	POP	DE
+	POP	HL
+	POP	BC
+	JP	BNKOUT##
+;
+C111:	LD	A,111
+	JR	BLOCK
+C112:	LD	A,112
+BLOCK:	LD	(CCBFCN),A
+	CALL	CLRRET
+	CALL	GETCCB
+BK.LP:	LD	BC,(XFRLEN)
+	LD	A,B
+	OR	C
+	RET	Z
+	PUSH	HL			; HL = address in the program, DE = DBUF
+	PUSH	DE
+	LD	L,C
+	LD	H,B
+	LD	DE,XFRMAX
+	OR	A
+	SBC	HL,DE
+	JR	NC,BK.MAX
+	LD	HL,0
+	LD	E,C
+	LD	D,B
+BK.MAX:	LD	(XFRLEN),HL
+	LD	(CCBLEN),DE
+	LD	C,E
+	LD	B,D
+	POP	DE
+	POP	HL
+	PUSH	HL
+	PUSH	DE
+	CALL	BNKIN##
+	LD	DE,CCB
+	LD	A,(CCBFCN)
+	LD	C,A
+	CALL	LCNTRY##
+	POP	DE
+	POP	HL
+	LD	BC,XFRMAX
+	ADD	HL,BC
+	JR	BK.LP
+;
+;	MP/M queues (QUEMGR)
+;
+QMAKE:	CALL	QCBIN
+	JP	DOFCN
+QOPEN:	CALL	QCBIN
+	PUSH	HL
+	CALL	DOFCN
+	POP	DE
+	LD	HL,DBUF
+	LD	BC,2
+	JP	BNKOUT##
+QREAD:	CALL	QCBIN
+	CALL	QBUFAD
+	PUSH	DE
+	CALL	DOFCN
+	POP	DE
+	OR	A
+	RET	NZ
+	CALL	QMSGLN
+	RET	Z
+	JP	BNKOUT##
+QWRITE:	CALL	QCBIN
+	CALL	QBUFAD
+	CALL	QMSGLN
+	EX	DE,HL
+	CALL	NZ,BNKIN##
+	JP	DOFCN
+QBUFAD:	LD	DE,(DBUF+2)		; DE = the program's buffer; use ours
+	LD	HL,DBUF+4
+	LD	(DBUF+2),HL
+	RET
+QMSGLN:	LD	HL,(DBUF)		; HL = our buffer, BC = message length
+	LD	BC,12
+	ADD	HL,BC
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	A,B
+	OR	C
+	RET	Z
+	DEC	BC
+	LD	B,0
+	INC	BC
+	LD	HL,DBUF+4
+	RET
+QCBIN:	LD	HL,(REGDE)
+	PUSH	HL
+	LD	DE,DBUF
+	LD	(REGDE),DE
+	LD	BC,14
+	CALL	BNKIN##
+	POP	HL
+	RET
+;
+C152:	CALL	GT.CCB			; parse filename
+	PUSH	HL
+	PUSH	DE
+	LD	BC,XFRMAX
+	CALL	BNKIN##
+	CALL	FCBIN
+	LD	DE,PFNBLK
+	LD	C,152
+	CALL	LCNTRY##
+	LD	(REGDE),DE
+	POP	DE
+	POP	BC
+	CALL	PRGADR
+	CALL	SETRET
+	LD	HL,(REGDE)
+	CALL	PRGADR
+	LD	(REGDE),HL
+	JP	FCBOUT
+PRGADR:	LD	A,H			; HL = address in the buffer at DE: make it
+	OR	L			; the program's, whose string is at BC.
+	RET	Z			; 0 and 0FFFFH stay
+	LD	A,H
+	AND	L
+	INC	A
+	RET	Z
+	SBC	HL,DE
+	ADD	HL,BC
+	RET
+;
+GETCCB:	CALL	CLRRET
+GT.CCB:	LD	HL,(REGDE)		; HL = first word that DE points to,
+	LD	DE,DBUF			; XFRLEN = second, DE = DBUF
+	PUSH	DE
+	LD	BC,4
+	CALL	BNKIN##
+	POP	HL
+	PUSH	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	(XFRLEN),BC
+	EX	DE,HL
+	POP	DE
+	RET
+;
+CLRRET:	LD	HL,0
+SETRET:	LD	(REGHL),HL		; HL is the result, also in A and B
+	LD	A,H
+	LD	(REGB),A
+	LD	A,L
+	LD	(RETA),A
+	RET
+;
+T7:	LD	DE,ERRADR
+	LD	BC,ERRINT
+	JR	SETADR
+T8:	LD	DE,ABTADR
+	LD	BC,ABTINT
+SETADR:	LD	HL,(REGDE)
+	LD	A,H
+	OR	L
+	JR	Z,SA.GO
+	EX	DE,HL
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	LD	(REGDE),BC
+SA.GO:	JP	DOFCN
+;
+T16:	LD	HL,(REGDE)
+	LD	A,H
+	OR	L
+	JP	Z,DOFCN
+	JP	FCBCAL
+;
+T18:	LD	HL,(REGDE)
+	LD	A,H
+	OR	L
+	JP	Z,DOFCN
+	LD	DE,DBUF
+	LD	(REGDE),DE
+	LD	BC,XFRMAX
+	CALL	BNKIN##
+	JP	DOFCN
+;
+T22:	LD	HL,(REGDE)		; only get DST and test ready are allowed,
+	LD	DE,DBUF			; and they do nothing
+	LD	BC,1
+	CALL	BNKIN##
+	LD	A,(DBUF)
+	CP	4
+	RET	NC
+	CP	2
+	RET	C
+	XOR	A
+	LD	(RETA),A
+	RET
+;
+T33:	CALL	DOFCN
+	JP	RECOUT
+;
+T41:	CALL	DMAIN
+	CALL	DOFCN
+	JP	RECOUT
+;
+;	Read. A program that reads several records at a time gets them from one
+;	call for each on a local disk, and from one call on the network (BNKREQ)
+;
+C20:	LD	HL,33
+	LD	(FCBLEN),HL
+READ:	CALL	SETFCB
+	CALL	LOCAL
+	JR	NZ,RWNET
+	LD	HL,(PDMA)
+	PUSH	HL
+	LD	HL,FBCR
+	CALL	SAVRRC##
+	LD	A,(PMSC)
+	INC	A
+	LD	B,A
+RD.LP:	PUSH	BC
+	CALL	DOFCN
+	POP	BC
+	LD	A,(RETA)
+	OR	A
+	JR	NZ,RW.END
+	PUSH	BC
+	CALL	RECOUT
+	CALL	NEXREC
+	POP	BC
+	DJNZ	RD.LP
+RW.END:	CALL	RESRRN##
+	POP	HL
+	LD	(PDMA),HL
+	CALL	RESDE
+	JP	FCBOUT
+RWNET:	CALL	FCBRUN
+	JP	FCBOUT
+;
+C21:	LD	HL,33
+	LD	(FCBLEN),HL
+WRITE:	CALL	SETFCB
+	CALL	LOCAL
+	JR	NZ,RWNET
+	LD	HL,(PDMA)
+	PUSH	HL
+	LD	HL,FBCR
+	CALL	SAVRRC##
+	LD	A,(PMSC)
+	INC	A
+	LD	B,A
+WR.LP:	PUSH	BC
+	CALL	DMAIN
+	CALL	DOFCN
+	POP	BC
+	LD	A,(RETA)
+	OR	A
+	JR	NZ,WR.END
+	CALL	NEXREC
+	DJNZ	WR.LP
+WR.END:	JR	RW.END
+;
+LOCAL:	LD	A,(FBUF)		; Z if the drive of the FCB is a local one
+	DEC	A			; or has none
+	JP	P,LO.DRV
+	LD	C,25
+	CALL	LCNTRY##
+LO.DRV:	AND	0FH
+	LD	C,A
+	LD	B,0
+	LD	HL,DSKAST##
+	ADD	HL,BC
+	ADD	HL,BC
+	ADD	HL,BC
+	LD	A,(HL)
+	INC	A
+	RET	Z
+	BIT	7,(HL)
+	RET
+;
+;	Lock and unlock records. If one can't be locked, free those before it
+;
+LOCK:	LD	A,(CURBNK)
+	OR	A
+	JR	Z,FCBFCN
+	CALL	SETFCB
+	LD	HL,FBCR
+	CALL	SAVRRC##
+	LD	A,(PMSC)
+	INC	A
+	LD	B,A
+LK.LP:	PUSH	BC
+	CALL	DOFCN
+	POP	BC
+	LD	A,(RETA)
+	OR	A
+	JR	NZ,LK.ERR
+	LD	HL,FBCR
+	CALL	INCRRC##
+	DJNZ	LK.LP
+	JR	LK.X
+LK.ERR:	LD	A,(REGC)
+	CP	42
+	JR	NZ,LK.X
+	LD	A,(PMSC)
+	INC	A
+	SUB	B
+	JR	Z,LK.X
+	CALL	RESRRN##
+	LD	HL,FBCR
+	CALL	SAVRRC##
+	LD	B,A
+	LD	A,(RETA)
+	LD	C,A
+	LD	A,43
+	LD	(REGC),A
+UL.LP:	PUSH	BC
+	CALL	DOFCN
+	POP	BC
+	LD	A,(RETA)
+	OR	A
+	JR	NZ,UL.X
+	LD	HL,FBCR
+	CALL	INCRRC##
+	DJNZ	UL.LP
+UL.X:	LD	A,C
+	LD	(RETA),A
+	LD	A,42
+	LD	(REGC),A
+LK.X:	CALL	RESRRN##
+	CALL	RESDE
+	JR	FCBOUT
+;
+;	FCBFCN: function with an FCB at DE. FCBCAL: the FCB is not copied back
+;
+FCBFCN:	CALL	FCBCAL
+	JR	FCBOUT
+FCBCAL:	CALL	SETFCB
+FCBRUN:	CALL	DOFCN
+RESDE:	LD	HL,(FCBADR)
+	LD	(REGDE),HL
+	RET
+;
+;	DOFCN: the function with the registers as they are now. Its results
+;	take their place.
+;
+DOFCN:	LD	HL,SAVREG
+	PUSH	HL
+	CALL	LODREG
+	LD	A,(CTFLAG)
+	OR	A
+	JP	NZ,LCNTRY##
+	JP	LTNTRY##
+;
+SETFCB:	LD	HL,(REGDE)
+	LD	(FCBADR),HL
+	LD	(XFRFCB),HL
+	CALL	FCBIN
+	LD	HL,FBUF
+	LD	(REGDE),HL
+	RET
+FCBIN:	LD	HL,(XFRFCB)
+	LD	DE,FBUF
+	LD	BC,(FCBLEN)
+	JP	BNKIN##
+FCBOUT:	LD	HL,FBUF
+	LD	DE,(XFRFCB)
+	LD	BC,(FCBLEN)
+	JP	BNKOUT##
+;
+DMAIN:	LD	HL,(PDMA)
+RECIN:	LD	DE,DBUF
+	LD	BC,128
+	JP	BNKIN##
+RECOUT:	LD	HL,DBUF
+	LD	DE,(PDMA)
+	LD	BC,128
+	JP	BNKOUT##
+;
+NEXREC:	LD	HL,(PDMA)		; keeps BC
+	LD	DE,128
+	ADD	HL,DE
+	LD	(PDMA),HL
+	LD	HL,FBCR
+	JP	INCRRC##
+;
+SAVREG:	LD	(RETA),A
+	LD	(REGC),BC
+	LD	(REGDE),DE
+	LD	(REGHL),HL
+	RET
+LODREG:	LD	HL,(REGHL)
+	LD	DE,(REGDE)
+	LD	BC,(REGC)
+	LD	A,(RETA)
+	RET
+;
+;------------------------------------------------------------------------------
+;  Called by the kernel
+;------------------------------------------------------------------------------
+;
+;	LCLLOD: body of T-function 15, load a program from a local disk
+;
+LCLLOD:	CALL	GETFA##
+	LD	DE,FBUF
+	PUSH	DE
+	LD	BC,12
+	LDIR
+	XOR	A
+	LD	(DE),A
+	POP	DE
+	LD	HL,6
+	ADD	HL,DE
+	SET	7,(HL)			; f6: open read-only
+	LD	HL,32
+	ADD	HL,DE
+	LD	(HL),0
+	LD	C,15
+	CALL	XCNTRY##
+	OR	A
+	JR	NZ,LL.X
+LL.LP:	CALL	CHKDMA
+	JR	C,LL.CLS
+	LD	DE,FBUF
+	LD	C,20
+	CALL	XCNTRY##
+	OR	A
+	JR	NZ,LL.EOF
+	CALL	MOVDMA
+	CALL	SETBDA
+	JR	LL.LP
+LL.EOF:	DEC	A
+	JR	Z,LL.CLS
+	LD	A,0FFH
+LL.CLS:	PUSH	AF
+	LD	DE,FBUF
+	LD	C,16
+	CALL	XCNTRY##
+	POP	AF
+LL.X:	LD	(IX+46),A
+	RET
+;
+;	CHKDMA: carry set and A = 1 if a record does not fit at the DMA address
+;
+CHKDMA:	CALL	GETBDA
+	EX	DE,HL
+	LD	HL,PTOP
+	LD	A,(CURBNK)
+	OR	A
+	LD	A,1
+	JR	NZ,CK.CMP
+	LD	HL,(MEMBAS##)
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	LD	BC,(MEMRES##)
+	SBC	HL,BC
+	RET	C
+CK.CMP:	SBC	HL,DE
+	RET
+;
+;	MOVDMA: move a record. A = 0: from DBUF to the program, else from it.
+;	DE = DMA address. Nothing to do if the program is in bank 0.
+;
+MOVDMA:	PUSH	AF
+	CALL	GETBDA
+	POP	AF
+	PUSH	HL			; next DMA address
+	CALL	TSTBNK
+	JR	Z,MV.X
+	OR	A
+	LD	BC,128
+	LD	HL,DBUF
+	JR	NZ,MV.IN
+	CALL	BNKOUT##
+	JR	MV.X
+MV.IN:	EX	DE,HL
+	CALL	BNKIN##
+MV.X:	POP	DE
+	RET
+;
+;	TSTBNK: Z unless this is the local user and its program is in the
+;	program's bank. Keeps A, BC, DE.
+;
+TSTBNK:	BIT	0,(IX+92)
+	RET	Z
+	LD	HL,CURBNK
+	INC	(HL)
+	DEC	(HL)
+	RET
+;
+;	SMBFCN: T-function 43, select memory bank
+;
+SMBFCN:	LD	A,(IX+49)
+	CP	0FFH
+	JR	Z,SM.GET
+	OR	A
+	JR	NZ,SM.SET
+	LD	A,(CURBNK)
+	OR	A
+	RET	Z
+	LD	HL,(MEMBAS##)
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	LD	DE,(MEMRES##)
+	SBC	HL,DE
+	JR	C,SM.ERR
+	LD	DE,(MEMBLL##)
+	SBC	HL,DE
+	JR	C,SM.ERR
+	XOR	A
+SM.SET:	LD	(CURBNK),A
+	RET
+SM.GET:	LD	A,(CURBNK)
+	JR	SM.X
+SM.ERR:	LD	A,0FFH
+SM.X:	JP	EXITA##
+;
+;	SETBDA: set the DMA address DE. GETBDA: get it in DE, and in HL the one
+;	of the next record.
+;
+SETBDA:	CALL	TSTBNK
+	JR	Z,SD.0
+	LD	(PDMA),DE
+	LD	HL,DBUF
+	JR	SD.SET
+SD.0:	EX	DE,HL
+SD.SET:	CALL	SETDMA##
+	LD	A,0FFH
+	RET
+GETBDA:	CALL	TSTBNK
+	LD	HL,(PDMA)
+	CALL	Z,GETDMA##
+	EX	DE,HL
+	LD	HL,128
+	ADD	HL,DE
+	RET
+;
+;	SETBMC, GETBMC: multi-sector count (C-function 44)
+;
+SETBMC:	LD	A,E
+	DEC	A
+	AND	7FH
+	LD	E,A
+	CALL	TSTBNK
+	JR	Z,SC.SET
+	LD	(PMSC),A
+	LD	E,0
+SC.SET:	LD	(IX+94),E
+	LD	A,0FFH
+	RET
+GETBMC:	CALL	TSTBNK
+	LD	A,(PMSC)
+	RET	NZ
+	LD	A,(IX+94)
+	RET
+;
+	END

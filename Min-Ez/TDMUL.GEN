@@ -1,0 +1,52 @@
+;=====================================================
+;   TURBODOS FOR MIN-EZ V1.1M: TDMUL.SYS
+;   TWO SESSIONS ON THE TWO SERIAL PORTS, NO NETWORK
+;=====================================================
+;
+; The modules of STDSINGL, but for several users: DSPCHR in place of DSPSGL, and
+; FLUSHR, FILLOK, FFOMGR and DRVLOK in place of SGLUSR
+LCLUSR		; Local user
+LCLMSG
+LCLTBL
+CMDINT		; Command interpreter
+AUTLOD		; Autoload
+AUTLOG		; Automatic log-on
+FLUSHR		; Buffer flush process
+OSNTRY		; Function calls
+FILMGR		; Files
+FILSUP
+FILCOM
+FILLOK		; File and record locks
+FFOMGR		; FIFOs
+DRVLOK		; Drive locks
+BUFMGR		; Disk buffers
+DSKMGR		; Disks
+DSKTBL
+NONFIL		; Non-file functions
+CPMSUP		; Seldom-used CP/M functions
+CONMGR		; Consoles
+CONTBL
+DOMGR		; DO files
+FANLED		; Line editor
+LSTMGR		; Printers
+LSTTBL
+COMMGR		; Comm channel
+RTCMGR		; Date and time
+DSPCHR		; Dispatcher for several processes
+MEMMGR		; Memory
+COMSUB		; Common subroutines
+SYSNIT		; Cold start
+; Min-eZ
+EZBKMGR		; Bank manager without common memory, in place of BNKMGR
+EZBNK2		; Bank driver for it, in place of EZBNK
+EZSES		; Two sessions, each with 63 KB for programs
+EZTSL		; Time slice between programs
+EZNITSES	; Min-eZ init
+EZRTC		; Timer 1 60 Hz + BCD RTC
+EZCON2		; Consoles on UART0 and UART1 (115200 8N1 RTS/CTS)
+EZDSKRAM	; RAM disk and parallel MRAM (driver A)
+EZDSKROM	; ROM disk (driver B)
+EZDSKSD		; microSD card (driver C)
+EZMEMDSK	; common routines for EZDSKRAM, EZDSKROM and EZDSKSD
+;
+;	*** END OF GEN FILE ***

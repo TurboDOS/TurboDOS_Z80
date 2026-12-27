@@ -51,6 +51,13 @@ The Min-eZ's own source files start with `EZ`, so that they are not confused wit
 | `EZCONTEL.MAC` | TCP/Telnet console driver for use with `EZCKTEMC` |
 | `TDSGL.GEN` / `.PAR` | Single user, banked, no network (`STDSINGL` + `BNKMGR`) |
 | `TDBPI.GEN` / `.PAR` | Banked, with network over `UART1` (`STDMASTR` + `BNKMGR` + `BNKREQ`) |
+| `TDMUL.GEN` / `.PAR` | Two sessions on the two serial ports, no network: see [Two sessions](#two-sessions) |
+| `EZBKMGR.MAC` | Bank manager without common memory, in place of `BNKMGR` (`TDMUL`) |
+| `EZBNK2.MAC` | Bank driver for `EZBKMGR`, in place of `EZBNK`: the way into and out of a program's bank, and copies between the banks |
+| `EZSES.MAC` | Two user sessions: swaps the state of the local user (`TDMUL`) |
+| `EZTSL.MAC` | Time slice: stops a program that calculates, so that the other session runs (`TDMUL`) |
+| `EZCON2.MAC` | Console driver for `UART0` and `UART1`, in place of `EZCON` (`TDMUL`) |
+| `EZNITSES.MAC` | Hardware init (`HDWNIT`) for `TDMUL` |
 | `TDLOAD.GEN` / `.PAR` | Loader (`STDLOADR`, the guide's `OSLOAD.COM`); its name avoids the `OSLOAD.COM` that comes with this CP/M |
 
 ## Building
@@ -72,6 +79,12 @@ M80 =EZBNK
 GEN TDSGL.SYS ;KE000;UF8D0
 GEN TDBPI.SYS ;KE000;UF8D0
 GEN TDLOAD.COM
+```
+
+For `TDMUL`, also assemble `EZBKMGR`, `EZBNK2`, `EZSES`, `EZTSL`, `EZCON2` and `EZNITSES`. It has no common memory, so `GEN` gets no `;K`:
+
+```text
+GEN TDMUL.SYS
 ```
 
 Earlier non-banked and banked configurations (`MINEZSGL`, `MINEZNET`, `MINEZBNK`) are in the Git history.
@@ -98,17 +111,53 @@ EMU=... TZ80=... TOOLSZ80=... Min-Ez/sim/run.sh
 
 It runs one driver at a time, not a TurboDOS system. It knows nothing of timing, the clock interrupt, bank switching, the network or electrical faults, so test a changed driver on the board too.
 
+`sim/sessions.sh` starts whole systems, `TDMUL` and `TDSGL`, with `TDLOAD` in a second simulator (`sim/board/`, in Rust, with the eZ80 emulator of the crate `ez80`):
+
+```sh
+EMU=... TZ80=... TOOLSZ80=... Min-Ez/sim/sessions.sh DIST COMDIR
+```
+
+| File | Purpose |
+| :--- | :--- |
+| `sim/board/` | The board: memory map with the on-chip RAM, interrupts, Timer 1, both UARTs (as TCP ports), the clock and the SD card |
+| `sim/board.py` | Runs it, makes the disks and reads them back |
+| `sim/TSTSES.MAC` | Test program: function calls with buffers at the end of the TPA, disk error and abort routines, locks, and a long calculation that checks all registers |
+| `sim/test_sessions.py` | The tests, listed at its top |
+
+It counts CPU cycles, but without wait states, and CP/M's BIOS is only a stand-in for the call that `TDLOAD` makes. The network, the serial flash and the real USB ports, card and clock chip are not in it.
+
 ## Starting from CP/M 2.2
 
 | Command | Loads |
 | :--- | :--- |
 | `TDLOAD` | `M:TDSGL.SYS` |
 | `TDLOAD M:TDBPI` | `M:TDBPI.SYS` |
+| `TDLOAD M:TDMUL` | `M:TDMUL.SYS`, two sessions |
 | `TDLOAD C:TDSGL` | `C:TDSGL.SYS`, from the SD card |
 
 The drive that the system is loaded from becomes the system disk, where TurboDOS looks for commands that are not on the current drive. To go back to CP/M, press RESET.
 
 The CP/M BIOS leaves the 8 KB internal GP SRAM mapped at `20,E000h–20,FFFFh`. `EZNITLDR` moves it away (`RAM_ADDR_U = 0FFh`, `RAM_CTL = 40h`), so the high part of the system reaches the external SRAM, from where `BNKINA` copies it.
+
+## Two sessions
+
+`TDMUL` serves two users: session 1 on `UART0`, session 2 on `UART1`, both 115,200 8N1 with RTS/CTS (`CONBRG` in `TDMUL.PAR`). These are the two serial ports of the board's USB connector. `UART1` is then not free for `tdfsd`, so there is no network. Stop `tdfsd` on the Pi before you start `TDMUL`: if it still has the port open, its frames arrive in session 2 as typed input (`~`, `^@`) and parts of the output are missing. Tested on the board on 27 December 2026: MBASIC in an endless loop in one session and various programs in the other, without a visible slowdown.
+
+| Address (2 MB) | Contents |
+| :--- | :--- |
+| `20,0000h–20,FFFFh` | TurboDOS, with its disk buffers |
+| `3E,0000h–3E,FFFFh` | programs of session 2 |
+| `3F,0000h–3F,FFFFh` | programs of session 1 |
+
+- **63 KB for programs** (`0100h–FE05h`), 61 KB in `TDSGL`. The rest of the bank holds the jumps to bank 0 and the BIOS branch table.
+- **Nothing is common to the banks**, and the on-chip RAM is not used. `BNKMGR` needs common memory for its buffers and for the stack while the bank changes. `EZBKMGR` has nothing on a stack at that moment, as in the `BNKFCN` of M. J. Winter's bank manager `BMXBMG`, and copies with 24-bit addresses. The code that changes the bank is in bank 0 only.
+- **Both sessions run at the same time**, also while one calculates. Files opened by one are locked for the other as in any TurboDOS network.
+- `EZSES` keeps one copy of the state of the local user for each session, and swaps it before a session's process runs. That includes the file names and the command tail in bank 0's base page.
+- **The RAM disk `A:` ends 128 KB before the end of the RAM** (`RAMBKS = 2`), 64 KB earlier than in the other systems. If a file made under CP/M or `TDSGL` uses that part, `A:` is not ready.
+- `BANK 0` is refused, because both sessions would share it. So programs that need it for physical disk access, such as `FORMAT` and `VERIFY`, do not work here: use `TDSGL` or CP/M.
+- A program with interrupts off, or in ADL mode, is not stopped by the time slice.
+- The disk error routine of a program (T-function 7) must not call TurboDOS, as the *Programmer's Guide* says. It has a small stack of its own.
+- Without a terminal program on its port, a session waits at its next output. The other one goes on.
 
 ## Drives
 
@@ -180,8 +229,9 @@ tty = /dev/serial/by-id/usb-Silicon_Labs_Min-eZ-USB_CP2105_Bridge_Controller_Min
 The drivers follow the *Z80 Implementor's Guide*: entry points, register use, semaphores, and one-time code and data in `?INIT?`, which TurboDOS gives back after the start. The board forces these differences:
 
 - **Interrupt vectors are outside bank 0**, at `21,0600h`, not in `?PAGE?`. The eZ80F91 needs them on a 512-byte boundary; `?PAGE?` guarantees 256. This also saves bank 0 space.
-- **The clock interrupt does not end in `ISRXIT#`** and uses its own stack. In mixed memory mode the CPU saves the interrupted state on the ADL stack, which only `RETI.L` can restore, and `ISRXIT#` ends in a Z80 `RETI`. So there is no time slice from the clock: other processes run when the current one calls TurboDOS.
+- **The clock interrupt does not end in `ISRXIT#`** and uses its own stack. In mixed memory mode the CPU saves the interrupted state on the ADL stack, which only `RETI.L` can restore, and `ISRXIT#` ends in a Z80 `RETI`. So there is no time slice from the clock: other processes run when the current one calls TurboDOS. `TDMUL` has one: `EZTSL` changes the address that the interrupt returns to.
 - **Part of `SELBNK` is in bank 0**, not in `?BANK?`: `MBASE` can only be changed by code that runs in ADL mode, which has a fixed 24-bit address.
+- **`EZBKMGR` and `EZBNK2` have no `SELBNK` and no `?BANK?` segment** (`TDMUL`). The guide's bank driver needs common memory; these do without.
 - **The console's receive interrupt does not use `INTSTK#`, `SIGNAL#` or `RETI`.** It runs in ADL mode on the ADL stack and only fills a buffer. A process that waits for input waits with `WAIT#`, and a poll routine signals the semaphore.
 - **`HDWNIT` of the loader calls CP/M's BIOS** once, for the size of the RAM disk.
 - **Waits of up to 20 microseconds**, for one byte to the SD card, are loops. Longer ones use `DELAY#`.
