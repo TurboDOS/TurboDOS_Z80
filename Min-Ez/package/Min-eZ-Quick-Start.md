@@ -122,7 +122,7 @@ TE is a small full-screen editor for ANSI terminals with 24 lines of 80 characte
 
 - If your Backspace key deletes the character on the right, use TEDEL instead of TE.
 - TE takes texts of up to 1,500 lines of 79 characters. All .GEN, .PAR and .DO files fit, and most Min-eZ drivers. Many operating system sources have longer lines, and TE refuses to open them: edit those on your PC.
-- TE changes each tab to one space. GEN and M80 accept that, but the columns no longer line up.
+- TE changes each tab to one space, and says so when it opens the file: press ESC. GEN and M80 accept that, but the columns no longer line up.
 - When it saves, TE keeps the old text as TE.BKP.
 
 TE is by Miguel Garcia (FloppySoftware) and is free software under the GNU General Public License: see COPYING.TXT and TE.TXT in the folder EDITOR. TE.COM and TEDEL.COM are the author's version 1.73 with the settings in TE.CF and TEDEL.CF.

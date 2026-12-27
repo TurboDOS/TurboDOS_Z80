@@ -13,8 +13,8 @@ AUTUSR = 080		; Autologon privileged user 0
 ;
 ;	Letters as in CP/M 3. Drivers: A = AGDSKSD, B = AGDSKRAM
 DSKAST = 0FF,(0000),0FF,(0000)	; A:, B: kept free, as in CP/M 3
-DSKAST+06 = 02,DSKDRA,03,DSKDRA,04,DSKDRA,05,DSKDRA ; C:-F: = cpmc.dsk to cpmf.dsk
-DSKAST+12 = 06,DSKDRA,07,DSKDRA,08,DSKDRA,09,DSKDRA ; G:-J: = cpmg.dsk to cpmj.dsk
+DSKAST+06 = 02,DSKDRA,03,DSKDRA,04,DSKDRA,05,DSKDRA ; C:-F: cpmc.dsk-cpmf.dsk
+DSKAST+12 = 06,DSKDRA,07,DSKDRA,08,DSKDRA,09,DSKDRA ; G:-J: cpmg.dsk-cpmj.dsk
 DSKAST+1E = 0FF,(0000),0FF,(0000)	; no K:, L:
 DSKAST+24 = 00,DSKDRB	; M: RAM disk
 DSKAST+27 = 0FF,(0000),0FF,(0000),0FF,(0000)	; no N:, O:, P:

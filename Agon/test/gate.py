@@ -31,11 +31,14 @@ AGON_EMU agon-cli-emulator of fab-agon-emulator with test/emulator.patch,
 TDFSD    the tdfsd program (net, eth, ethbad, attach, ses, both, enctest)
 TDATTACH scripts/tdattach of TurboDOS/tdfsd (attach, both)
 
+pkg      the package of package/mkpackage.py, if PACKAGE is its folder: starts it,
+         assembles a driver, links, installs, compares, and opens a file in TE
+
 All run at the same time. Prints a line per check; exits with 1 if one
 fails, and keeps the console logs in the folder that it names.
 """
 import concurrent.futures as cf
-import glob, importlib.machinery, os, random, re, signal, socket, subprocess, sys, tempfile, threading, time
+import glob, importlib.machinery, os, random, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cpmimg
 
@@ -673,6 +676,48 @@ def enctest(check, tmp):
             s.kill()
 
 
+def pkg(check, tmp):
+    sys.path.insert(0, f'{os.path.dirname(os.path.abspath(__file__))}/../../package')
+    import cpmdisk
+    top = os.environ['PACKAGE']
+    shutil.copytree(f'{top}/sdcard/tdos', f'{tmp}/sd/td')
+    disk = f'{tmp}/sd/td/cpmc.dsk'
+    built = {u: cpmdisk.read('agon', disk, u) for u in (0, 4)}
+    a = Agon(f'{tmp}/sd', f'{tmp}/console.log')
+    try:
+        check('boots', 'TurboDOS 1.44' in a.start('tdos'))
+        check('commands work in user area 4', 'AGSGL' in a.cmd('4:') + a.cmd('dir agsgl.*'))
+        for f in ('agcon.rel', 'agload.com', 'agsgl.sys'):
+            a.cmd(f'delete {f} ;n')
+        check('built files deleted', 'AGLOAD   COM' not in a.cmd('dir agload.*').upper().replace('.', ' '))
+        a.cmd('m80 =agcon', 120)
+        a.buf = b''
+        a.send('do remake')
+        a.wait(rb'(?s)GEN AGSGL.*Writing output file.*' + PROMPT, 300)
+        a.buf = b''
+        a.send('do install c')
+        a.wait(rb'(?s)COPY AGSGL.SYS 0C: ;N.*' + PROMPT, 60)
+    finally:
+        a.stop()
+    for f in ('AGCON.REL', 'AGLOAD.COM', 'AGSGL.SYS'):
+        check(f'{f} built on the Agon is the same', cpmdisk.read('agon', disk, 4)[f] == built[4][f])
+    now = cpmdisk.read('agon', disk, 0)
+    check('installed, old system kept', now['AGSGL.SYS'] == now['AGSGLOLD.SYS'] == built[0]['AGSGL.SYS'])
+    a = Agon(f'{tmp}/sd', f'{tmp}/console2.log')
+    try:
+        check('the old system starts', 'TurboDOS 1.44' in a.start('tdos c:agsglold'))
+        a.buf = b''
+        a.cmd('4:')
+        a.buf = b''
+        a.send('te agsgl.par')
+        a.wait(rb'Tabs changed to spaces', 20)
+        a.buf = b''
+        a.send('\x1c\x1b')                      # ESC, with no RETURN after it
+        check('TE opens a file', 'AGSGL.SYS: AGONLIGHT2' in a.wait(rb'AGSGL.SYS: AGONLIGHT2', 20))
+    finally:
+        a.stop()
+
+
 def run(name):
     tmp = tempfile.mkdtemp(prefix=f'agon-{name}-')
     lines, good = [], [True]
@@ -689,4 +734,4 @@ def run(name):
 
 
 with cf.ThreadPoolExecutor(8) as ex:
-    sys.exit(0 if all(list(ex.map(run, which or ['sgl', 'net', 'card', 'eth', 'ethbad', 'noeth', 'attach', 'ses', 'both', 'enctest']))) else 1)
+    sys.exit(0 if all(list(ex.map(run, which or ['sgl', 'net', 'card', 'eth', 'ethbad', 'noeth', 'attach', 'ses', 'both', 'enctest'] + ['pkg'] * ('PACKAGE' in os.environ)))) else 1)

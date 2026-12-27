@@ -22,8 +22,8 @@ ETHMAC = 02,00,54,44,28,60 ; our Ethernet address; a second Agon needs another
 ;	Letters as in CP/M 3. Drivers: A = AGDSKSD, B = AGDSKRAM
 ;	tdfsd gets letters that CP/M 3 has no disk for
 DSKAST = 0FF,(0000),0FF,(0000)	; A:, B: kept free, as in CP/M 3
-DSKAST+06 = 02,DSKDRA,03,DSKDRA,04,DSKDRA,05,DSKDRA ; C:-F: = cpmc.dsk to cpmf.dsk
-DSKAST+12 = 06,DSKDRA,07,DSKDRA,08,DSKDRA,09,DSKDRA ; G:-J: = cpmg.dsk to cpmj.dsk
+DSKAST+06 = 02,DSKDRA,03,DSKDRA,04,DSKDRA,05,DSKDRA ; C:-F: cpmc.dsk-cpmf.dsk
+DSKAST+12 = 06,DSKDRA,07,DSKDRA,08,DSKDRA,09,DSKDRA ; G:-J: cpmg.dsk-cpmj.dsk
 DSKAST+1E = 80,(0101),81,(0101)	; K:, L: = A:, B: of 0101h
 DSKAST+24 = 00,DSKDRB	; M: RAM disk
 DSKAST+27 = 82,(0101)	; N: = C: of 0101h

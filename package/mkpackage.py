@@ -11,6 +11,7 @@ EMU       the emu2 emulator (TurboDOS/emu2-cpm86-TurboDOS)
 TZ80      TZ80.CMD, the Z80 emulator of 8086 TurboDOS
 TE, MESCC clones of github.com/MiguelVis/te and github.com/MiguelVis/mescc, for the
           editor and its source; needed if board.ini has the folder EDITOR
+EZ80ASM   the assembler ez80asm (AgonPlatform/agon-ez80asm), if board.ini has [ez80asm]
 DOCTOOLS  folder with build_pdfs.py of the TurboDOS manuals, for the PDF and Word
           files of the guide (needs pandoc and weasyprint); without it only the
           Markdown file goes in
@@ -24,6 +25,7 @@ EMU = os.environ.get('EMU', os.path.expanduser('~/src/emu2-cpm86/emu2'))
 TZ80 = os.environ.get('TZ80', os.path.expanduser('~/src/turbodos86/TZ80.CMD'))
 TE = os.environ.get('TE', os.path.expanduser('~/src/te'))
 MESCC = os.environ.get('MESCC', os.path.expanduser('~/src/mescc'))
+EZ80ASM = os.environ.get('EZ80ASM', 'ez80asm')
 TOOLS = ('M80', 'GEN', 'PACKAGE')
 
 
@@ -137,6 +139,16 @@ def release_commands(folder):
                 open(f'{folder}/{n}', 'wb').write(d)
 
 
+def check_lines(top, users):
+    """TE refuses lines of 80 characters and more."""
+    for n in users:
+        for f in sorted(os.listdir(f'{top}/{n}')):
+            if f.endswith(('.GEN', '.PAR', '.DO')):
+                for i, line in enumerate(open(f'{top}/{n}/{f}', encoding='latin1'), 1):
+                    if len(line.rstrip('\n')) > 79:
+                        sys.exit(f'{n}/{f}, line {i}: longer than 79 characters, TE can\'t open the file')
+
+
 def editor(folder, run):
     """The editor TE (GNU GPL): source, license and the program with our settings.
 
@@ -170,6 +182,16 @@ def editor(folder, run):
             if b'TurboDOS, ANSI' not in open(f'{t}/{n}.COM', 'rb').read():
                 sys.exit(f'{log}\nTECF did not change {n}.COM')
             shutil.copy(f'{t}/{n}.COM', run)
+
+
+def beside_card(ini, top, folder):
+    """Files that go on the card beside the disk image, which TurboDOS can't make or reach."""
+    for source, name in (ini['ez80asm'].items() if 'ez80asm' in ini else ()):
+        r = subprocess.run([EZ80ASM, f'{top}/{source}', f'{folder}/{name}'], capture_output=True, text=True)
+        if r.returncode or not os.path.isfile(f'{folder}/{name}'):
+            sys.exit(f'{r.stdout}{r.stderr}\nfailed: {EZ80ASM} {source}')
+    for source, name in (ini['beside'].items() if 'beside' in ini else ()):
+        shutil.copy(f'{top}/{source}', f'{folder}/{name}')
 
 
 def guide(src, out, name):
@@ -237,13 +259,16 @@ def main():
         for f in files.split():
             shutil.copy(f'{top}/{n}/{f}', f'{top}/RUN/')
     if 'EDITOR' in users:
+        check_lines(top, users)
         editor(f'{top}/EDITOR', f'{top}/RUN/')
     text(f'{board}/package/{p["readme"]}', f'{top}/README.TXT')
     shutil.copy(f'{top}/README.TXT', f'{top}/RUN/')
     guide(f'{board}/package/{p["guide"]}.md', top, p['guide'])
     if 'card' in p:
+        os.makedirs(os.path.dirname(f'{top}/{p["card"]}'), exist_ok=True)
+        beside_card(ini, top, os.path.dirname(f'{top}/{p["card"]}'))
         cpmdisk.make(p['card_format'], f'{top}/{p["card"]}', [f'{u}={top}/{n}' for n, u in users.items()],
-                     ini['commands']['visible'].split())
+                     ini['commands'].get('visible', '').split())
     with zipfile.ZipFile(f'{top}.zip', 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for folder, _, files in sorted(os.walk(top)):
             for f in sorted(files):

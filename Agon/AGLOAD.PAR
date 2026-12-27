@@ -13,9 +13,10 @@ LOADFN = 03,"AGSGL   ","SYS"	; Default file: C:AGSGL.SYS
 MEMTOP = (0000)		; No memory test
 ;
 DSKAST = 0FF,(0000),0FF,(0000)	; A:, B: kept free, as in CP/M 3
-DSKAST+06 = 02,DSKDRA,03,DSKDRA,04,DSKDRA,05,DSKDRA ; C:-F: = cpmc.dsk to cpmf.dsk
-DSKAST+12 = 06,DSKDRA,07,DSKDRA,08,DSKDRA,09,DSKDRA ; G:-J: = cpmg.dsk to cpmj.dsk
-DSKAST+1E = 0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000) ; K:-P:
+DSKAST+06 = 02,DSKDRA,03,DSKDRA,04,DSKDRA,05,DSKDRA ; C:-F: cpmc.dsk-cpmf.dsk
+DSKAST+12 = 06,DSKDRA,07,DSKDRA,08,DSKDRA,09,DSKDRA ; G:-J: cpmg.dsk-cpmj.dsk
+;	K: to P: none
+DSKAST+1E = 0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000),0FF,(0000)
 ;
 NMBUFS = 2
 BUFSIZ = 2		; 512-byte buffer (not smaller: sectors of AGDSKSD)

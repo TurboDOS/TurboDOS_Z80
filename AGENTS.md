@@ -179,8 +179,8 @@ disagree, tell John before you pick one.
 | `cmds/` | DATE and DIR sources, `cmds/build.sh OUTDIR` |
 | `Min-Ez/` | Min-eZ drivers (`.MAC`, CRLF), `.GEN`/`.PAR` for TDSGL, TDBPI and the loader TDLOAD; its README has the memory map, the drives and the differences from the guide |
 | `Agon/` | AgonLight2 (eZ80F92, MOS) drivers (`.MAC`, CRLF), `.GEN`/`.PAR` for AGSGL, AGNET (serial), AGETH (Ethernet; AGATT is the same with ATTACH), AGMUL (AGETH with two sessions), AGALL (AGMUL with ATTACH) and the loader AGLOAD, `build.sh`, `test/gate.py`; see its README |
-| `package/` | `mkpackage.py BOARD OUTDIR` makes the standalone zip of a board (settings in `BOARD/package/`), `simtest.py` rebuilds it under TurboDOS in SIMH and compares; see its README |
-| `images/` | the bootable 1.44 SIMH release image and the Min-eZ package (zips) |
+| `package/` | `mkpackage.py BOARD OUTDIR` makes the standalone zip of a board (settings in `BOARD/package/`), `simtest.py` rebuilds it under TurboDOS in SIMH and compares; see its README and the skill `turbodos-package` |
+| `images/` | the bootable 1.44 SIMH release image and the packages of the Min-eZ and the AgonLight2 (zips) |
 
 ## Build and test
 
@@ -202,8 +202,9 @@ driver, then `GEN TDSGL.SYS ;KE000;UF8D0`, `GEN TDBPI.SYS ;KE000;UF8D0`,
 simulator, `Min-Ez/sim/run.sh` (it needs `L80.COM` too), then test on John's
 board, which hangs off a Raspberry Pi. It also tests the line editor `FANLED`.
 
-Min-eZ package: after a change to a module, a Min-eZ driver, `.GEN` or `.PAR`,
-`package/mkpackage.py Min-Ez OUTDIR` and `package/simtest.py` (package/README.md).
+Packages: after a change to a module, or to a driver, `.GEN` or `.PAR` of the
+Min-eZ or the AgonLight2, `package/mkpackage.py BOARD OUTDIR` and
+`package/simtest.py` (package/README.md).
 
 AgonLight2 systems: `Agon/build.sh DIST OUTDIR`, then `Agon/test/gate.py` in the
 Agon emulator (Agon/README.md "Testing"), then John's board.

@@ -7,6 +7,7 @@
 
 FORMAT  cpm52  one 8 MB partition of type 52H: C: of the Min-eZ
         hd1k   the first 8 MB slice of a partition of type 2EH (RomWBW)
+        agon   a disk image of the Agon CP/M ports, such as cpmc.dsk: no partition
 
 A .COM file in user 0 gets the global attribute, so that every user area can run
 it, unless --visible names it: CP/M 2.2's DIR hides files with this attribute.
@@ -16,7 +17,8 @@ import os, struct, sys, tempfile
 
 SIZE, PART = 8 << 20, 2048      # bytes of a disk, first sector of the partition
 # partition type, block size, blocks, directory entries, reserved bytes
-FORMATS = {'cpm52': (0x52, 8192, 1024, 768, 0), 'hd1k': (0x2E, 4096, 2044, 1024, 16384)}
+FORMATS = {'cpm52': (0x52, 8192, 1024, 768, 0), 'hd1k': (0x2E, 4096, 2044, 1024, 16384),
+           'agon': (None, 8192, 1024, 2048, 0)}
 
 
 def fcb(name):
@@ -55,9 +57,10 @@ def make(form, out, areas, visible=()):
                 struct.pack_into('<B11sBBBB8H', disk, res + slot * 32, int(user), bytes(fn), ex & 31, 0,
                                  ex >> 5, recs - max(0, recs - 1) // 128 * 128, *(ptr + [0] * (8 - len(ptr))))
                 slot += 1
-    img = bytearray(PART * 512)
-    img[446:462] = struct.pack('<BBBBBBBBII', 0, 0xFE, 0xFF, 0xFF, kind, 0xFE, 0xFF, 0xFF, PART, SIZE // 512)
-    img[510:512] = b'\x55\xaa'
+    img = bytearray(PART * 512 if kind else 0)
+    if kind:
+        img[446:462] = struct.pack('<BBBBBBBBII', 0, 0xFE, 0xFF, 0xFF, kind, 0xFE, 0xFF, 0xFF, PART, SIZE // 512)
+        img[510:512] = b'\x55\xaa'
     open(out, 'wb').write(img + disk)
     for area in areas:
         user, _, folder = area.partition('=')
@@ -74,6 +77,8 @@ def entries(form, image, number=0):
     with open(image, 'rb') as f:
         mbr = f.read(512)
         start = [struct.unpack_from('<I', mbr, 454 + 16 * i)[0] for i in range(4) if mbr[450 + 16 * i] == kind]
+        if kind is None:
+            start = [0]
         if not start:
             sys.exit(f'{image}: no partition of type {kind:02X}H')
         f.seek(start[0] * 512 + number * SIZE + res)

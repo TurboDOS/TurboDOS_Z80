@@ -8,12 +8,14 @@ the same files.
 | Board | Settings | Zip |
 |---|---|---|
 | Min-eZ V1.1M | `Min-Ez/package/` | `images/turbodos-1.44-minez.zip` |
+| AgonLight2 | `Agon/package/` | `images/turbodos-1.44-agonlight2.zip` |
 
 ## Making a package
 
 ```sh
 export EMU=.../emu2 TZ80=.../TZ80.CMD      # the emulators, as for build/build-dist.sh
 export TE=.../te MESCC=.../mescc           # clones of github.com/MiguelVis/te and .../mescc
+export EZ80ASM=.../ez80asm                 # for the AgonLight2
 export DOCTOOLS=.../tools                  # build_pdfs.py of the manuals, for PDF and Word
 package/mkpackage.py Min-Ez OUTDIR         # OUTDIR must be new
 package/simtest.py Min-Ez OUTDIR/turbodos-1.44-minez .../altairz80
@@ -23,16 +25,20 @@ package/simtest.py Min-Ez OUTDIR/turbodos-1.44-minez .../altairz80
 the release disk, so the programs in the zip are what the DO files make. It
 stops at the first error. `simtest.py` rebuilds the package under a running
 TurboDOS in SIMH and compares every file. It tests the sources, the DO files and
-the tools, not the drivers: those need the board, or its simulator.
+the tools, not the drivers: those need the board, or its simulator. For the
+AgonLight2, `PACKAGE=OUTDIR/turbodos-1.44-agonlight2 Agon/test/gate.py ... pkg`
+starts the package in the Agon emulator, and assembles, links and installs there.
 
 | File | What it is |
 |---|---|
 | `mkpackage.py` | makes the package |
-| `cpmdisk.py` | makes, lists and reads card images (`cpm52`: a CP/M partition of type 52H; `hd1k`: RomWBW) |
+| `cpmdisk.py` | makes, lists and reads card images (`cpm52`: a CP/M partition of type 52H; `hd1k`: RomWBW; `agon`: a disk image of the Agon) |
 | `simtest.py` | rebuilds a package under TurboDOS and compares |
 | `TE.CF` | our settings of the editor TE |
 
 ## Adding a board
+
+The skill `turbodos-package` (`.claude/skills/`) has the steps for an agent.
 
 Make `BOARD/package/` with:
 
@@ -50,7 +56,7 @@ an entry in `cpmdisk.py`.
 
 The `.GEN` and `.PAR` files are CR LF; `mkpackage.py` converts the others for the
 package. Keep their lines, and those of the `.DO` files, under 80 characters: TE
-refuses longer ones.
+refuses longer ones, and `mkpackage.py` stops at them.
 
 ## The editor
 
@@ -59,5 +65,5 @@ GNU General Public License. The package has its source and license, and the
 headers of the MESCC library that it needs. `TE.COM` is the author's
 `TE_ANSI.COM` with the settings of `TE.CF`; `TEDEL.COM` is for terminals whose
 Backspace key sends DEL. The source, compiled with MESCC and optimized with
-CCOPT, gives the author's `TE_ANSI.COM` byte for byte (checked with 1.73). To put another editor in, change `editor()` in
-`mkpackage.py`.
+CCOPT, gives the author's `TE_ANSI.COM` byte for byte (checked with 1.73). To
+put another editor in, change `editor()` in `mkpackage.py`.
