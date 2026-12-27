@@ -353,6 +353,8 @@ def attach(port):
     john.logon()
     functions(john)
     assert 'DOWN' in john.run('DIR H:')
+    # the Backspace key of a Linux terminal
+    assert 'DOWN' in john.run('DIX\x7fR H:')
     # answers while the terminal of the board calculates
     b.t[0].send('TSTSES C\r')
     b.t[0].wait(rb'running')
