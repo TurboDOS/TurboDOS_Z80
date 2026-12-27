@@ -18,13 +18,16 @@
 ;	other session can run in between, so these bytes are swapped too (AGSES
 ;	does not do this).
 ;
-;	Session n has entry n of CONAST. Its programs run in the 64 KB of RAM
-;	below those of session n-1; session 1 has the last 64 KB. RAMBKS (EZDSKRAM)
-;	keeps the RAM disk out of them: set it to the number of sessions.
+;	Session n has entry n of CONAST. Session 1 has the bank that PRGBNK has at
+;	the start, and each other one the bank SESSTP * 64 KB below the one before.
+;	On the Min-eZ these are the last 64 KB of the RAM and those below them.
+;	RAMBKS (EZDSKRAM) keeps the RAM disk out of them: set it to the number of
+;	sessions. On the AgonLight2 SESSTP is 2, because bank 0 lies between them.
 ;	Only bank 1 can be used for programs: MEMBLL in the .PAR file makes BANK 0
 ;	fail, because all sessions would share it.
 ;
-;	.GEN: with STDMASTR's modules, EZBKMGR, EZBNK2 and EZTSL.
+;	.GEN: with STDMASTR's modules, EZBKMGR, EZBNK2 and EZTSL. On the AgonLight2
+;	AGBNK2 and AGTSL2 in place of the last two.
 ;
 	.Z80
 ;
@@ -44,6 +47,7 @@ SESTAB:	DW	0,0
 	DB	0			; SESNIT fills in the banks
 	DW	0,0
 	DB	0
+SESSTP::DB	1			; patch point: distance of the banks, in 64 KB
 SESCUR:	DW	SESTAB			; entry whose state is in place
 LASTTK:	DB	0			; TICCNT at the last SETDRF or SESSWP
 ;
@@ -246,10 +250,12 @@ SN.ARE:	PUSH	AF
 ;
 	LD	HL,SESTAB+SEBANK	; banks
 	LD	DE,SELEN
+	LD	A,(SESSTP)
+	LD	C,A
 	LD	A,(PRGBNK##)
 	LD	B,NSES
 SN.BNK:	LD	(HL),A
-	DEC	A
+	SUB	C
 	ADD	HL,DE
 	DJNZ	SN.BNK
 ;

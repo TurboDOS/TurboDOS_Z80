@@ -35,9 +35,17 @@
 ;	system with one session. With more, refuse it with MEMBLL: see EZSES.
 ;
 ;	.GEN: with EZBNK2 in place of EZBNK, and without BNKMGR. No ;K option.
+;	Nothing here depends on the board: the AgonLight2 uses this module too,
+;	with AGBNK2.
 ;
 	.Z80
-	INCLUDE	MINEZ.INC
+;
+;	GATE addr16 -- JP.LIL to bank 0. XFRBNK stores the upper byte of bank 0.
+GATE	MACRO	ADDR16
+	DB	5BH,0C3H
+	DW	ADDR16
+	DB	0
+	ENDM
 ;
 	NAME	('EZBKMG')
 ;
@@ -100,9 +108,9 @@ ZERO:	DW	0
 PBIMG:
 	.PHASE	PTOP
 	JP	PBCF
-PBCF:	JP_LIL	GATEC##			; to BKCENT
-PBTF:	JP_LIL	GATET##			; to BKTENT
-PBERR:	JP_LIL	GATEE##			; to BKEENT
+PBCF:	GATE	GATEC##			; to BKCENT
+PBTF:	GATE	GATET##			; to BKTENT
+PBERR:	GATE	GATEE##			; to BKEENT
 PBRET:	RET				; end of a function
 PBDPB:	DS	15			; disk parameter block for C-function 31
 PBTRK:	DW	0
@@ -271,6 +279,10 @@ XFRBNK:	LD	A,(CURBNK)
 	LD	DE,50H
 	LD	BC,3
 	CALL	BNKOUT##
+	DB	0EDH,6EH		; LD A,MB: bank 0
+	LD	(PBIMG+PBCF-PTOP+4),A
+	LD	(PBIMG+PBTF-PTOP+4),A
+	LD	(PBIMG+PBERR-PTOP+4),A
 	LD	HL,PBIMG
 	LD	DE,PTOP
 	LD	BC,PBLEN
