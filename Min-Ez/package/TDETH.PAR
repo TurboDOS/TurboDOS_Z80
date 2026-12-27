@@ -1,0 +1,45 @@
+;==========================================================================
+;	TDETH.SYS: EXAMPLE, MIN-EZ BANKED + NETWORK OVER ETHERNET
+;	IT LINKS, BUT IT HAS NEVER RUN ON A BOARD
+;==========================================================================
+;
+; Build: GEN TDETH.SYS ;KE000;UF8D0
+;
+SRHDRV = 0FF		; Search system disk (the one it was loaded from) for commands
+LDCOLD = 0		; Disable cold-start autoload
+LDWARM = 0		; Disable warm-start autoload
+ATNCHR = 01E		; Attention = ^^ (CTRL-SHIFT-6)
+CLPCHR = 03E		; Command prompt = ">"
+AUTUSR = 080		; Autologon privileged user 0
+;
+;	Ethernet. Numbers are hexadecimal: 0C0,0A8,000,029 is 192.168.0.41.
+;	Give every board its own MAC address (it is on the board's label) and
+;	its own IP address.
+MYMAC  = 002,006,00A,00E,000,001	; this board's MAC address
+MYIP   = 0C0,0A8,000,029	; this board, 192.168.0.41
+SUBMSK = 0FF,0FF,0FF,000	; 255.255.255.0
+GWIP   = 0C0,0A8,000,001	; router, 192.168.0.1
+PEERIP = 0C0,0A8,000,016	; Linux computer with tdfsd, 192.168.0.22
+PEERPT = (1B63)		; its UDP port, 7011
+MYPORT = (1B64)		; our UDP port, 7012
+;
+;	Network: 1 circuit, one tdfsd with node 0101h
+NMBCKT = 1
+CKTAST = (0129),CKTDRA	; our node; tdfsd gives us another one at the start
+DEFDID = (0101)		; Default master: tdfsd (node 0101h)
+;
+;	A:, B:, C:, M: as in CP/M. Drivers: A = EZDSKRAM, B = EZDSKROM, C = EZDSKSD
+DSKAST = 00,DSKDRA,00,DSKDRB,00,DSKDRC	; A: RAM disk, B: ROM disk, C: SD card
+DSKAST+09 = 80,(0101),81,(0101),82,(0101),83,(0101) ; D:-G: = A:-D: of 0101h
+DSKAST+15 = 0FF,(0000),0FF,(0000) ; no H:, I:
+DSKAST+1B = 01,DSKDRC,02,DSKDRC,03,DSKDRC ; J:-L: SD card, hd1k slices 0-2
+DSKAST+24 = 01,DSKDRA,04,DSKDRC	; M: parallel MRAM; N: = SD card, hd1k slice 3
+DSKAST+2A = 0FF,(0000),0FF,(0000)	; no O:, P:
+ROVECT = (0002)		; Read-only drives (bit 0 = A:): B:
+;
+MEMRES = (0100)		; 256 B safety margin
+NMBUFS = 2		; 2 local disk buffers
+BUFSIZ = 2		; 512-byte buffer (not smaller: SD card sectors)
+NMBMBS = 4		; 4 message buffers for tdfsd
+;
+;	*** END OF PAR FILE ***

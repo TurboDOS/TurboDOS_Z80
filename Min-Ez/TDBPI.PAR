@@ -22,10 +22,10 @@ FWDTBL = 01,03,0FF	; Circuit 1 is reached over circuit 3
 DSKAST = 00,DSKDRA,00,DSKDRB,00,DSKDRC	; A: RAM disk, B: ROM disk, C: SD card
 DSKAST+09 = 80,(0101),81,(0101),82,(0101),83,(0101) ; D:-G: = A:-D: of 0101h
 DSKAST+15 = 80,(0102),81,(0102)	; H:, I: = A:, B: of 0102h
-DSKAST+1B = 01,DSKDRC,02,DSKDRC,03,DSKDRC ; J:, K:, L: = SD card, hd1k slices 0-2
+DSKAST+1B = 01,DSKDRC,02,DSKDRC,03,DSKDRC ; J:-L: SD card, hd1k slices 0-2
 DSKAST+24 = 01,DSKDRA,04,DSKDRC	; M: parallel MRAM; N: = SD card, hd1k slice 3
 DSKAST+2A = 0FF,(0000),0FF,(0000)	; no O:, P: (serial flash, see README)
-;DSKAST+2A = 01,DSKDRD,00,DSKDRD	; O:, P: serial flash, with EZDSKSF as driver D
+;DSKAST+2A = 01,DSKDRD,00,DSKDRD	; O:, P: flash, EZDSKSF as driver D
 ROVECT = (0002)		; Read-only drives (bit 0 = A:): B:
 ;
 MEMRES = (0100)		; 256 B safety margin

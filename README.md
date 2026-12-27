@@ -26,6 +26,18 @@ on a real board. The zip has a ROM with
 [RomWBW](https://github.com/wwarthen/RomWBW) by Wayne Warthen (GNU AGPL,
 version 3).
 
+**Min-eZ.** [`images/turbodos-1.44-minez.zip`](images/turbodos-1.44-minez.zip)
+is a standalone single-user system for the Min-eZ V1.1M (eZ80F91), started from
+its CP/M: a microSD card image and the same files in folders, with all sources,
+DO files that rebuild it, all commands, an editor and a quick start guide. The
+rebuild and the card image were tested in simulators, not yet on a board.
+
+**AgonLight2.** [`images/turbodos-1.44-agonlight2.zip`](images/turbodos-1.44-agonlight2.zip)
+is the same for the AgonLight2 (eZ80F92), started from MOS: copy a folder to the
+SD card. Tested in the Agon emulator, not yet on a board.
+
+[`package/`](package/README.md) makes these zips, also for other boards.
+
 **RomWBW boards.** TurboDOS also runs on Z80 and Z180 boards with the RomWBW
 firmware, such as the RC2014 and the SC126, with their local disks, and with
 the drives of the Linux server [tdfsd](https://github.com/TurboDOS/tdfsd) over a
@@ -88,7 +100,7 @@ without banks, programs have 905 bytes less. To go back, write `INPLN` for
 `FANLED` in the list in `pkg/` and build the package again. A system has only one
 of the two.
 
-The disk image in `images/` was made before `FANLED` and still has `INPLN`.
+The SIMH disk image in `images/` was made before `FANLED` and still has `INPLN`.
 
 ### Remote console
 
