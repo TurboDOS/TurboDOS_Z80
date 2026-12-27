@@ -15,6 +15,10 @@
 ;	always 8 MB, so its directory entry never changes, and a reset without
 ;	closing it does no harm.
 ;
+;	Whole sectors go to MOS, by the sector count of the request. Its byte
+;	count can end inside a sector at the end of a file, and MOS keeps such a
+;	part of a sector in its memory: a reset would lose it.
+;
 ;	MOS wants MBASE = 0. The clock interrupt knows from that that it may not
 ;	run TurboDOS code (see AGRTC). MOS never waits for a TurboDOS event and
 ;	other processes stand still meanwhile, so there is no semaphore.
@@ -155,8 +159,9 @@ RDWR:	ADD	A,M.READ
 	LD	L,(IX+PDRDMA)
 	LD	H,(IX+PDRDMA+1)
 	LD	(DMA24),HL
-	LD	L,(IX+PDRTC)
-	LD	H,(IX+PDRTC+1)
+	LD	H,(IX+PDRSC)		; count * 512
+	LD	L,0
+	ADD	HL,HL
 	LD	(LEN24),HL
 	JP_LIL	RW.ADL
 RW.ADL:	PUSH	IX
