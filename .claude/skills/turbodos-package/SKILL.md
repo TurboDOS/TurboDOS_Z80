@@ -56,7 +56,8 @@ there too, extend the script in that repository; don't copy it.
    emulator: `Agon/test/gate.py ... pkg` (needs an emulator built with the
    repository's current `emulator.patch`), `Min-Ez/sim/`.
 5. Look at every page of the PDF, and at the Word file.
-6. Put the zip into `images/`, update the README files, open the pull request.
+6. Put the zip into the directory of the board (`Min-Ez/`, `Agon/`), not into
+   `images/`, update the README files, open the pull request.
    Say what has not run on a real board.
 
 ## Add a board

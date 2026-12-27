@@ -7,8 +7,8 @@ the same files.
 
 | Board | Settings | Zip |
 |---|---|---|
-| Min-eZ V1.1M | `Min-Ez/package/` | `images/turbodos-1.44-minez.zip` |
-| AgonLight2 | `Agon/package/` | `images/turbodos-1.44-agonlight2.zip` |
+| Min-eZ V1.1M | `Min-Ez/package/` | `Min-Ez/turbodos-1.44-minez.zip` |
+| AgonLight2 | `Agon/package/` | `Agon/turbodos-1.44-agonlight2.zip` |
 
 ## Making a package
 

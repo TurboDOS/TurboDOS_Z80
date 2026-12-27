@@ -11,7 +11,7 @@ AgonLight2 (John, 2026-12-26): `AGSGL`, `AGNET` with a USB serial cable to
 `tdfsd`, and `AGETH` with a MOD-ENC28J60 rev B.
 
 A zip with a standalone single-user system, all sources and a folder for the SD
-card is in [`images/turbodos-1.44-agonlight2.zip`](../images/turbodos-1.44-agonlight2.zip).
+card is in [`turbodos-1.44-agonlight2.zip`](turbodos-1.44-agonlight2.zip).
 `package/` here has its settings, DO files and guide;
 [`package/README.md`](../package/README.md) says how it is made.
 
