@@ -9,6 +9,9 @@
 ;	one message under way at a time, and the ring holds the longest. RTS goes
 ;	off while it is nearly full, for a tdfsd that has "rtscts" for the port.
 ;
+;	In a system with EZTSL the last byte of a frame also ends the time slice of
+;	a program that calculates, so the poll routine runs at once.
+;
 ;	The interrupt routine runs in ADL mode, as that of EZCON. CKTIN@ must be
 ;	called after RTCNIT, which builds the vector table.
 
@@ -80,6 +83,8 @@ RXIN:	DW	RING			; next free place in the ring, and next byte
 RXOUT:	DW	RING
 	DB	EXT_RAM
 RTSOFF:	DB	0			; 0FFH = RTS is off
+RXPREV:	DB	0			; 0 = the last byte was FLAG
+RXEND:	DB	0			; not 0 = a frame has come to its end
 RING:	DS	RNGLEN
 RBUF:	DS	MAXRX+4			; frame being received (unstuffed)
 SLOTF:	DB	0			; 0FFH = SLOT holds a message
@@ -118,7 +123,11 @@ TXFC:	DW	0			; TXFRM: CRC
 	COMMON	/?INIT?/		; one-time initialisation
 ;
 CKTIN@::
-	LD	L,U1VEC
+	LD	DE,TSEVT##		; is EZTSL there?
+	CALL	TSTUND##
+	JR	Z,IN.VEC
+	LD	(RI.EVT+1),DE
+IN.VEC:	LD	L,U1VEC
 	LD	DE,RXISR
 	CALL	SETVEC##		; in EZRTC
 	XOR	A
@@ -461,7 +470,22 @@ RI.NXT:	IN0	A,(U1LSR)
 	LD	A,C
 	OR	A
 	JR	NZ,RI.NXT		; yes: drop it, and the CRC finds it
-	DB	2AH			; LD HL,(RXIN) in ADL=1
+	LD	A,B
+	SUB	FLAG
+	JR	NZ,RI.PRV
+	DB	3AH			; LD A,(RXPREV) in ADL=1
+	DW	RXPREV
+	DB	EXT_RAM
+	OR	A
+	JR	Z,RI.STO		; the first FLAG of a frame
+	DB	32H			; LD (RXEND),A in ADL=1
+	DW	RXEND
+	DB	EXT_RAM
+	XOR	A
+RI.PRV:	DB	32H			; LD (RXPREV),A in ADL=1
+	DW	RXPREV
+	DB	EXT_RAM
+RI.STO:	DB	2AH			; LD HL,(RXIN) in ADL=1
 	DW	RXIN
 	DB	EXT_RAM
 	LD	(HL),B			; there is always one free place
@@ -497,7 +521,19 @@ RI.NW:	DB	0EDH,5BH		; LD DE,(RXOUT) in ADL=1
 	DW	RTSOFF
 	DB	EXT_RAM
 	JR	RI.NXT
-RI.X:	POP	HL
+RI.X:	DB	3AH			; LD A,(RXEND) in ADL=1
+	DW	RXEND
+	DB	EXT_RAM
+	OR	A
+	JR	Z,RI.RET
+	XOR	A
+	DB	32H			; LD (RXEND),A in ADL=1
+	DW	RXEND
+	DB	EXT_RAM
+RI.EVT:	DB	0C3H			; JP in ADL=1 to TSEVT, if there is one
+	DW	RI.RET
+	DB	EXT_RAM
+RI.RET:	POP	HL
 	POP	DE
 	POP	BC
 	POP	AF

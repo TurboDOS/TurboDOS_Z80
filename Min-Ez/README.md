@@ -46,7 +46,7 @@ The Min-eZ's own source files start with `EZ`, so that they are not confused wit
 | `EZNITNET.MAC` | Hardware init (`HDWNIT`) for `TDBPI` |
 | `EZNITLDR.MAC` | Hardware init (`HDWNIT`) for `TDLOAD`; also asks CP/M's BIOS for the size of the RAM disk |
 | `EZBNK.MAC` | eZ80F91 bank-select driver (`SELBNK` / `BNKINA`): switches `MBASE` (`20h` / last 64 KB of the RAM) + `RAM_ADDR_U` in ADL mode with 8 KB GP SRAM common (`E000h–FFFFh`, `RAM_CTL = 80h`) |
-| `EZCKTU1.MAC` | `UART1` circuit driver for `tdfsd` (460,800 bps default `CKTBRG = 7`; 27 for 115,200). A receive interrupt fills a buffer of 512 bytes, so nothing is lost while a program calculates |
+| `EZCKTU1.MAC` | `UART1` circuit driver for `tdfsd` (460,800 bps default `CKTBRG = 7`; 27 for 115,200). A receive interrupt fills a buffer of 512 bytes, so nothing is lost while a program calculates. With `EZTSL`, the end of a message also ends that program's turn |
 | `EZCKTEMC.MAC` | eZ80F91 EMAC + `KSZ8081MNX` ARP/IPv4/UDP circuit driver (for boards with working Ethernet) |
 | `EZCONTEL.MAC` | TCP/Telnet console driver for use with `EZCKTEMC` |
 | `TDSGL.GEN` / `.PAR` | Single user, banked, no network (`STDSINGL` + `BNKMGR`) |
@@ -55,8 +55,8 @@ The Min-eZ's own source files start with `EZ`, so that they are not confused wit
 | `EZBKMGR.MAC` | Bank manager without common memory, in place of `BNKMGR` (`TDMUL`, and `AGBIG` in `Agon/`) |
 | `EZBNK2.MAC` | Bank driver for `EZBKMGR`, in place of `EZBNK`: the way into and out of a program's bank, and copies between the banks |
 | `EZSES.MAC` | Several user sessions: swaps the state of the local user (`TDMUL`, `TDATT`, and `AGBIG` in `Agon/`) |
-| `EZTSL.MAC` | Time slice: stops a program that calculates, so that the other session runs (`TDMUL`) |
-| `EZCON2.MAC` | Console driver for `UART0` and `UART1`, in place of `EZCON` (`TDMUL`) |
+| `EZTSL.MAC` | Time slice: stops a program that calculates, so that the other sessions run (`TDMUL`, `TDATT`): at every clock tick, and when a message from the network has arrived |
+| `EZCON2.MAC` | Console driver for `UART0` and `UART1`, in place of `EZCON` (`TDMUL`, and `TDATT` with `NMBCON = 1` for `UART0` alone). Its output is interrupt-driven too: with `EZCON` a program that calculates in another session would slow it down to 120 characters a second |
 | `EZNITSES.MAC` | Hardware init (`HDWNIT`) for `TDMUL` |
 | `TDATT.GEN` / `.PAR` | One terminal, network, and four sessions to attach to: see [Sessions over the network](#sessions-over-the-network) |
 | `EZATT.MAC` | Console driver of the sessions that people attach to (`TDATT`), with the T-function 41 calls for `tdattach` |

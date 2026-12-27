@@ -14,6 +14,7 @@ AUTUSR = 080		; Session 1: autologon privileged user 0
 ;	Session 1 has the terminal on UART0. Sessions 2 to 5 belong to EZATT.
 ;	More or fewer, up to 8: change CONAST, NMBSES and RAMBKS
 CONAST = 0,CONDRA,2,CONDRB,3,CONDRB,4,CONDRB,5,CONDRB
+NMBCON = 1		; EZCON2 has UART0 only: UART1 is the network
 NMBSES = 5
 RAMBKS = 5		; 64 KB for the programs of each session after the RAM disk
 SESUSR = 0FF		; Sessions 2 to 5: no autologon, they start with LOGON

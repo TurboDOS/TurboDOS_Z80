@@ -14,11 +14,12 @@ both     two sessions at work at the same time: commands with file names, DO fil
 locks    record locks between the two sessions
 keys     attention and abort keys, pasted text, a terminal that is not connected
 ram      RAM disk with 512 KB, 1, 2 and 4 MB of RAM
+slow     speed of a DIR while a program calculates in another session
 net      TDBPI with a tdfsd at UART1: copies both ways, also while it is busy
 attach   TDATT: users of tdattach get sessions, leave them and come back; LOGON
 load     TDATT: all five sessions at work at the same time
 
-The last three need TDFSD = checkout of TurboDOS/tdfsd, after make. Without it they
+The last three, and slow for TDATT, need TDFSD = checkout of TurboDOS/tdfsd, after make. Without it they
 are left out.
 
 Prints a line per test; exits with 1 if one fails. Console logs are in the folder
@@ -459,8 +460,47 @@ def load(port):
     return f'{count} commands in 5 sessions'
 
 
+def speeds(b, hog, other, drives):
+    """Characters a second of a DIR while another session calculates (TSTSES S)"""
+    def rate(d):
+        at = int(b.stat()['ticks'])
+        r = other.run('DIR ' + d, seconds=120)
+        return len(r) * 60 / (int(b.stat()['ticks']) - at)
+    alone = [rate(d) for d in drives]
+    hog.buf = b''
+    hog.send('TSTSES S\r')
+    hog.wait(rb'running')
+    busy = [rate(d) for d in drives]
+    hog.send('q')
+    hog.wait(PROMPT)
+    # 120 characters a second: the output waits a tick for each one
+    assert all(y > (1000 if d == 'M:' else 250) for d, y in zip(drives, busy)), (alone, busy)
+    return ', '.join(f'{d} {y:.0f} (alone {x:.0f})' for d, x, y in zip(drives, alone, busy))
+
+
+def slow(port):
+    b = start('slow', port)
+    r = [f'\n  TDMUL: {speeds(b, *x, ("M:",))}' for x in (b.t, b.t[::-1])]
+    end(b)
+    if TDFSD:
+        n = Net(TOP + '/slow-servers')
+        for k in range(60):
+            open(f'{n.tmp}/memb/file{k}.dat', 'wb').write(b'x')
+        b = start('slowatt', port + 2, 'TDATT', mram=LOGON, tdfsd=n.port)
+        u = [User(n, 'JOHN', '--new', log=f'{n.tmp}/user{i}.log') for i in range(2)]
+        for x in u:
+            x.attached()
+            x.logon()
+        for what, x in (('terminal, attached calculates', (u[0], b.t[0])), ('attached, terminal calculates', (b.t[0], u[0])),
+                        ('attached, attached calculates', u)):
+            r.append(f'\n  TDATT {what}: {speeds(b, *x, ("M:", "H:"))}')
+        end(b)
+        n.close()
+    return 'characters a second' + ''.join(r)
+
+
 TDFSD = os.environ.get('TDFSD')
-TESTS = [sgl, fcn, both, locks, keys, ram] + ([net, attach, load] if TDFSD else [])
+TESTS = [sgl, fcn, both, locks, keys, ram, slow] + ([net, attach, load] if TDFSD else [])
 
 
 def one(n):

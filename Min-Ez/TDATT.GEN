@@ -52,7 +52,7 @@ EZSES		; Sessions, each with 63 KB for programs
 EZTSL		; Time slice between programs
 EZNITATT	; Min-eZ init
 EZRTC		; Timer 1 60 Hz + BCD RTC
-EZCON		; Console on UART0 (115200 8N1 RTS/CTS): console driver A
+EZCON2		; Terminal on UART0 (115200 8N1 RTS/CTS): console driver A
 EZDSKRAM	; RAM disk and parallel MRAM (driver A)
 EZDSKROM	; ROM disk (driver B)
 EZDSKSD		; microSD card (driver C)

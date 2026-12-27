@@ -120,7 +120,7 @@ impl Uart {
     }
 
     fn irq(&self) -> bool {
-        self.reg[1] & 1 != 0 && !self.rx.is_empty()
+        self.reg[1] & 1 != 0 && !self.rx.is_empty() || self.reg[1] & 2 != 0 && self.tx.is_empty()
     }
 
     fn read(&mut self, r: usize, now: u64) -> u8 {

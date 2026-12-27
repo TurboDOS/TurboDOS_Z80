@@ -60,7 +60,8 @@ NMBSES::DB	2			; patch point: number of sessions
 SESUSR::DB	0FEH			; patch point: AUTUSR of sessions 2 and up
 SESSTP::DB	1			; patch point: distance of the banks, in 64 KB
 SESCUR:	DW	SESTAB			; entry whose state is in place
-LASTTK:	DB	0			; TICCNT at the last SETDRF or SESSWP
+LASTTK::DB	0			; TICCNT at the last SETDRF or SESSWP. EZTSL
+					; changes it to get a dispatch
 ;
 ;	The state: start and end, which SESNIT replaces by the length
 ;
