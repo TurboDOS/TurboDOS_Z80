@@ -21,6 +21,11 @@
 ;	RAM_ADDR_U there, as for the other ticks, would lay the common memory
 ;	over MOS's flash.
 ;
+;	Time slice: the optional SLICE (AGTSL) says at each tick whether a program
+;	may be stopped, with A not 0 and HL = a routine in the common memory. If the
+;	tick came while a program ran, at 0100H to DFFFH in its bank, the interrupt
+;	returns to that routine, with the program's address in the word before it.
+;
 	.Z80
 	INCLUDE	AGON.INC
 ;
@@ -33,7 +38,9 @@ RELOAD	EQU	19200			; 18.432 MHz / 16 / 19200 = 60 Hz
 ;
 	DSEG
 ;
+T1STB:	DW	0			; HL from SLICE; T1BNK is its upper byte
 T1BNK:	DB	0			; interrupted MBASE
+T1SLC:	DB	0			; A from SLICE
 TKPEND:	DB	0			; ticks counted but not yet given to TurboDOS
 RTCCNT:	DB	60
 T1SP:	DW	0
@@ -82,7 +89,10 @@ T1.PND:	LD	HL,TKPEND
 	JR	Z,T1.OUT
 	DEC	(HL)
 	JR	T1.NXT
-T1.OUT:	LD	SP,(T1SP)
+T1.OUT:	CALL	SLICE##			; optional: undefined gives A = 0
+	LD	(T1SLC),A
+	LD	(T1STB),HL
+	LD	SP,(T1SP)
 	JP_LIL	T1.END
 ;
 T1.END:	LDA_M	T1BNK
@@ -90,6 +100,30 @@ T1.END:	LDA_M	T1BNK
 	JR	Z,T1.POP
 	LD_MB_A
 	OUT0	(RAMADU),A
+	LDA_M	T1SLC
+	OR	A
+	JR	Z,T1.POP
+	LD24HL	14,0			; the 2-byte PC is above the mode byte
+	ADD	HL,SP
+	LD	A,(HL)
+	DEC	A
+	CP	0DFH
+	JR	NC,T1.POP		; not in 0100H-DFFFH
+	LD	D,(HL)
+	DEC	HL
+	LD	E,(HL)			; DE = PC
+	PUSH	HL
+	LHL_M	T1STB
+	PUSH	HL
+	DEC	HL
+	LD	(HL),D
+	DEC	HL
+	LD	(HL),E
+	POP	DE
+	POP	HL
+	LD	(HL),E			; return to the routine
+	INC	HL
+	LD	(HL),D
 T1.POP:	POP	HL
 	POP	DE
 	POP	BC

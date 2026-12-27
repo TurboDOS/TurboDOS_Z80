@@ -1,0 +1,66 @@
+	TITLE	TurboDOS Time Slice for the AgonLight2
+;
+;	AGTSL.MAC
+;	Lets other processes run while a program calculates. The guide has the clock
+;	interrupt end in ISRXIT#, which dispatches from there. Here the interrupt
+;	can't: it must return with RETI.L (see AGRTC). So AGRTC changes its return
+;	address, and a program that a tick stopped goes on in TSSTUB, which selects
+;	bank 0, dispatches as ISRXIT# does, and goes back to the program.
+;
+;	Only programs are stopped, never TurboDOS: AGRTC looks at the bank and at
+;	the address. The program's own stack is not touched. A program that turns
+;	interrupts off is not stopped.
+;
+;	TSBEG to TSEND belongs to the program. With several sessions AGSES swaps it.
+;	The code here lies in the common segment, so GEN's ;U must allow for it.
+;
+	.Z80
+	NAME	('AGTSL')
+;
+	COMMON	/?BANK?/
+;
+TSBEG::	DS	24			; stack: 12 bytes, and 2 for a call
+TSTOP:
+TSSP:	DW	0			; the program's SP
+TSJP:	DB	0C3H			; JP to where the program was
+	DW	0			; AGRTC stores it: the word before TSSTUB
+TSEND::
+TSSTUB:	LD	(TSSP),SP
+	LD	SP,TSTOP
+	PUSH	AF
+	EX	AF,AF'
+	PUSH	AF
+	EXX
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	EXX
+	PUSH	HL			; the dispatcher keeps BC, DE, IX and IY
+	XOR	A
+	CALL	SELBNK##
+	CALL	SETDRF##
+	CALL	DSPIFR##
+	LD	A,1
+	CALL	SELBNK##
+	POP	HL
+	EXX
+	POP	HL
+	POP	DE
+	POP	BC
+	EXX
+	POP	AF
+	EX	AF,AF'
+	POP	AF
+	LD	SP,(TSSP)
+	JP	TSJP
+;
+	CSEG
+;
+;	SLICE: called by AGRTC at each tick, with interrupts off.
+;	A not 0: stop the program, HL = where it goes on
+;
+SLICE::	LD	HL,TSSTUB
+	LD	A,1
+	RET
+;
+	END

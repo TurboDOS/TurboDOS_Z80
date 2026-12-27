@@ -42,7 +42,7 @@ SESTAB:	DW	0,0
 	DW	0,0
 	DB	SES2BK
 SESCUR:	DW	SESTAB			; entry whose state is in place
-LASTTK:	DB	0
+LASTTK:	DB	0			; TICCNT at the last SETDRF or SESSWP
 ;
 ;	The state: start and end, which SESNIT replaces by the length
 ;
@@ -54,13 +54,15 @@ SEGTAB:	DW	MEMRES##,LCLDSE##
 	DW	FANDSG##,FANDSE##
 	DW	COLCNT##,COLDSE##
 	DW	AUTDSG##,AUTDSE##
+	DW	TSBEG##,TSEND##		; AGTSL
 	DW	0
 ;
 	CSEG
 ;
 ;	SETDR1, SETDR2: TurboDOS calls them in every function. In a system
 ;	without a clock interrupt RTCNUL asks for a dispatch there now and then.
-;	Here the clock interrupt can't dispatch (see AGRTC), so ask once a tick.
+;	Here ask when a tick has passed since the process was resumed (SESSWP):
+;	AGTSL stops programs, but not TurboDOS.
 ;	A program that only polls the keyboard, or copies files, then lets the
 ;	other session run.
 ;
@@ -75,7 +77,9 @@ SETDR2::LD	A,(TICCNT##)
 ;	SESSWP: called by RESUME in DSPCHR, on the stack of the dispatcher, with
 ;	interrupts on. No interrupt routine uses the state.
 ;
-SESSWP::LD	DE,(RDYSPH##+2)		; process that runs next
+SESSWP::LD	A,(TICCNT##)
+	LD	(LASTTK),A		; its turn begins
+	LD	DE,(RDYSPH##+2)		; process that runs next
 	LD	HL,(LCLTOS##)		; process of the state in place
 	OR	A
 	SBC	HL,DE

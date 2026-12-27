@@ -6,6 +6,7 @@
 STDMASTR	; Standard network master (full dispatcher)
 BNKMGR		; Banked-memory manager
 AGSES		; Two sessions, each with 56 KB for programs
+AGTSL		; Time slice between programs
 CPMSUP		; Seldom-used CP/M functions
 NETREQ		; Make requests of other systems (tdfsd)
 MSGFMT		; Message formatter (needed by NETREQ)

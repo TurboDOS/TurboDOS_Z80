@@ -167,9 +167,9 @@ with TurboDOS's file locks between them. Without the Ethernet module it runs too
   programs would have the same one.
 - `BANK 0` gives "Insufficient memory", because both sessions would share it.
 - The colours are common to both screens: the terminal has one setting.
-- There is no time slice. A program that calculates without calling TurboDOS
-  stops the other session, and Alt-F1 and Alt-F2, until it calls TurboDOS again.
-  Copying, or asking for a key all the time, is no problem.
+- A program that only calculates shares the processor with the other session, 60
+  turns a second (`AGTSL`). One that turns interrupts off, or runs in the eZ80's
+  ADL mode, is not interrupted.
 - The network drives work in both. `AGMUL` has no `ATTACH`.
 
 How it works: there is one copy of the code. `LCLUSR`, `CMDINT`, `BNKMGR`,
@@ -177,7 +177,7 @@ How it works: there is one copy of the code. `LCLUSR`, `CMDINT`, `BNKMGR`,
 fixed addresses. The dispatcher calls `SESSWP` in `AGSES` before it resumes a
 process, and that swaps this state, and the bank for programs, when the other
 session's turn comes. In the `.PAR` file, session *n* has entry *n* of `CONAST`.
-`;UE3D0` puts the bottom of the common segment (`?BBEG?`) at `E000h`; if a module
+`;UE41B` puts the bottom of the common segment (`?BBEG?`) at `E000h`; if a module
 adds to that segment, raise it by as much, and check with `;M` or `;S`.
 
 The VDP's terminal has two screens, so two sessions fit it. More would need
@@ -193,6 +193,7 @@ another way to keep the screens, and a bank each, out of the RAM disk.
 | `AGCON.MAC` | Console driver: screen and keyboard, through the VDP on UART0 |
 | `AGCON2.MAC` | The same for two consoles, with Alt-F1 and Alt-F2, for `AGMUL` |
 | `AGSES.MAC` | Two sessions: swaps the state of the local user |
+| `AGTSL.MAC` | Time slice between programs, for `AGMUL` |
 | `AGRTC.MAC` | Clock: 60 Hz tick from PRT 1, date and time |
 | `AGBNK.MAC` | Bank-select driver (`SELBNK`) |
 | `AGDSKSD.MAC` | Disk driver A: images on the SD card, through MOS |
@@ -203,7 +204,7 @@ another way to keep the screens, and a bank each, out of the RAM disk.
 | `AGSGL.GEN` / `.PAR` | Single user, banked (`STDSINGL` + `BNKMGR`) |
 | `AGNET.GEN` / `.PAR` | Banked, with network (`STDMASTR` + `BNKMGR` + `BNKREQ`) |
 | `AGETH.GEN` / `.PAR` | The same with `AGCKTENC` in place of `AGCKTU1` |
-| `AGMUL.GEN` / `.PAR` | `AGETH` with `AGCON2` and `AGSES` |
+| `AGMUL.GEN` / `.PAR` | `AGETH` with `AGCON2`, `AGSES` and `AGTSL` |
 | `AGATT.SYS` | `AGETH` with `USRSUP` and `ATTACH`; `build.sh` makes its `.GEN` and `.PAR` |
 | `AGLOAD.GEN` / `.PAR` | The standard loader (`STDLOADR`, the guide's `OSLOAD.COM`) |
 | `TDOS.ASM` | MOS program that starts the loader. MOS cannot run a `.COM` file |
@@ -238,7 +239,7 @@ EMU=... TZ80=... TOOLSZ80=... EZ80ASM=... Agon/build.sh DIST OUTDIR
 `EZ80ASM` is [agon-ez80asm](https://github.com/AgonPlatform/agon-ez80asm), for
 `TDOS.ASM` and `ENCTEST.ASM`. The rest is as in the main README. Without the
 script: `M80 =module` for each driver, then `GEN AGSGL.SYS ;KE000;UF8D0`, the same
-for `AGNET.SYS` and `AGETH.SYS`, `GEN AGMUL.SYS ;KE000;UE3D0` and `GEN
+for `AGNET.SYS` and `AGETH.SYS`, `GEN AGMUL.SYS ;KE000;UE41B` and `GEN
 AGLOAD.COM`.
 
 ## Testing
@@ -248,8 +249,8 @@ AGLOAD.COM`.
 `068a3cb`, with `test/emulator.patch`, `cargo build --release -p
 agon-cli-emulator`) and checks disks, clock, console and network, also with
 MOS's own SD card code, the console from Linux, and the two sessions of `AGMUL`
-(`ses`). See the comment at its top. The patch adds a model of
-the ENC28J60: it checks the timing on the SPI port and what the data sheet and
+(`ses`), also with a program that only calculates (`test/BURN.ASM`). See the
+comment at its top. The patch adds a model of the ENC28J60: it checks the timing on the SPI port and what the data sheet and
 the errata forbid, and can lose frames. It also adds the terminal's answer to
 "is Alt down?": a line of input that begins with 1Ch is typed with Alt down.
 
@@ -263,14 +264,17 @@ Entry points, register use, semaphores and one-time code in `?INIT?` follow the
 
 - **The clock interrupt does not end in `ISRXIT#`** and has its own stack. MOS
   runs the eZ80 in mixed memory mode, where only `RETI.L` can return. So there
-  is no time slice from the clock: other processes run when the current one
-  calls TurboDOS. A tick that comes while MOS runs is made up at the next one.
+  is no time slice from the clock, except in `AGMUL`: other processes run when
+  the current one calls TurboDOS. A tick that comes while MOS runs is made up at
+  the next one.
   Without help, a program that polls for a key, such as `DIR` at `<CR> to
   Continue`, lets nothing else run, not even the network. `ATTYLD = 0FF` in
   `AGATT` makes `ATTACH` give the others a turn in the console status call, once per
-  tick. The guide forbids a dispatch there; only `AGATT` does it. `AGMUL` uses
-  `SETDR1#` and `SETDR2#`, which TurboDOS calls in every function, to ask for a
-  dispatch once per tick.
+  tick. The guide forbids a dispatch there; only `AGATT` does it. In `AGMUL`,
+  `AGTSL` has the clock interrupt return to a routine that dispatches as
+  `ISRXIT#` does, when it stopped a program. TurboDOS itself is not stopped:
+  there, `AGSES` uses `SETDR1#` and `SETDR2#`, which TurboDOS calls in every
+  function, to ask for a dispatch when a process has run for a tick.
 - **The receive interrupts don't use `INTSTK#` or `SIGNAL#`.** They run in ADL
   mode and only fill a buffer; a poll routine signals the semaphore.
 - **Part of `SELBNK` is in bank 0**, not in `?BANK?`: only ADL code can change

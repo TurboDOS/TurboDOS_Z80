@@ -435,6 +435,7 @@ def ses(check, tmp):
     c = bytearray(open(f'{sd}/cpmc.dsk', 'rb').read())
     cpmimg.write(c, 'BIG.BIN', BIG)
     cpmimg.write(c, 'KEYS.COM', KEYS)
+    cpmimg.write(c, 'BURN.COM', open(f'{out}/burn.com', 'rb').read())
     cpmimg.write(c, 'ONE.DO', b'DIR C:ONE.DO\r\nBANK\r\nDIR C:RAND.BIN\r\n\x1a')
     cpmimg.write(c, 'TWO.DO', b'COPY C:BIG.BIN J:\r\nBANK\r\nDIR C:UGLY.BIN\r\n\x1a')
     open(f'{sd}/cpmc.dsk', 'wb').write(c)
@@ -512,11 +513,26 @@ def ses(check, tmp):
         a.wait(PROMPT)
         a.cmd('')
         check('session 2 ends it', 'RAND' in a.cmd('dir h:'))
+
+        # programs that only calculate
+        a.send('c:burn')
+        time.sleep(1.5)
+        screen(1, b'', 3)
+        t = time.time()
+        check('session 1 works while session 2 calculates', 'RAND' in a.cmd('dir i:', 10), f'{time.time() - t:.1f} s')
+        check('and quickly', time.time() - t < 3)
+        a.cmd('copy m:rand.bin f:', 60)
+        a.send('c:burn')
+        time.sleep(1.5)
+        t = screen(2, rb'(GOOD|BAD)[^>]*' + PROMPT, 60)
+        check('session 2 calculated right', 'GOOD' in t, t)
+        t = screen(1, rb'(GOOD|BAD)[^>]*' + PROMPT, 60)
+        check('session 1 too, at the same time', 'GOOD' in t, t)
     finally:
         a.stop()
         for s in servers:
             s.kill()
-    for x, f, data in (('e', 'BIG.BIN', BIG), ('i', 'RAND.BIN', RAND), ('g', 'UGLY.BIN', UGLY), ('h', 'RAND.BIN', RAND),
+    for x, f, data in (('e', 'BIG.BIN', BIG), ('i', 'RAND.BIN', RAND), ('f', 'RAND.BIN', RAND), ('g', 'UGLY.BIN', UGLY), ('h', 'RAND.BIN', RAND),
                        ('e', 'DOWN.BIN', RAND), ('g', 'DOWN.BIN', RAND)):
         check(f'{x.upper()}:{f}: same bytes', image_file(sd, x, f) == data)
     check('O:UP.BIN: same bytes', server_file(tmp, 'memb', 'UP.BIN') == RAND)

@@ -5,7 +5,8 @@
 #
 # DIST      output of build/build-dist.sh (TurboDOS modules and packages)
 # OUTDIR    gets tdos.bin, enctest.bin, agload.com, agsgl.sys, agnet.sys,
-#           ageth.sys, agatt.sys, agmul.sys and the listings
+#           ageth.sys, agatt.sys, agmul.sys, burn.com (for the test) and
+#           the listings
 # TOOLSZ80  folder with M80.COM and GEN.COM
 # EMU       the emu2 emulator (TurboDOS/emu2-cpm86-TurboDOS)
 # TZ80      TZ80.CMD, the Z80 emulator of 8086 TurboDOS
@@ -50,9 +51,10 @@ gen AGETH.SYS '\;KE000\;UF8D0'
 gen AGATT.SYS '\;KE000\;UF8D0'
 # Two sessions: the common segment begins at E000h, so that programs, which end
 # below it, don't use the common memory that both banks share.
-gen AGMUL.SYS '\;KE000\;UE3D0'
+gen AGMUL.SYS '\;KE000\;UE41B'
 gen AGLOAD.COM ''
 for f in TDOS ENCTEST; do
     "$EZ80ASM" "$here/$f.ASM" "$out/${f,,}.bin" > "$out/${f,,}.log" || { cat "$out/${f,,}.log"; exit 1; }
 done
+"$EZ80ASM" "$here/test/BURN.ASM" "$out/burn.com" > "$out/burn.log" || { cat "$out/burn.log"; exit 1; }
 ls -l "$out"/*.bin "$out"/*.com "$out"/*.sys
