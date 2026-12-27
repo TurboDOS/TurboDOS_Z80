@@ -1,0 +1,22 @@
+	TITLE	TurboDOS Initialization Routine (AgonLight2, AGBIG)
+;
+;	AGNITSE2.MAC
+;	Hardware init for AGBIG (two sessions, no common memory, network)
+;
+	.Z80
+	NAME	('AGNIT2')
+;
+	COMMON	/?INIT?/
+;
+HDWNIT::
+	CALL	BNKINA##		; on-chip RAM off; must come first
+	CALL	RTCNIT##		; date, 60 Hz tick; has SETVEC for the others
+	CALL	TSNIT##			; time slice; takes the vector of RTCNIT
+	CALL	CONINA##		; consoles
+	CALL	DSKINA##		; SD card images (AGDSKSD, A)
+	CALL	DSKINB##		; RAM disk (AGDSKRAM, B)
+	CALL	CKTINA##		; circuit driver for tdfsd
+	JP	SESNIT##		; the other sessions; after RTCNIT, which
+					; reads the clock from their bank
+;
+	END

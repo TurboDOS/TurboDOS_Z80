@@ -49,9 +49,9 @@ T1TOP	EQU	$
 ;
 	CSEG
 ;
-;	PRTISR: PRT 1 interrupt, entered in ADL mode
+;	PRTISR: PRT 1 interrupt, entered in ADL mode (with AGTSL2 from its TSISR)
 ;
-PRTISR:	PUSH	AF
+PRTISR::PUSH	AF
 	PUSH	BC
 	PUSH	DE
 	PUSH	HL

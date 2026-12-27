@@ -4,11 +4,13 @@ Banked TurboDOS for the Olimex AgonLight2 and the Agon Light: 56 KB for
 programs, the CP/M disk images on the SD card, a RAM disk, and the drives of a
 Linux server ([tdfsd](https://github.com/TurboDOS/tdfsd)): in `AGNET` over a
 serial line, in `AGETH` over Ethernet with an Olimex MOD-ENC28J60 module.
-`AGMUL` is `AGETH` with two sessions, on Alt-F1 and Alt-F2.
+`AGMUL` is `AGETH` with two sessions, on Alt-F1 and Alt-F2. `AGBIG` has two
+sessions with 63 KB each, a buffer for the hidden screen, and the console from
+Linux.
 
-**State:** `AGMUL` has run only in the emulator. The three others run on an
-AgonLight2 (John, 2026-12-26): `AGSGL`, `AGNET` with a USB serial cable to
-`tdfsd`, and `AGETH` with a MOD-ENC28J60 rev B.
+**State:** `AGBIG` has run only in the emulator. The others run on an AgonLight2
+(John, 2026-12-26): `AGSGL`, `AGNET` with a USB serial cable to `tdfsd`, `AGETH`
+with a MOD-ENC28J60 rev B, and `AGMUL` and `AGALL` with it.
 
 A zip with a standalone single-user system, all sources and a folder for the SD
 card is in [`turbodos-1.44-agonlight2.zip`](turbodos-1.44-agonlight2.zip).
@@ -33,6 +35,7 @@ card is in [`turbodos-1.44-agonlight2.zip`](turbodos-1.44-agonlight2.zip).
 | `tdos c:agnet` | `C:AGNET.SYS`, with the network on UART1 |
 | `tdos c:ageth` | `C:AGETH.SYS`, with the network on Ethernet |
 | `tdos c:agmul` | `C:AGMUL.SYS`, the same with two sessions |
+| `tdos c:agbig` | `C:AGBIG.SYS`, two sessions with 63 KB each, and `ATTACH` on session 2 |
 
 The drive that the system is loaded from becomes the system disk. RESET goes
 back to MOS. The attention key is Ctrl-^ (Ctrl-Shift-6).
@@ -49,7 +52,7 @@ The letters follow CP/M 3:
 | Drive | Disk |
 | :--- | :--- |
 | `C:` to `J:` | `cpmc.dsk` to `cpmj.dsk`, 8 MB each. Without its image a drive is not ready |
-| `M:` | RAM disk, 304 KB. Empty at each start, because MOS clears the RAM at a reset |
+| `M:` | RAM disk, 304 KB (176 KB in `AGBIG`). Empty at each start, because MOS clears the RAM at a reset |
 | `K:`, `L:`, `N:` | `A:` to `C:` of `tdfsd` node `0101h` (not in `AGSGL`) |
 | `O:`, `P:` | `A:`, `B:` of `tdfsd` node `0102h` (not in `AGSGL`) |
 | `A:`, `B:` | not assigned (floppy disks in CP/M 3) |
@@ -194,6 +197,31 @@ adds to that segment, raise it by as much, and check with `;M` or `;S`.
 The VDP's terminal has two screens, so two sessions fit it. More would need
 another way to keep the screens, and a bank each, out of the RAM disk.
 
+**A fault in `AGMUL` and `AGALL`:** if both sessions start a command at the same
+moment, one can get the file names of the other. In the emulator, with 300 commands
+from a DO file in each session, 12 of the 600 did. `AGSES` doesn't swap the base
+page of bank 0, where `CMDINT` leaves the names. `AGBIG` doesn't have this fault.
+
+## Two sessions with 63 KB: AGBIG
+
+`AGBIG` is meant to take the place of `AGALL`: the same keys, network, printing, and
+`ATTACH` on session 2. The differences:
+
+- **63 KB for programs** (`0100h`-`FE05h`) in each session, 56 KB in `AGALL`.
+- **A session that is not on the screen goes on printing.** `AGCON2` keeps its
+  output in a buffer of 64 KB, about 27 full screens of text, and shows it after the
+  switch. When the buffer is full, the program waits until its session is shown.
+  While somebody is attached it doesn't wait: then the oldest lines are not shown
+  here.
+- **`M:` has 176 KB**, because the two buffers take 128 KB of its place. To go
+  without them, set `CONBFB = 0` and `RAMSKP = 0` in `AGBIG.PAR`.
+- The file names of a command are kept apart (see above).
+
+There is no common memory. The bank manager `EZBKMGR` and the sessions `EZSES` are
+those of `TDMUL` on the Min-eZ: [`Min-Ez/README.md`](../Min-Ez/README.md) "Two
+sessions" says how they work. `build.sh` takes them from `Min-Ez/`; to assemble by
+hand, copy `EZBKMGR.MAC` and `EZSES.MAC` here.
+
 ## Printing
 
 Printer `A:` and queue `A:` of `AGNET`, `AGETH`, `AGATT`, `AGMUL` and `AGALL` are those of `tdfsd`
@@ -222,17 +250,20 @@ queued`; copy it to `K:` first. `AGSGL` has no printer.
 | `AGCON2.MAC` | The same for two consoles, with Alt-F1 and Alt-F2, for `AGMUL` |
 | `AGSES.MAC` | Two sessions: swaps the state of the local user |
 | `AGTSL.MAC` | Time slice between programs, for `AGMUL` |
+| `AGTSL2.MAC` | The same for `AGBIG`, without common memory |
 | `AGRTC.MAC` | Clock: 60 Hz tick from PRT 1, date and time |
 | `AGBNK.MAC` | Bank-select driver (`SELBNK`) |
+| `AGBNK2.MAC` | Bank driver for `EZBKMGR` (`AGBIG`), from the Min-eZ's `EZBNK2` |
 | `AGDSKSD.MAC` | Disk driver A: images on the SD card, through MOS |
 | `AGDSKRAM.MAC` | Disk driver B: RAM disk |
 | `AGCKTU1.MAC` | Circuit driver for `tdfsd` on UART1 |
 | `AGCKTENC.MAC` | Circuit driver for `tdfsd` on Ethernet, MOD-ENC28J60 on UEXT |
-| `AGNITSGL`, `AGNITNET`, `AGNITSES`, `AGNITLDR` | `HDWNIT`: `AGSGL`; `AGNET` and `AGETH`; `AGMUL`; the loader |
+| `AGNITSGL`, `AGNITNET`, `AGNITSES`, `AGNITSE2`, `AGNITLDR` | `HDWNIT`: `AGSGL`; `AGNET` and `AGETH`; `AGMUL`; `AGBIG`; the loader |
 | `AGSGL.GEN` / `.PAR` | Single user, banked (`STDSINGL` + `BNKMGR`) |
 | `AGNET.GEN` / `.PAR` | Banked, with network (`STDMASTR` + `BNKMGR` + `BNKREQ`) |
 | `AGETH.GEN` / `.PAR` | The same with `AGCKTENC` in place of `AGCKTU1` |
 | `AGMUL.GEN` / `.PAR` | `AGETH` with `AGCON2`, `AGSES` and `AGTSL` |
+| `AGBIG.GEN` / `.PAR` | Two sessions without common memory, with network, printing and `ATTACH` |
 | `AGATT.SYS` | `AGETH` with `USRSUP` and `ATTACH`; `build.sh` makes its `.GEN` and `.PAR` |
 | `AGLOAD.GEN` / `.PAR` | The standard loader (`STDLOADR`, the guide's `OSLOAD.COM`) |
 | `TDOS.ASM` | MOS program that starts the loader. MOS cannot run a `.COM` file |
@@ -257,6 +288,17 @@ them.
 The 8 KB of RAM on the eZ80 chip are common memory, `E000h`-`FFFFh` of either
 bank, by moving them along with `MBASE`.
 
+In `AGBIG` they are switched off, and all 64 KB of a bank are its own:
+
+| Address | Use in `AGBIG` |
+| :--- | :--- |
+| `04,0000h` | programs of session 2 |
+| `05,0000h` | TurboDOS |
+| `06,0000h` | programs of session 1 |
+| `07,0000h`, `08,0000h` | output of session 1 and 2 while it is hidden |
+| `09,0000h`-`0B,BFFFh` | RAM disk |
+| `0B,C000h`-`0B,FFFFh` | MOS |
+
 ## Building
 
 ```sh
@@ -267,8 +309,8 @@ EMU=... TZ80=... TOOLSZ80=... EZ80ASM=... Agon/build.sh DIST OUTDIR
 `EZ80ASM` is [agon-ez80asm](https://github.com/AgonPlatform/agon-ez80asm), for
 `TDOS.ASM` and `ENCTEST.ASM`. The rest is as in the main README. Without the
 script: `M80 =module` for each driver, then `GEN AGSGL.SYS ;KE000;UF8D0`, the same
-for `AGNET.SYS` and `AGETH.SYS`, `GEN AGMUL.SYS ;KE000;UE41B` and `GEN
-AGLOAD.COM`.
+for `AGNET.SYS` and `AGETH.SYS`, `GEN AGMUL.SYS ;KE000;UE41B`, `GEN AGBIG.SYS`
+and `GEN AGLOAD.COM`.
 
 ## Testing
 
@@ -277,8 +319,8 @@ AGLOAD.COM`.
 `068a3cb`, with `test/emulator.patch`, `cargo build --release -p
 agon-cli-emulator`) and checks disks, clock, console and network, also with
 MOS's own SD card code, the console from Linux, and the two sessions of `AGMUL`
-(`ses`), also with a program that only calculates (`test/BURN.ASM`). See the
-comment at its top. The patch adds a model of the ENC28J60: it checks the timing on the SPI port and what the data sheet and
+(`ses`), also with a program that only calculates (`test/BURN.ASM`), and of
+`AGBIG` (`bigses`, `bigboth`, `big`). See the comment at its top. The patch adds a model of the ENC28J60: it checks the timing on the SPI port and what the data sheet and
 the errata forbid, and can lose frames. It also adds the terminal's answer to
 "is Alt down?": a line of input that begins with 1Ch is typed with Alt down.
 
@@ -292,7 +334,7 @@ Entry points, register use, semaphores and one-time code in `?INIT?` follow the
 
 - **The clock interrupt does not end in `ISRXIT#`** and has its own stack. MOS
   runs the eZ80 in mixed memory mode, where only `RETI.L` can return. So there
-  is no time slice from the clock, except in `AGMUL`: other processes run when
+  is no time slice from the clock, except in `AGMUL` and `AGBIG`: other processes run when
   the current one calls TurboDOS. A tick that comes while MOS runs is made up at
   the next one.
   Without help, a program that polls for a key, such as `DIR` at `<CR> to
@@ -316,6 +358,13 @@ Entry points, register use, semaphores and one-time code in `?INIT?` follow the
 - **The poll routine of `AGCON2` stays linked** and also sends the few characters
   that switch the screen or ask for the Alt key: a switch must work when no
   process waits for a key.
-- **The dispatcher calls `SESSWP#`** (`DSPCHR`, only `AGMUL` has it). The guide
+  In `AGBIG` it also sends the hidden session's output after a switch, up to 128
+  characters at a time, and waits in a loop for the UART meanwhile, 0.1 ms for 16
+  characters and about 1 ms in all. The guide forbids that, but 16 characters for
+  each turn would take a minute for a full buffer while the other session
+  calculates.
+- **`AGBIG` has no `SELBNK` and no `?BANK?` segment.** The guide's bank driver needs
+  common memory; `EZBKMGR` and `AGBNK2` do without.
+- **The dispatcher calls `SESSWP#`** (`DSPCHR`, only `AGMUL` and `AGBIG` have it). The guide
   knows one local user. In other systems it is undefined and does nothing.
 - **A program of our own starts the standard loader**, because MOS can't.
