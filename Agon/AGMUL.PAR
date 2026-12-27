@@ -2,7 +2,7 @@
 ;	AGMUL.SYS: AGONLIGHT2, TWO SESSIONS + NETWORK OVER ETHERNET
 ;==========================================================================
 ;
-; Build: GEN AGMUL.SYS ;KE000;UE3D0
+; Build: GEN AGMUL.SYS ;KE000;UE41B
 ;
 SRHDRV = 0FF		; Search system disk (the one it was loaded from) for commands
 LDCOLD = 0		; Disable cold-start autoload

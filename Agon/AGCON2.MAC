@@ -29,6 +29,10 @@
 ;	an answer. Characters typed before the answer reach the program before the
 ;	F1 or F2.
 ;
+;	Output fills the 16-byte transmit buffer of the UART, and waits only when
+;	that is full. A wait gives other processes a turn, and a program that
+;	calculates takes a whole tick (AGTSL).
+;
 ;	CONIN@ must be called after RTCNIT.
 ;
 	.Z80
@@ -68,6 +72,7 @@ RXHEAD:	DB	0,0			; ring index of the next character stored (ISR)
 RXTAIL:	DB	0,0			; ring index of the next character read
 OUTST:	DB	0,0			; output: 0 = not in an escape sequence
 WAITNG:	DB	0,0			; a process waits for input
+TXROOM:	DB	0			; characters the UART still takes
 ;
 MXSPH:	DW	1			; mutual exclusion of waiting processes
 	DW	MXSPH+2
@@ -267,6 +272,8 @@ SW_CHK:	LD	HL,WAITNG
 	RET	NZ
 SW_NOW:	CALL	READY
 	RET	Z
+	LD	A,16-6			; the two sequences have up to 6
+	LD	(TXROOM),A
 	LD	A,(KEYST)
 	CP	3
 	JR	Z,SW_ASK
@@ -306,6 +313,20 @@ READY:	IN0	A,(U0MSR)
 	AND	20H			; THRE
 	RET
 ;
+;  ROOM: NZ = the UART and the VDP take one more character. Keeps BC.
+;
+ROOM:	IN0	A,(U0MSR)
+	AND	10H			; CTS
+	RET	Z
+	IN0	A,(U0LSR)
+	AND	20H			; THRE: all 16 places are free
+	JR	Z,RM_CNT
+	LD	A,16
+	LD	(TXROOM),A
+RM_CNT:	LD	A,(TXROOM)
+	OR	A
+	RET
+;
 ;  2: output C
 ;
 CN_OUT:	PUSH	BC
@@ -315,7 +336,7 @@ CN_OUT:	PUSH	BC
 	CP	B
 	LD	HL,1			; not on the screen: look again every tick
 	JR	NZ,CO_WT
-	CALL	READY
+	CALL	ROOM
 	JR	NZ,CO_PUT
 	LD	HL,0
 CO_WT:	PUSH	BC
@@ -323,6 +344,8 @@ CO_WT:	PUSH	BC
 	POP	BC
 	JR	CN_OUT
 CO_PUT:	OUT0	(U0THR),C
+	LD	HL,TXROOM
+	DEC	(HL)
 ;
 ;  Follow escape sequences. OUTST: 0 = none, 1 = after ESC, 2 = in ESC [,
 ;  3 = one more character, 4 = in ESC _ (up to $)
@@ -373,7 +396,7 @@ CN_OPT:	PUSH	BC
 	LD	A,(SCRCON)
 	CP	B
 	JR	NZ,COP_NO
-	CALL	READY
+	CALL	ROOM
 	RET	Z
 	CALL	CO_PUT
 	LD	A,0FFH
