@@ -123,6 +123,31 @@ own. A second Agon on the same network needs another one. `O:` and `P:` go to
 node `0102h` through the controller. Without a module, or without `tdfsd`, the
 system runs, and the network drives give an error.
 
+### The console from Linux
+
+`AGATT` is `AGETH` with the module `ATTACH`: `tdattach`, in `scripts/` of
+[tdfsd](https://github.com/TurboDOS/tdfsd), shows the Agon's screen on Linux and
+types on it, while the Agon's own keyboard goes on working. Start it with `tdos
+c:agatt`. **There is no password: whoever reaches `tdfsd` can use the console.**
+
+```sh
+tdattach 012F                                   # the node is in tdfsd's log
+tdattach -p '[0-9]+[A-P]>' -c 'DIR C:' 012F     # one command, for scripts
+```
+
+Put the file on `C:` beside `AGETH.SYS`, not in its place, so that there is always
+a system that starts. Out of a running `AGETH`: `copy k:agatt.sys c:`.
+
+`build.sh` makes `AGATT` out of `AGETH.GEN` and `AGETH.PAR`, with these lines
+added:
+
+```text
+USRSUP                  in the .GEN file
+ATTACH
+CONAST = 0,(ATTACH)     in the .PAR file
+ATTYLD = 0FF
+```
+
 ## Files
 
 `AG` starts the names, so that they are not confused with those of other boards.
@@ -141,6 +166,7 @@ system runs, and the network drives give an error.
 | `AGSGL.GEN` / `.PAR` | Single user, banked (`STDSINGL` + `BNKMGR`) |
 | `AGNET.GEN` / `.PAR` | Banked, with network (`STDMASTR` + `BNKMGR` + `BNKREQ`) |
 | `AGETH.GEN` / `.PAR` | The same with `AGCKTENC` in place of `AGCKTU1` |
+| `AGATT.SYS` | `AGETH` with `USRSUP` and `ATTACH`; `build.sh` makes its `.GEN` and `.PAR` |
 | `AGLOAD.GEN` / `.PAR` | The standard loader (`STDLOADR`, the guide's `OSLOAD.COM`) |
 | `TDOS.ASM` | MOS program that starts the loader. MOS cannot run a `.COM` file |
 | `ENCTEST.ASM` | MOS program that checks the MOD-ENC28J60 and the way to `tdfsd` |
@@ -182,7 +208,7 @@ for `AGNET.SYS` and `AGETH.SYS`, and `GEN AGLOAD.COM`.
 [fab-agon-emulator](https://github.com/tomm/fab-agon-emulator) (commit
 `068a3cb`, with `test/emulator.patch`, `cargo build --release -p
 agon-cli-emulator`) and checks disks, clock, console and network, also with
-MOS's own SD card code. See the comment at its top. The patch adds a model of
+MOS's own SD card code, and the console from Linux. See the comment at its top. The patch adds a model of
 the ENC28J60: it checks the timing on the SPI port and what the data sheet and
 the errata forbid, and can lose frames.
 
@@ -198,6 +224,10 @@ Entry points, register use, semaphores and one-time code in `?INIT?` follow the
   runs the eZ80 in mixed memory mode, where only `RETI.L` can return. So there
   is no time slice from the clock: other processes run when the current one
   calls TurboDOS. A tick that comes while MOS runs is made up at the next one.
+  Without help, a program that polls for a key, such as `DIR` at `<CR> to
+  Continue`, lets nothing else run, not even the network. `ATTYLD = 0FF` in
+  `AGATT` makes `ATTACH` give the others a turn in the console status call, once per
+  tick. The guide forbids a dispatch there; only `AGATT` does it.
 - **The receive interrupts don't use `INTSTK#` or `SIGNAL#`.** They run in ADL
   mode and only fill a buffer; a poll routine signals the semaphore.
 - **Part of `SELBNK` is in bank 0**, not in `?BANK?`: only ADL code can change

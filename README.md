@@ -5,7 +5,7 @@ were disassembled from the shipped `.REL` files of release 1.43, and every
 module of that release has source here: 61 files, which assemble with Microsoft
 M80. 56 of them match the shipped objects in code and data, relocation,
 external references, public symbols and start address. The other five are the
-changes of 1.44, which also has one new module, `FANLED`.
+changes of 1.44, which also has two new modules, `FANLED` and `ATTACH`.
 
 ## Release 1.44: ready to run
 
@@ -39,6 +39,7 @@ The disk for PCs (8086) is in
 
 | Module | Change |
 |---|---|
+| `ATTACH` | New, optional: use the console from another machine (see below) |
 | `CMDINT` | The address of the command line buffer is public, as `CLBPTR`, for `FANLED` |
 | `FANLED` | New: line editor with recall of the last command, in the place of `INPLN` (see below) |
 | `FILMGR` | Opening `$.DIR` or `$.DSK` with CR = 0FFH returns 0 for the S1 byte (the Software 2000 patch 1.43-01, now in the source) |
@@ -86,6 +87,24 @@ without banks, programs have 905 bytes less. To go back, write `INPLN` for
 of the two.
 
 The disk image in `images/` was made before `FANLED` and still has `INPLN`.
+
+### Remote console
+
+`ATTACH` lets another machine see and use the console, for example a Linux PC with
+`tdattach` from [tdfsd](https://github.com/TurboDOS/tdfsd). It is John Lodden's
+ATTACH of 1985 with the changes of the 8086 version in tdfsd, whose `docs/attach.md`
+describes both. It is in no package, because it has no password: any machine on
+the network may attach. To use it in a system with `NETSVC` (`STDMASTR` has it):
+
+```
+USRSUP                  in the .GEN file
+ATTACH
+CONAST = 0,(ATTACH)     in the .PAR file
+```
+
+A program waits when the output of an attached console is not fetched; after
+500 ticks (`ATTTMO`) such a session ends by itself. The first system with it is
+`AGATT` for the AgonLight2.
 
 ## Build the distribution
 

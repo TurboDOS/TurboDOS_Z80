@@ -16,18 +16,20 @@ eth      AGETH over the emulator's ENC28J60, with the controller and a member on
 ethbad   the same with lost frames, a transmitter that stalls, and the errata of
          the chip's revision B4
 noeth    AGETH without the module: the local drives work
+attach   AGATT: the console used from Linux, with tdattach
 enctest  ENCTEST.BIN with the module and tdfsd, without tdfsd, without a link
          and without the module
 
 AGON_EMU agon-cli-emulator of fab-agon-emulator with test/emulator.patch,
          started from its own folder, where its MOS is
-TDFSD    the tdfsd program (net, eth, ethbad, enctest)
+TDFSD    the tdfsd program (net, eth, ethbad, attach, enctest)
+TDATTACH scripts/tdattach of TurboDOS/tdfsd (attach)
 
 All run at the same time. Prints a line per check; exits with 1 if one
 fails, and keeps the console logs in the folder that it names.
 """
 import concurrent.futures as cf
-import glob, os, random, re, signal, socket, subprocess, sys, tempfile, threading, time
+import glob, importlib.machinery, os, random, re, signal, socket, subprocess, sys, tempfile, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cpmimg
 
@@ -99,7 +101,7 @@ def images(d):
     for f in ('tdos.bin', 'enctest.bin', 'agload.com'):
         open(f'{d}/{f}', 'wb').write(open(f'{out}/{f}', 'rb').read())
     c = cpmimg.new()
-    for f in [*(f'{out}/{s}.sys' for s in ('agsgl', 'agnet', 'ageth')), *sorted(glob.glob(f'{comdir}/*.COM'))]:
+    for f in [*(f'{out}/{s}.sys' for s in ('agsgl', 'agnet', 'ageth', 'agatt')), *sorted(glob.glob(f'{comdir}/*.COM'))]:
         cpmimg.write(c, os.path.basename(f), open(f, 'rb').read())
     cpmimg.write(c, 'RAND.BIN', RAND)
     cpmimg.write(c, 'UGLY.BIN', UGLY)
@@ -154,8 +156,8 @@ def sgl(check, tmp):
     check('E: to J: same bytes', all(image_file(f'{tmp}/sd/td', x, 'RAND.BIN') == RAND for x in 'efghij'))
 
 
-def start_servers(tmp):
-    """Controller and member. Returns them, the member's TCP port, the multicast port."""
+def start_servers(tmp, listener='memb'):
+    """Controller and member. Returns them, the TCP port of LISTENER, the multicast port."""
     for n in ('ctrl', 'memb'):
         os.makedirs(f'{tmp}/{n}')
         open(f'{tmp}/{n}/DOWN.BIN', 'wb').write(RAND)
@@ -164,8 +166,9 @@ def start_servers(tmp):
         u.bind(('127.0.0.1', 0))
         port, uport = s.getsockname()[1], u.getsockname()[1]
     servers = []
-    for n, conf in (('ctrl', 'listen = none\nnode = 0x0101\nmac = 02:00:54:44:01:01\nprobe = 1\n'),
-                    ('memb', f'listen = 127.0.0.1:{port}\ncontroller = no\nnode = 0x0102\n'
+    listen = lambda n: f'listen = 127.0.0.1:{port}\n' if n == listener else 'listen = none\n'
+    for n, conf in (('ctrl', listen('ctrl') + 'node = 0x0101\nmac = 02:00:54:44:01:01\nprobe = 1\n'),
+                    ('memb', listen('memb') + 'controller = no\nnode = 0x0102\n'
                              'local_node = 0x0301\nmac = 02:00:54:44:01:02\n')):
         open(f'{tmp}/{n}.conf', 'w').write(f'{conf}ether = mcast:230.0.0.1:{uport}\nsysdir = {tmp}/{n}\ndrive A = {tmp}/{n}\n')
         log = open(f'{tmp}/{n}.log', 'wb')
@@ -340,6 +343,86 @@ def noeth(check, tmp):
         a.stop()
 
 
+def attach(check, tmp):
+    td = importlib.machinery.SourceFileLoader('tdattach', os.environ['TDATTACH']).load_module()
+    img = card_image(tmp)
+    servers, port, uport = start_servers(tmp, 'ctrl')
+    for i in range(160):                        # DIR stops twice: "<CR> to Continue"
+        open(f'{tmp}/ctrl/F{i:03}.TXT', 'w').close()
+    a = Agon(None, f'{tmp}/console.log', ['--sdcard-img', img], env={'ENC28J60': f'mcast:230.0.0.1:{uport}'}.items())
+
+    def gather(s, end, seconds=20):
+        got, t = b'', time.time()
+        while not re.search(end, got):
+            if time.time() - t > seconds:
+                raise TimeoutError(f'attached: no {end!r}, but {got[-200:]!r}')
+            got += s.io()[1]
+        return got.decode('latin1')
+
+    def keys(s, text):
+        for c in text.encode():
+            while not s.io(c)[0]:
+                pass
+
+    try:
+        check('boots AGATT', 'TurboDOS 1.44' in a.start('tdos c:agatt'))
+        node = int(re.search(r'is node (0x01[2-9A-F][0-9A-F])', open(f'{tmp}/ctrl.log').read())[1], 16)
+        s = td.Session(td.Link('127.0.0.1', port), node)
+        check('attached, version 2', s.on and s.version == 2)
+        other = td.Session(td.Link('127.0.0.1', port), node)
+        check('second one is told who is attached', other.busy and other.owner == s.link.node)
+        a.buf, t = b'', time.time()
+        keys(s, 'dir c:\r')
+        t1 = gather(s, PROMPT)
+        t2 = a.wait(rb'(?s)\n.*' + PROMPT)
+        check('DIR typed from Linux', 'RAND' in t1, f'{time.time() - t:.1f} s')
+        check('the local console shows it too', 'RAND' in t2)
+        a.send('date')
+        check('typed locally, seen from Linux', re.search(r'\d+:\d+:\d+', gather(s, rb'(?s)\n.*' + PROMPT)))
+        keys(s, 'dir k:\r')
+        gather(s, b'Continue')
+        t = time.time()
+        while time.time() < t + 12:             # longer than ATTTMO
+            s.io()
+            time.sleep(.1)
+        check('waits at <CR> to Continue, still attached', s.on)
+        keys(s, '\r')
+        gather(s, b'Continue')
+        s.end()
+        s.link.sock.close()
+        s = td.Session(td.Link('127.0.0.1', port), node)
+        check('attach at <CR> to Continue', s.on)
+        keys(s, '\r')
+        check('and answer it', 'REMAIN' in gather(s, PROMPT).upper())
+        s.lock()
+        a.buf = b''
+        keys(s, 'date\r')
+        gather(s, rb'(?s)\n.*' + PROMPT)
+        check('locked console stays silent', not a.buf, a.buf)
+        s.end()
+        check('unlocked by the detach', re.search(r'\d+:\d+:\d+', a.cmd('date')))
+        s = td.Session(td.Link('127.0.0.1', port), node)
+        keys(s, 'type k:down.bin\r')
+        time.sleep(1)
+        check('attention', s.attention(0x1E) and '\x07' in gather(s, rb'\x07'))
+        s.link.sock.close()                     # a client that dies
+        a.wait(rb'\x07')
+        time.sleep(10)
+        a.p.stdin.write(b'\x03\n')              # abort
+        a.p.stdin.flush()
+        a.wait(PROMPT)
+        check('goes on without a client that died', 'RAND' in a.cmd('dir c:'))
+        run = subprocess.run([sys.executable, os.environ['TDATTACH'], '-s', f'127.0.0.1:{port}', '-p', '[0-9]+[A-P]>',
+                              '-c', 'date', f'{node:04X}'],
+                             capture_output=True, timeout=30)
+        check('tdattach -c', run.returncode == 0 and re.search(rb'\d+:\d+:\d+', run.stdout), run)
+        check('network drive after it', 'DOWN' in a.cmd('dir o:'))
+    finally:
+        a.stop()
+        for p in servers:
+            p.kill()
+
+
 def enctest(check, tmp):
     img = card_image(tmp)       # MOS sets up the SPI port only for a real card
     servers, _, uport = start_servers(tmp)
@@ -391,5 +474,5 @@ def run(name):
     return good[0]
 
 
-with cf.ThreadPoolExecutor(7) as ex:
-    sys.exit(0 if all(list(ex.map(run, which or ['sgl', 'net', 'card', 'eth', 'ethbad', 'noeth', 'enctest']))) else 1)
+with cf.ThreadPoolExecutor(8) as ex:
+    sys.exit(0 if all(list(ex.map(run, which or ['sgl', 'net', 'card', 'eth', 'ethbad', 'noeth', 'attach', 'enctest']))) else 1)

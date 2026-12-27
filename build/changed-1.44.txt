@@ -1,3 +1,4 @@
+ATTACH  new, optional: the console from the network (T-function 41), in no package
 CMDINT  CLBPTR, the address of the command line buffer, is public (for FANLED)
 FANLED  new: the line editor with recall, in the packages in the place of INPLN
 FILMGR  opening $.DIR or $.DSK with CR = 0FFH returns S1 = 0 (Software 2000 patch 1.43-01)

@@ -1,0 +1,552 @@
+;======================================================================
+;  ATTACH - remote console (optional)
+;  (C) 1985 by Lodden Technology, Ltd. (V1.2)
+;======================================================================
+;  Lets another machine see and type on this machine's console with
+;  T-function 41. ATTACH sits between the console manager and the real
+;  console driver CONDRA: the local console keeps working, and while
+;  someone is attached its output is also kept for them and their input
+;  is mixed with the local input. The client for Linux is tdattach, in
+;  TurboDOS/tdfsd (docs/attach.md); the 8086 version is there as well
+;  (turbodos/ATTACH.A). Keep the two in step.
+;
+;  Install:  .GEN  add USRSUP and ATTACH (NETSVC is needed too, to serve
+;                  calls from other machines)
+;            .PAR  CONAST = 0,(ATTACH)
+;  The first byte of CONAST (the channel) is passed on to CONDRA. ATTACH
+;  serves one console. There is no access check: any machine on the
+;  network may attach.
+;
+;  T-function 41 (B = -2, DE = node). L = 0 with "ATTACH",0,0 in the
+;  record returns the base number in A (0: not here).
+;
+;  base+0  H = FF: attach. A = FB done, FE somebody else is attached.
+;          If the record starts with "FROM" and a word (the node of the
+;          caller), it comes back with, at offset
+;            0  "ATTACH"     6 version (2)     7 number of functions
+;            8  word: node that is attached (0: did not say)
+;            10 word: node of this machine
+;            12 word: timeout in ticks
+;          Any other H: detach. A = FF done, FE: the record starts with
+;          "FROM" and names a node that is not the one attached.
+;  base+1  H = character to type, FF = none. A = 0: done, 1: the input
+;          buffer is full, send the character again. The record returns
+;          a count byte and that many characters of output.
+;          A = FF: nobody is attached (any more).
+;  base+2  display the character in H on the local console only
+;  base+3  lock the local console until the detach. A = FF done, 0: nobody
+;          is attached
+;  base+4  attention: drops what was typed ahead and types this machine's
+;          own attention character (ATNCHR). A as base+1, 1 when the
+;          machine has none. No output is returned.
+;  Functions 0 and 1 are those of V1.2, 2 and 3 those of the 8086 V1.2.
+;  The record of functions 1-4 may also start with "FROM" and the node of
+;  the caller. If that is not the one that is attached, the answer is that
+;  of "nobody is attached": it lost the console.
+;
+;  A client must call base+1 all the time. When it has not called for
+;  ATTTMO ticks it is detached, so that a dead client cannot stop the
+;  machine: a program waits when the output buffer is full.
+;
+;  Patch points: ATTTMO (word) and ATTYLD (byte).
+;  ATTYLD = 0FF is for machines whose clock interrupt cannot end in
+;  ISRXIT# (the AgonLight2). There a program that polls for a key, such as
+;  DIR at "<CR> to Continue", lets no other process run, not even the
+;  network, so nobody could attach or press the key. ATTACH then gives the
+;  others a turn when the status finds no character, once per tick at most.
+;  This goes against the Z80 Implementor's Guide ("must not dispatch when
+;  processing an E=0 call", chapter 5, Console Driver), so leave it 0 on
+;  every machine with a normal clock driver. TurboDOS asks for the status
+;  only in the context of a process, where a dispatch is possible.
+;
+;  03 APR 85 jrl  Created
+;  24 APR 85 jrl  Cleaned up!
+;  29 APR 85 jrl  Made to work!
+;  27 MAY 85 jrl  USRSUP Compat
+;  12/26/26 jrl   V2, as the 8086 version: limit on the input buffer,
+;                 timeout, detach frees a waiting program, functions 2-4,
+;                 caller and version in the attach reply (ideas from
+;                 CONRMU by J. E. Lauber and M. J. Winter), error-message
+;                 mode sent to the remote, input waits in a poll routine,
+;                 one-time code in ?INIT?, ATTYLD
+;----------------------------------------------------------------------
+	.Z80
+	TITLE	ATTACH
+	NAME	('ATTACH')
+	PUBLIC	ATTACH,ATTTMO,ATTYLD
+	EXTRN	ATNCHR,CKTAST,CONAST,CONDRA,DELAY,LNKPOL
+	EXTRN	SIGNAL,TICCNT,UNLINK,WAIT
+
+BUFLEN	EQU	127	; buffers: with the count, one record
+VERSN	EQU	2
+NFUNC	EQU	5	; number of T-function 41 functions
+
+	DSEG
+
+ATTTMO::	DW	500	; detach after this many ticks without a call (0 = never)
+ATTYLD::	DB	0	; 0FF = status calls give other processes a turn
+MODID:	DB	'ATTACH',0,0	; module name for USRSUP
+FROMID:	DB	'FROM'
+ATCHFL:	DB	0	; 1 = somebody is attached
+ALWINP:	DB	0	; FF = local console locked
+OWAIT:	DB	0	; FF = a program waits on OUTSPH
+INPCHN:	DB	0	; console channel for INPLR
+LASTTK:	DW	0	; TICCNT at the last call
+YLDTCK:	DW	0	; TICCNT at the last turn given (ATTYLD)
+ATINFO:	DB	'ATTACH',VERSN,NFUNC	; attach reply: keep these together
+ATNODE:	DW	0	; node of the caller
+MYNODE:	DW	0
+INFTMO:	DW	0
+INFLEN	EQU	14
+OPTR:	DB	0	; number of characters in OBUFF;
+OBUFF:	DS	BUFLEN	; must follow OPTR (the I/O record)
+IPTR:	DB	0	; number of characters in IBUFF
+IBUFF:	DS	BUFLEN
+
+MXWAIT:	DW	1	; one writer at a time
+	DW	MXWAIT+2
+	DW	MXWAIT+2
+MXINP:	DW	1	; one waiting reader at a time (one poll node)
+	DW	MXINP+2
+	DW	MXINP+2
+OUTSPH:	DW	0	; output buffer emptied
+	DW	OUTSPH+2
+	DW	OUTSPH+2
+INPSPH:	DW	0	; input available
+	DW	INPSPH+2
+	DW	INPSPH+2
+
+	CSEG
+
+;------------------------------------------------------------
+;  ATTACH - The console driver.
+;    B = channel, E = operation, C = character
+;------------------------------------------------------------
+ATTACH::	LD	A,E
+	OR	A
+	JR	Z,CONSTA
+	DEC	A
+	JR	Z,CONINP
+	DEC	A
+	JP	Z,CONOUX
+	CP	10-2
+	JP	Z,CONOPT
+	CP	8-2
+	JP	Z,CONERR
+	CP	9-2
+	JP	Z,CONERR
+
+;------------------------------------------------------------
+;  GOCON - Call the real driver, or act for it when it is locked.
+;------------------------------------------------------------
+GOCON:	LD	A,(ALWINP)
+	OR	A
+	JP	Z,CONDRA
+	LD	A,E
+	CP	10
+	LD	A,0FFH	; conditional output: accepted
+	RET	Z
+	XOR	A	; status: no input
+	RET
+
+;------------------------------------------------------------
+;  Status
+;------------------------------------------------------------
+CONSTA:	LD	A,(IPTR)
+	OR	A
+	JR	Z,CSLOC	; none from the remote: ask the console
+	LD	A,(IBUFF)
+	LD	C,A
+	LD	A,0FFH
+	RET
+CSLOC:	CALL	GOCON
+	OR	A
+	RET	NZ
+	LD	A,(ATTYLD)
+	OR	A
+	RET	Z
+	LD	HL,(TICCNT)	; a turn for the others, once per tick
+	LD	DE,(YLDTCK)
+	XOR	A
+	SBC	HL,DE
+	RET	Z
+	ADD	HL,DE
+	LD	(YLDTCK),HL
+	LD	HL,0
+	CALL	DELAY
+	XOR	A
+	RET
+
+;------------------------------------------------------------
+;  Input: from the remote or from the local console
+;------------------------------------------------------------
+CONINP:	LD	A,(IPTR)
+	OR	A
+	JR	NZ,CONRMT
+	PUSH	BC
+	LD	E,0
+	CALL	GOCON
+	POP	BC
+	LD	E,1
+	OR	A
+	JR	NZ,GOCON
+	PUSH	BC	; nothing yet: wait for either
+	LD	HL,MXINP
+	CALL	WAIT
+	POP	BC
+	PUSH	BC
+	LD	A,B
+	LD	(INPCHN),A
+	LD	DE,INPPOL
+	CALL	LNKPOL
+	CALL	INPLR	; pretest
+	LD	HL,INPSPH
+	CALL	WAIT
+	LD	HL,MXINP
+	CALL	SIGNAL
+	POP	BC
+	JR	CONINP
+
+CONRMT:	LD	HL,IPTR
+	DEC	(HL)
+	LD	C,(HL)
+	LD	A,(IBUFF)
+	INC	C
+	DEC	C
+	RET	Z
+	PUSH	AF
+	LD	B,0
+	LD	HL,IBUFF+1	; move the rest down
+	LD	DE,IBUFF
+	LDIR
+	POP	AF
+	RET
+
+;------------------------------------------------------------
+;  Poll routine, linked while a process waits for input
+;------------------------------------------------------------
+INPPOL:	DW	0,0
+INPLR:	LD	A,(IPTR)
+	OR	A
+	JR	NZ,INPSIG
+	LD	A,(INPCHN)
+	LD	B,A
+	LD	E,0	; the driver's status never dispatches
+	CALL	GOCON
+	OR	A
+	RET	Z
+INPSIG:	LD	HL,INPPOL
+	CALL	UNLINK
+	LD	HL,INPSPH
+	JP	SIGNAL
+
+;------------------------------------------------------------
+;  Conditional output: only if neither side has to wait
+;------------------------------------------------------------
+CONOPT:	LD	A,(ATCHFL)
+	OR	A
+	JP	Z,GOCON
+	LD	A,(MXWAIT)	; another program is writing?
+	DEC	A
+	JR	NZ,OPTNO
+	LD	A,(OPTR)
+	CP	BUFLEN
+	JR	NC,OPTNO
+	PUSH	BC
+	CALL	GOCON
+	POP	BC
+	OR	A
+	RET	Z	; the console was not ready
+	CALL	PUTREM
+	LD	A,0FFH
+	RET
+OPTNO:	XOR	A
+	RET
+
+;------------------------------------------------------------
+;  Output and error-message mode (8 and 9 are CR LF to the remote)
+;------------------------------------------------------------
+CONOUX:	CALL	LOCKMX
+	PUSH	BC
+	PUSH	DE
+	CALL	PUTREM
+	JR	CONLOC
+CONERR:	CALL	LOCKMX
+	PUSH	BC
+	PUSH	DE
+	LD	C,0DH
+	CALL	PUTREM
+	LD	C,0AH
+	CALL	PUTREM
+CONLOC:	POP	DE
+	POP	BC
+	CALL	GOCON
+	LD	HL,MXWAIT
+	JP	SIGNAL
+
+LOCKMX:	PUSH	BC
+	PUSH	DE
+	LD	HL,MXWAIT
+	CALL	WAIT
+	POP	DE
+	POP	BC
+	RET
+
+;------------------------------------------------------------
+;  PUTREM - Keep C for the remote, waiting while the buffer is full.
+;  Does nothing when nobody is attached (or not any longer).
+;------------------------------------------------------------
+PUTREM:	LD	A,(ATCHFL)
+	OR	A
+	RET	Z
+	LD	A,(OPTR)
+	CP	BUFLEN
+	JR	NC,PUTWT
+	LD	E,A
+	LD	D,0
+	LD	HL,OBUFF
+	ADD	HL,DE
+	LD	(HL),C
+	INC	A
+	LD	(OPTR),A
+	RET
+PUTWT:	PUSH	BC
+	LD	A,0FFH
+	LD	(OWAIT),A
+	LD	HL,OUTSPH
+	CALL	WAIT
+	POP	BC
+	JR	PUTREM
+
+;------------------------------------------------------------
+;  EMPTY - The output was taken or dropped, let the writer go on.
+;------------------------------------------------------------
+EMPTY:	XOR	A
+	LD	(OPTR),A
+	LD	HL,OWAIT
+	CP	(HL)
+	RET	Z
+	LD	(HL),A
+	LD	HL,OUTSPH
+	JP	SIGNAL
+
+;------------------------------------------------------------
+;  DETACH - End the session, if there is one.
+;------------------------------------------------------------
+DETACH:	LD	HL,ATCHFL
+	XOR	A
+	CP	(HL)
+	RET	Z
+	LD	(HL),A
+	LD	(ALWINP),A
+	LD	H,A
+	LD	L,A
+	LD	(ATNODE),HL
+	LD	HL,TMOPOL
+	CALL	UNLINK
+	JR	EMPTY
+
+;------------------------------------------------------------
+;  Poll routine, linked while someone is attached
+;------------------------------------------------------------
+TMOPOL:	DW	0,0
+	LD	DE,(ATTTMO)
+	LD	A,D
+	OR	E
+	RET	Z
+	LD	HL,(TICCNT)
+	LD	BC,(LASTTK)
+	OR	A
+	SBC	HL,BC	; ticks since the last call
+	OR	A
+	SBC	HL,DE
+	JR	NC,DETACH
+	RET
+
+;------------------------------------------------------------
+;  USRFC@ - T-function 41 through USRSUP.
+;    L = function, H = argument, BC = record; returns A
+;  BC is kept until the record is written.
+;------------------------------------------------------------
+USRFC@::	LD	A,L
+	OR	A
+	JP	Z,REQUES
+	PUSH	HL
+	CALL	OWNER
+	POP	HL
+	JR	Z,ISOWN
+	DEC	L	; somebody else has the console now
+	JP	Z,NOTYOU
+NOBODY:	XOR	A	; nobody attached: lock 0, attention FF
+	BIT	0,L	; (L = function-1)
+	RET	Z
+	DEC	A
+	RET
+ISOWN:	LD	DE,(TICCNT)	; the client is there: start the timeout again
+	LD	(LASTTK),DE
+	DEC	L
+	JP	Z,RIO
+	DEC	L
+	JR	Z,OUTLOC
+	LD	A,(ATCHFL)
+	OR	A
+	JR	NZ,ISATT
+	INC	L	; L = function-1 for NOBODY
+	JR	NOBODY
+ISATT:	DEC	L
+	JR	Z,SETINP
+
+;  Attention: the console manager only looks at the next character
+	LD	A,(ATNCHR)
+	OR	A
+	LD	A,1
+	RET	Z
+	LD	(IPTR),A
+	LD	A,(ATNCHR)
+	LD	(IBUFF),A
+	XOR	A
+	RET
+
+SETINP:	LD	A,0FFH
+	LD	(ALWINP),A
+	RET
+
+OUTLOC:	LD	C,H
+	LD	A,(CONAST)	; our channel
+	LD	B,A
+	LD	E,2
+	JP	CONDRA
+
+;------------------------------------------------------------
+;  Attach and detach
+;------------------------------------------------------------
+REQUES:	INC	H
+	JR	Z,ATTREQ
+	CALL	OWNER
+	LD	A,0FEH
+	RET	NZ	; not yours to end
+	CALL	DETACH
+	LD	A,0FFH
+	RET
+
+ATTREQ:	CALL	CALLER
+	PUSH	AF	; Z: it said so, gets the reply record
+	LD	A,(ATCHFL)
+	OR	A
+	LD	A,0FEH
+	JR	NZ,ATTREP
+	PUSH	BC
+	LD	(ATNODE),DE
+	LD	HL,(TICCNT)
+	LD	(LASTTK),HL
+	LD	A,1
+	LD	(ATCHFL),A
+	CALL	EMPTY
+	LD	DE,TMOPOL
+	CALL	LNKPOL
+	POP	BC
+	LD	A,0FBH
+ATTREP:	POP	HL	; L = flags of CALLER
+	BIT	6,L
+	RET	Z
+	PUSH	AF
+	LD	HL,(CKTAST)	; our node: circuit 1
+	LD	(MYNODE),HL
+	LD	HL,(ATTTMO)
+	LD	(INFTMO),HL
+	LD	E,C
+	LD	D,B
+	LD	HL,ATINFO
+	LD	BC,INFLEN
+	LDIR
+	POP	AF
+	RET
+
+;------------------------------------------------------------
+;  OWNER - NZ = the record names a node, and another one is attached.
+;  Keeps BC.
+;------------------------------------------------------------
+OWNER:	CALL	CALLER
+	JR	NZ,OWNYES	; does not say who calls
+	LD	HL,(ATNODE)
+	LD	A,H
+	OR	L
+	RET	Z	; or who attached
+	SBC	HL,DE
+	RET
+OWNYES:	XOR	A
+	RET
+
+;------------------------------------------------------------
+;  CALLER - Z = the record says who calls, DE = its node; else NZ and
+;  DE = 0. Keeps BC.
+;------------------------------------------------------------
+CALLER:	PUSH	BC
+	LD	HL,FROMID
+	LD	E,4
+CALCMP:	LD	A,(BC)
+	CP	(HL)
+	JR	NZ,CALNO
+	INC	BC
+	INC	HL
+	DEC	E
+	JR	NZ,CALCMP
+	LD	A,(BC)
+	LD	E,A
+	INC	BC
+	LD	A,(BC)
+	LD	D,A
+	XOR	A
+	POP	BC
+	RET
+CALNO:	LD	DE,0	; flags stay NZ
+	POP	BC
+	RET
+
+;------------------------------------------------------------
+;  Remote I/O - take the character in H, return the output
+;------------------------------------------------------------
+RIO:	LD	A,(ATCHFL)
+	OR	A
+	JR	NZ,RIOCHR
+NOTYOU:	XOR	A
+	LD	(BC),A	; no output
+	DEC	A
+	RET
+RIOCHR:	LD	A,H
+	INC	A
+	JR	Z,RIOOUT	; no character: A = 0
+	LD	A,(IPTR)
+	CP	BUFLEN
+	LD	L,H
+	LD	A,1	; no room
+	JR	NC,RIOOUT
+	LD	A,L
+	LD	HL,IPTR
+	LD	E,(HL)
+	INC	(HL)
+	LD	D,0
+	LD	HL,IBUFF
+	ADD	HL,DE
+	LD	(HL),A
+	XOR	A
+RIOOUT:	PUSH	AF
+	LD	E,C
+	LD	D,B
+	LD	HL,OPTR	; whole record: count and text
+	LD	BC,BUFLEN+1
+	LDIR
+	CALL	EMPTY
+	POP	AF
+	RET
+
+	COMMON	/?INIT?/
+
+;------------------------------------------------------------
+;  USRIN@ - Called by USRNIT at cold start.
+;------------------------------------------------------------
+USRIN@::	LD	A,NFUNC
+	LD	HL,MODID
+	RET
+
+	END
