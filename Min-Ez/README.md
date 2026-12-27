@@ -52,9 +52,9 @@ The Min-eZ's own source files start with `EZ`, so that they are not confused wit
 | `TDSGL.GEN` / `.PAR` | Single user, banked, no network (`STDSINGL` + `BNKMGR`) |
 | `TDBPI.GEN` / `.PAR` | Banked, with network over `UART1` (`STDMASTR` + `BNKMGR` + `BNKREQ`) |
 | `TDMUL.GEN` / `.PAR` | Two sessions on the two serial ports, no network: see [Two sessions](#two-sessions) |
-| `EZBKMGR.MAC` | Bank manager without common memory, in place of `BNKMGR` (`TDMUL`) |
+| `EZBKMGR.MAC` | Bank manager without common memory, in place of `BNKMGR` (`TDMUL`, and `AGBIG` in `Agon/`) |
 | `EZBNK2.MAC` | Bank driver for `EZBKMGR`, in place of `EZBNK`: the way into and out of a program's bank, and copies between the banks |
-| `EZSES.MAC` | Two user sessions: swaps the state of the local user (`TDMUL`) |
+| `EZSES.MAC` | Two user sessions: swaps the state of the local user (`TDMUL`, and `AGBIG` in `Agon/`) |
 | `EZTSL.MAC` | Time slice: stops a program that calculates, so that the other session runs (`TDMUL`) |
 | `EZCON2.MAC` | Console driver for `UART0` and `UART1`, in place of `EZCON` (`TDMUL`) |
 | `EZNITSES.MAC` | Hardware init (`HDWNIT`) for `TDMUL` |

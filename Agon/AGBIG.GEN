@@ -1,0 +1,25 @@
+;=====================================================
+;   TURBODOS FOR THE AGONLIGHT2: AGBIG.SYS
+;   TWO SESSIONS ON ALT-F1 AND ALT-F2 WITH 63 KB EACH, NETWORK OVER ETHERNET,
+;   PRINTING AND THE REMOTE CONSOLE
+;=====================================================
+;
+STDMASTR	; Standard network master (full dispatcher)
+EZBKMGR		; Bank manager without common memory (Min-Ez), for BNKMGR
+AGBNK2		; Bank driver for it, in place of AGBNK
+EZSES		; Two sessions (Min-Ez), each with 63 KB for programs
+AGTSL2		; Time slice between programs
+CPMSUP		; Seldom-used CP/M functions
+NETREQ		; Make requests of other systems (tdfsd)
+MSGFMT		; Message formatter (needed by NETREQ)
+BNKREQ		; Banked NETLOD (tdfsd drives)
+AGNITSE2	; AgonLight2 init, with network and sessions
+AGRTC		; Clock: 60 Hz tick, date from the VDP
+AGCON2		; Two consoles on the screen and keyboard (VDP)
+AGDSKSD		; Disk images on the SD card (driver A)
+AGDSKRAM	; RAM disk (driver B)
+AGCKTENC	; Circuit to tdfsd over Ethernet (ENC28J60)
+USRSUP		; User-defined functions, for ATTACH
+ATTACH		; Remote console: session 2, without a password
+;
+;	*** END OF GEN FILE ***

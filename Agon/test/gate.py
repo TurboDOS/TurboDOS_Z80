@@ -23,13 +23,17 @@ ses      AGMUL: two sessions, Alt-F1 and Alt-F2, both at work at the same time,
          on the disks and with tdfsd, and keys that must not switch
 both     AGALL: session 2 used from Linux while session 1 is on the screen, and
          printing from both
+bigses, bigboth   the same two with AGBIG
+big      AGBIG: programs up to FE05h, the buffer for the output of the session that
+         is not on the screen (longer than the buffer, switches in the middle, with
+         somebody attached), and 300 commands in both sessions at the same time
 enctest  ENCTEST.BIN with the module and tdfsd, without tdfsd, without a link
          and without the module
 
 AGON_EMU agon-cli-emulator of fab-agon-emulator with test/emulator.patch,
          started from its own folder, where its MOS is
-TDFSD    the tdfsd program (net, eth, ethbad, attach, ses, both, enctest)
-TDATTACH scripts/tdattach of TurboDOS/tdfsd (attach, both)
+TDFSD    the tdfsd program (all but sgl, card and noeth)
+TDATTACH scripts/tdattach of TurboDOS/tdfsd (attach, both, bigboth, big)
 
 pkg      the package of package/mkpackage.py, if PACKAGE is its folder: starts it,
          assembles a driver, links, installs, compares, and opens a file in TE
@@ -118,7 +122,7 @@ def images(d):
     for f in ('tdos.bin', 'enctest.bin', 'agload.com'):
         open(f'{d}/{f}', 'wb').write(open(f'{out}/{f}', 'rb').read())
     c = cpmimg.new()
-    for f in [*(f'{out}/{s}.sys' for s in ('agsgl', 'agnet', 'ageth', 'agatt', 'agmul', 'agall')), *sorted(glob.glob(f'{comdir}/*.COM'))]:
+    for f in [*(f'{out}/{s}.sys' for s in ('agsgl', 'agnet', 'ageth', 'agatt', 'agmul', 'agall', 'agbig')), *sorted(glob.glob(f'{comdir}/*.COM'))]:
         cpmimg.write(c, os.path.basename(f), open(f, 'rb').read())
     cpmimg.write(c, 'RAND.BIN', RAND)
     cpmimg.write(c, 'UGLY.BIN', UGLY)
@@ -470,7 +474,7 @@ def attach(check, tmp):
             p.kill()
 
 
-def ses(check, tmp):
+def ses(check, tmp, system='agmul'):
     sd = f'{tmp}/sd/td'
     images(sd)
     c = bytearray(open(f'{sd}/cpmc.dsk', 'rb').read())
@@ -491,7 +495,7 @@ def ses(check, tmp):
         return a.wait(rb'(?s)\x1b\[\?47' + b'lh'[n - 1:n] + b'.*' + end, seconds)
 
     try:
-        check('boots AGMUL', 'TurboDOS 1.44' in a.start('tdos c:agmul'))
+        check(f'boots {system.upper()}', 'TurboDOS 1.44' in a.start(f'tdos c:{system}'))
         check('second session signs on', 'TurboDOS 1.44' in screen(2))
         check('command in session 2', 'RAND' in a.cmd('dir c:'))
         a.cmd('d:')
@@ -579,7 +583,7 @@ def ses(check, tmp):
     check('O:UP.BIN: same bytes', server_file(tmp, 'memb', 'UP.BIN') == RAND)
 
 
-def both(check, tmp):
+def both(check, tmp, system='agall'):
     td = importlib.machinery.SourceFileLoader('tdattach', os.environ['TDATTACH']).load_module()
     img = card_image(tmp)
     servers, port, uport = start_servers(tmp, 'ctrl')
@@ -593,7 +597,7 @@ def both(check, tmp):
         return a.wait(rb'(?s)\x1b\[\?47' + b'lh'[n - 1:n] + b'.*' + end)
 
     try:
-        check('boots AGALL', 'TurboDOS 1.44' in a.start('tdos c:agall'))
+        check(f'boots {system.upper()}', 'TurboDOS 1.44' in a.start(f'tdos c:{system}'))
         node = int(re.search(r'is node (0x01[2-9A-F][0-9A-F])', open(f'{tmp}/ctrl.log').read())[1], 16)
         s = td.Session(td.Link('127.0.0.1', port), node)
         check('attached', s.on)
@@ -638,6 +642,130 @@ def both(check, tmp):
         for p in servers:
             p.kill()
     check('D:TWO.BIN: same bytes', from_card(img, 'CPMD.DSK', 'TWO.BIN') == RAND)
+
+
+
+def bigses(check, tmp):
+    ses(check, tmp, 'agbig')
+
+
+def bigboth(check, tmp):
+    both(check, tmp, 'agbig')
+
+
+def functions(check, where, a, bad=()):
+    """TSTSES F checks the functions of a program, with buffers up to the end of its bank"""
+    a.buf = b''
+    a.send('tstses f')
+    t = a.wait(rb'print block: \w+')
+    time.sleep(1)
+    a.send('abcdefg')
+    t += a.wait(PROMPT)
+    check(f'functions of a program, {where}', 'FE06 = end of TPA' in t and 'done' in t and re.findall('(.*): BAD', t) == [*bad] and t.count(': ok') == 16 - len(bad), t)
+
+
+def big(check, tmp):
+    td = importlib.machinery.SourceFileLoader('tdattach', os.environ['TDATTACH']).load_module()
+    sd = f'{tmp}/sd/td'
+    images(sd)
+    c = bytearray(open(f'{sd}/cpmc.dsk', 'rb').read())
+    text = lambda n: b''.join(b'%06d \x1b[3%dmcolour\x1b[0m and text\r\n' % (i, i % 8) for i in range(n))
+    line = lambda n: [f'{i:06} \x1b[3{i % 8}mcolour\x1b[0m and text' for i in range(n)]
+    # SHORT.COM prints 34 KB, LONG.COM 51 KB
+    prints = lambda n: LST[:LST.index(b'\x0e\x05') + 1] + b'\x02' + LST[LST.index(b'\x0e\x05') + 2:-len(PAPER) - 1] + text(n) + b'\0'
+    tstses = open(f'{out}/tstses.com', 'rb').read()
+    for f, d in (('SHORT.COM', prints(1000)), ('LONG.COM', prints(1500)), ('TSTSES.COM', tstses),
+                 *((f'NAMES{x}.DO', b''.join(b'TSTSES N NO%d%03d.X%d\r\n' % (x, i, x) for i in range(300)) + b'\x1a') for x in (1, 2)),
+                 ('BURN.COM', open(f'{out}/burn.com', 'rb').read()),
+                 *((f'S{n}.DO', b'%s\r\nCOPY C:UGLY.BIN %s:\r\n\x1a' % (f, x))
+                   for n, f, x in ((1, b'SHORT', b'E'), (2, b'LONG\r\nLONG', b'F'), (3, b'LONG\r\nLONG', b'G')))):
+        cpmimg.write(c, f, d)
+    open(f'{sd}/cpmc.dsk', 'wb').write(c)
+    servers, port, uport = start_servers(tmp, 'ctrl')
+    open(f'{tmp}/ctrl/TSTSES.COM', 'wb').write(tstses)
+    a = Agon(f'{tmp}/sd', f'{tmp}/console.log', env={'ENC28J60': f'mcast:230.0.0.1:{uport}'}.items())
+
+    def screen(n, end=b'', seconds=60):
+        time.sleep(.3)                          # what comes meanwhile is returned too
+        a.send('\x1c\x1bO' + 'PQ'[n - 1])
+        return a.wait(rb'(?s)\x1b\[\?47' + b'lh'[n - 1:n] + b'.*' + end, seconds)
+
+    def lines(t):                               # of session 2, without what the driver sends
+        t = re.sub(r'(?s)\x1b\[\?47l.*?\x1b\[\?47h', '', t)
+        return re.findall(r'\d{6} .*? and text(?=\r?\n)', re.sub(r'\x1b_Kw\$|\x1b\[\?47[lh]', '', t))
+
+    def until(x, seconds=60):                   # the copy after the text is there
+        t = time.time()
+        while 'UGLY' not in a.cmd(f'dir {x}:'):
+            if time.time() - t > seconds:
+                return False
+            time.sleep(.5)
+        return True
+
+    try:
+        check('boots AGBIG', 'TurboDOS 1.44' in a.start('tdos c:agbig'))
+        t = a.cmd('dir m:')
+        check('RAM disk', '160K' in t, t)
+        functions(check, 'session 1', a)
+        screen(2)
+        a.cmd('k:')
+        functions(check, 'session 2, on a network drive', a, ['BIOS disk read'])    # tdfsd has no tracks
+        a.cmd('c:')
+
+        # the hidden session goes on, and its output comes back complete
+        a.send('do c:s1')
+        got = a.wait(rb'000010') + screen(1)
+        check('hidden session prints 34 KB and goes on', until('e'))
+        a.send('burn')                          # and quickly while this one calculates
+        time.sleep(1)
+        t = time.time()
+        got += screen(2, rb'copied.*' + PROMPT)
+        check('its output is complete', lines(got) == line(1000), f'{len(lines(got))} lines')
+        check('shown in time', time.time() - t < 15, f'{time.time() - t:.1f} s')
+        t = screen(1, rb'(GOOD|BAD)[^>]*' + PROMPT)
+        check('the other one calculated right', 'GOOD' in t, t)
+
+        # more than the buffer holds; switched away again in the middle
+        screen(2)
+        a.send('do c:s2')
+        got = a.wait(rb'000010')
+        got += screen(1)
+        check('a full buffer stops the program', not until('f', 8))
+        time.sleep(.3)
+        a.send('\x1c\x1bOQ')
+        got += a.wait(rb'(?s)\x1b\[\?47h.*0008')
+        a.send('\x1c\x1bOP')
+        got += a.wait(rb'(?s)\x1b\[\?47l')
+        check('switched back while the buffer was shown', 'copied' not in got)
+        one = a.cmd('dir e:')
+        check('session 1 has its screen', 'UGLY' in one and 'colour' not in one, one)
+        got += screen(2, rb'copied.*' + PROMPT, 120)
+        check('all lines, each once, in order', lines(got) == line(1500) * 2, f'{len(lines(got))} lines')
+        check('no switch inside an escape sequence', not re.search(r'\x1b(\[\d*)?\x1b', got))
+
+        # somebody attached to the hidden session: the program never waits
+        screen(1)
+        node = int(re.search(r'is node (0x01[2-9A-F][0-9A-F])', open(f'{tmp}/ctrl.log').read())[1], 16)
+        s = td.Session(td.Link('127.0.0.1', port), node)
+        keys(s, 'do c:s3\r')
+        t = gather(s, rb'copied(?s:.*)' + PROMPT, 120)
+        check('attached, 102 KB', lines(t) == line(1500) * 2, f'{len(lines(t))} lines')
+        t = screen(2, rb'copied.*' + PROMPT)
+        check('the screen gets the newest', 1500 < len(lines(t)) < 2100 and lines(t) == (line(1500) * 2)[-len(lines(t)):], f'{len(lines(t))} lines')
+        screen(1)
+
+        # both sessions start programs at the same moment: each gets its own names
+        keys(s, 'do c:names2\r')
+        a.buf = b''
+        a.send('do c:names1')
+        t = gather(s, rb'(?s)NO2299.*/.*' + PROMPT, 120) + a.wait(rb'(?s)NO1299.*/.*' + PROMPT, 120)
+        bad = [f'{x}{n:03}' for x in '12' for n in range(300) if f' N NO{x}{n:03}.X{x}/NO{x}{n:03}  X{x} ' not in t]
+        check('file names of the two sessions stay apart', not bad, bad[:9])
+        s.end()
+    finally:
+        a.stop()
+        for p in servers:
+            p.kill()
 
 
 def enctest(check, tmp):
@@ -734,4 +862,4 @@ def run(name):
 
 
 with cf.ThreadPoolExecutor(8) as ex:
-    sys.exit(0 if all(list(ex.map(run, which or ['sgl', 'net', 'card', 'eth', 'ethbad', 'noeth', 'attach', 'ses', 'both', 'enctest'] + ['pkg'] * ('PACKAGE' in os.environ)))) else 1)
+    sys.exit(0 if all(list(ex.map(run, which or ['sgl', 'net', 'card', 'eth', 'ethbad', 'noeth', 'attach', 'ses', 'both', 'bigses', 'bigboth', 'big', 'enctest'] + ['pkg'] * ('PACKAGE' in os.environ)))) else 1)

@@ -7,6 +7,9 @@
 ;	MOS clears the RAM at every reset, so there is never a disk to keep: the
 ;	start formats it, as CP/M 3 does.
 ;
+;	RAMSKP	patch point: number of 64 KB banks at the beginning of this RAM
+;		that others use, 0 to 4. The disk is that much smaller.
+;
 	.Z80
 	INCLUDE	AGON.INC
 ;
@@ -17,9 +20,27 @@ DIRLEN	EQU	4000H			; 512 directory entries
 ;
 	COMMON	/?INIT?/
 ;
-DSKIN@::JP_LIL	RI.ADL
+DSKIN@::LD	A,(RAMSKP)
+	OR	A
+	JR	Z,RI.FMT
+	LD	B,A
+RI.SKP:	LD	HL,RAMU			; begins 64 KB later:
+	INC	(HL)
+	LD	HL,DST+1		; 32 blocks and 4 tracks less
+	LD	A,(HL)
+	SUB	32
+	LD	(HL),A
+	LD	HL,DST+7
+	LD	A,(HL)
+	SUB	4
+	LD	(HL),A
+	DJNZ	RI.SKP
+RI.FMT:	LD	A,(RAMU)
+	LD	(RI.ADL+3),A
+	LD	(RI.DE+3),A
+	JP_LIL	RI.ADL
 RI.ADL:	LD24HL	0,RAMD_U		; directory = 0E5H
-	LD24DE	1,RAMD_U
+RI.DE:	LD24DE	1,RAMD_U
 	LD24BC	DIRLEN-1,0
 	LD	(HL),0E5H
 	LDIR_L
@@ -27,6 +48,9 @@ RI.ADL:	LD24HL	0,RAMD_U		; directory = 0E5H
 RI.Z80:	RET
 ;
 	DSEG
+;
+RAMSKP::DB	0
+RAMU:	DB	RAMD_U			; upper byte of the first address
 ;
 DST:	DB	84H			; fixed, 2 KB blocks
 	DW	152			; blocks
@@ -62,7 +86,8 @@ RDWR:	LD	A,(IX+PDRTRK+1)
 	OR	A
 	JR	NZ,FAIL
 	LD	A,(IX+PDRTRK)
-	CP	TRACKS
+	LD	HL,DST+7
+	CP	(HL)
 	JR	NC,FAIL
 	LD	H,A			; HL = track * 64: address bits 23-8
 	LD	L,0
@@ -73,7 +98,8 @@ RDWR:	LD	A,(IX+PDRTRK+1)
 	LD	A,(IX+PDRSEC)		; + sector / 2; its low bit is bit 7
 	SRL	A
 	LD	E,A
-	LD	D,RAMD_U
+	LD	A,(RAMU)		; keeps the carry
+	LD	D,A
 	LD	A,0
 	RRA
 	ADD	HL,DE

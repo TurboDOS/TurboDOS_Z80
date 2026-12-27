@@ -20,6 +20,19 @@
 ;	is attached to the console (ATTACH, optional), its output doesn't wait
 ;	but is not shown here.
 ;
+;	CONBFB	patch point: 0, or the upper byte of the address of a buffer of
+;		64 KB for console 0. The next 64 KB are for console 1. The output
+;		of the console that is not on the screen then goes there, and
+;		the program goes on. It waits only when the buffer is full. If
+;		somebody is attached it doesn't wait, and the oldest lines in the
+;		buffer are lost. When the console is shown, the poll routine
+;		sends what the buffer holds. Output that is new waits for that.
+;
+;	The poll routine sends up to 128 characters at a time, so it waits in a
+;	loop for the UART, 0.1 ms for 16 of them, against the guide's rule. With
+;	16 characters for each turn, a buffer would take a minute to show while the
+;	other session calculates.
+;
 ;	Input is by interrupt into a 256-byte ring for each console. When it is
 ;	full, characters are lost: RTS is not used, because it would keep the
 ;	switch keys out as well. The attention character throws away the text
@@ -75,6 +88,12 @@ RXTAIL:	DB	0,0			; ring index of the next character read
 OUTST:	DB	0,0			; output: 0 = not in an escape sequence
 WAITNG:	DB	0,0			; a process waits for input
 TXROOM:	DB	0			; characters the UART still takes
+;
+CONBFB::DB	0			; upper byte of the buffers, 0 = none
+BFHEAD:	DW	0,0			; place for the next character
+BFTAIL:	DW	0,0			; the oldest character (after BFHEAD)
+BFADR:	DB	0,0,0			; 24-bit address
+DRFILL:	DB	0			; DRAIN: times 16 characters
 ;
 MXSPH:	DW	1			; mutual exclusion of waiting processes
 	DW	MXSPH+2
@@ -207,6 +226,7 @@ SEMAPH:	LD	A,B
 CPOLL:	DW	0,0			; poll list linkage
 	CALL	RELKEY
 	CALL	SWITCH
+	CALL	DRAIN
 	LD	B,0
 	CALL	CP.CON
 	INC	B
@@ -262,12 +282,14 @@ SWITCH:	LD	A,(SCRCON)
 	LD	A,(KEYCON)
 	CP	B
 	RET	Z
-SW_CHK:	LD	HL,WAITNG
+SW_CHK:	CALL	BFTEST			; still something of it to show?
+	JR	NZ,SW_OST
+	LD	HL,WAITNG
 	CALL	INDEX
 	LD	A,(HL)
 	OR	A
 	JR	NZ,SW_NOW
-	LD	HL,OUTST
+SW_OST:	LD	HL,OUTST
 	CALL	INDEX
 	LD	A,(HL)
 	OR	A
@@ -337,18 +359,29 @@ CN_OUT:	PUSH	BC
 	LD	A,(SCRCON)
 	CP	B
 	JR	NZ,CO_HID
+	CALL	BFTEST
+	JR	NZ,CO_NOW		; first what is in the buffer
 	CALL	ROOM
 	JR	NZ,CO_PUT
-	LD	HL,0
+CO_NOW:	LD	HL,0
 CO_WT:	PUSH	BC
 	CALL	DELAY##
 	POP	BC
 	JR	CN_OUT
-CO_HID:	CALL	ATTON##			; not on the screen
+CO_HID:	CALL	BFPUT			; not on the screen
+	RET	NZ
+	CALL	ATTON##
 	OR	A
-	RET	NZ			; somebody attached sees it
+	JR	NZ,CO_ATT		; somebody attached sees it
 	LD	HL,1			; look again every tick
 	JR	CO_WT
+CO_ATT:	LD	A,(CONBFB)
+	OR	A
+	RET	Z
+	PUSH	BC			; full: the oldest line is lost
+	CALL	BFDROP
+	POP	BC
+	JR	CO_HID
 CO_PUT:	OUT0	(U0THR),C
 	LD	HL,TXROOM
 	DEC	(HL)
@@ -402,14 +435,21 @@ CN_OPT:	PUSH	BC
 	LD	A,(SCRCON)
 	CP	B
 	JR	NZ,COP_NO
+	CALL	BFTEST
+	LD	A,0
+	RET	NZ
 	CALL	ROOM
 	RET	Z
 	CALL	CO_PUT
 	LD	A,0FFH
 	RET
-COP_NO:	CALL	ATTON##
+COP_NO:	CALL	BFPUT
+	LD	A,0FFH
+	RET	NZ
+	CALL	ATTON##
 	OR	A
 	RET	Z
+	CALL	CO_ATT
 	LD	A,0FFH
 	RET
 ;
@@ -421,6 +461,144 @@ CN_ERR:	PUSH	BC
 	POP	BC
 	LD	C,0AH
 	JP	CN_OUT
+;
+;  Buffers of the consoles. B = console, kept, and C where it is not a result.
+;
+;  BFPAIR: HL = word of console B in the pair at HL
+;
+BFPAIR:	CALL	INDEX
+	JP	INDEX
+;
+;  BFTEST: Z = the buffer is empty
+;
+BFTEST:	LD	HL,BFHEAD
+	CALL	BFPAIR
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	INC	HL
+	INC	HL			; BFTAIL
+	LD	A,(HL)
+	CP	E
+	RET	NZ
+	INC	HL
+	LD	A,(HL)
+	CP	D
+	RET
+;
+;  BFPUT: store C. NZ = done, Z = full, or no buffer
+;
+BFPUT:	LD	A,(CONBFB)
+	OR	A
+	RET	Z
+	ADD	A,B
+	LD	(BFADR+2),A
+	LD	HL,BFHEAD
+	CALL	BFPAIR
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	(BFADR),DE
+	INC	DE
+	PUSH	HL
+	INC	HL
+	INC	HL
+	INC	HL			; BFTAIL
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+	OR	A
+	SBC	HL,DE
+	POP	HL
+	RET	Z
+	LD	(HL),D
+	DEC	HL
+	LD	(HL),E
+	JP_LIL	BP.ADL
+BP.ADL:	LHL_M	BFADR
+	LD	(HL),C
+	JP_SIS	BP.Z80
+BP.Z80:	OR	0FFH
+	RET
+;
+;  BFGET: C = oldest character. The buffer must not be empty.
+;
+BFGET:	LD	A,(CONBFB)
+	ADD	A,B
+	LD	(BFADR+2),A
+	LD	HL,BFTAIL
+	CALL	BFPAIR
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	(BFADR),DE
+	INC	DE
+	LD	(HL),D
+	DEC	HL
+	LD	(HL),E
+	JP_LIL	BG.ADL
+BG.ADL:	LHL_M	BFADR
+	LD	C,(HL)
+	JP_SIS	BG.Z80
+BG.Z80:	RET
+;
+;  BFDROP: throw away the oldest line, or 256 characters
+;
+BFDROP:	LD	HL,DRFILL
+	LD	(HL),0
+BD_LP:	CALL	BFGET
+	LD	A,C
+	CP	0AH
+	RET	Z
+	LD	HL,DRFILL
+	DEC	(HL)
+	JR	NZ,BD_LP
+	RET
+;
+;  DRAIN: send from the buffer of the console on the screen. Stops for a
+;  switch at the end of an escape sequence.
+;
+DRAIN:	LD	A,(SCRCON)
+	LD	B,A
+	LD	A,8
+	LD	(DRFILL),A
+DR_LP:	CALL	BFTEST
+	RET	Z
+	LD	A,(KEYST)
+	CP	3
+	JR	Z,DR_SWI
+	LD	A,(KEYCON)
+	CP	B
+	JR	Z,DR_CHR
+DR_SWI:	LD	HL,OUTST
+	CALL	INDEX
+	LD	A,(HL)
+	OR	A
+	RET	Z
+DR_CHR:	CALL	ROOM
+	JR	Z,DR_WT
+	CALL	BFGET
+	PUSH	BC
+	CALL	CO_PUT
+	POP	BC
+	JR	DR_LP
+DR_WT:	LD	HL,DRFILL
+	DEC	(HL)
+	RET	Z
+	LD	DE,600			; about 1 ms
+DR_SPN:	IN0	A,(U0MSR)
+	AND	10H			; the VDP stops us?
+	RET	Z
+	IN0	A,(U0LSR)
+	AND	20H
+	JR	NZ,DR_LP
+	DEC	DE
+	LD	A,D
+	OR	E
+	JR	NZ,DR_SPN
+	RET
 ;
 ;  CONISR: UART0 receive interrupt, entered in ADL mode through the vector set
 ;  by AGRTC. It stays in ADL mode with 24-bit addresses, so it works whichever
