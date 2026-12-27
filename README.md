@@ -44,6 +44,8 @@ The disk for PCs (8086) is in
 | `FANLED` | New: line editor with recall of the last command, in the place of `INPLN` (see below) |
 | `FILMGR` | Opening `$.DIR` or `$.DSK` with CR = 0FFH returns 0 for the S1 byte (the Software 2000 patch 1.43-01, now in the source) |
 | `LCLUSR` | New sign-on line, `TurboDOS 1.44, (c) 1986 Software 2000, Inc., 2026 Lodden Services, LLC`, without the serial number |
+| `CONTBL`, `DSPCHR`, `LCLUSR` | Room for several user sessions: `CONAST` has four entries, the dispatcher calls the optional `SESSWP`, and `CONNUM` is the user's entry in `CONAST`. Without a module like `Agon/AGSES.MAC` nothing changes |
+| `AUTLOD`, `BNKMGR`, `CMDINT`, `CONMGR`, `DOMGR`, `FANLED` | Public labels around the state of the local user, for the same. The code is unchanged |
 | `NONFIL` | T-function 12 returns 0 for the origin and the unit number. The version byte stays 14H |
 | `OSLOAD` | The copyright line of the loader no longer ends with the serial number |
 | all | `?ORIG?` and `?UNIT?` are gone. GEN accepts modules without a serial number, also together with the modules of a serialized 1.43 set |

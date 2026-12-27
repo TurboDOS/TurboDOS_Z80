@@ -4,9 +4,11 @@ Banked TurboDOS for the Olimex AgonLight2 and the Agon Light: 56 KB for
 programs, the CP/M disk images on the SD card, a RAM disk, and the drives of a
 Linux server ([tdfsd](https://github.com/TurboDOS/tdfsd)): in `AGNET` over a
 serial line, in `AGETH` over Ethernet with an Olimex MOD-ENC28J60 module.
+`AGMUL` is `AGETH` with two sessions, on Alt-F1 and Alt-F2.
 
-**State:** all three systems run on an AgonLight2 (John, 2026-12-26): `AGSGL`,
-`AGNET` with a USB serial cable to `tdfsd`, and `AGETH` with a MOD-ENC28J60 rev B.
+**State:** `AGMUL` has run only in the emulator. The three others run on an
+AgonLight2 (John, 2026-12-26): `AGSGL`, `AGNET` with a USB serial cable to
+`tdfsd`, and `AGETH` with a MOD-ENC28J60 rev B.
 
 ## Install and start
 
@@ -25,6 +27,7 @@ serial line, in `AGETH` over Ethernet with an Olimex MOD-ENC28J60 module.
 | `tdos` | `C:AGSGL.SYS`, single user |
 | `tdos c:agnet` | `C:AGNET.SYS`, with the network on UART1 |
 | `tdos c:ageth` | `C:AGETH.SYS`, with the network on Ethernet |
+| `tdos c:agmul` | `C:AGMUL.SYS`, the same with two sessions |
 
 The drive that the system is loaded from becomes the system disk. RESET goes
 back to MOS. The attention key is Ctrl-^ (Ctrl-Shift-6).
@@ -148,6 +151,38 @@ CONAST = 0,(ATTACH)     in the .PAR file
 ATTYLD = 0FF
 ```
 
+## Two sessions
+
+`AGMUL` has two users on the one screen and keyboard: **Alt-F1** shows session 1
+and **Alt-F2** session 2, with the *left* Alt key. Each has its own screen,
+command line, drive, user area, DO file and running program, and each program
+has a bank of its own. They share the disks, the RAM disk and the network drives,
+with TurboDOS's file locks between them. Without the Ethernet module it runs too.
+
+- A session that is not on the screen goes on working until it has something to
+  print. Then it waits until it is shown.
+- F1 and F2 without Alt go to the program, as do all other keys.
+- Programs get 56 KB (up to `DFFFh`), about 5 KB less than in the other systems:
+  the common memory from `E000h` on can hold no part of a program, because both
+  programs would have the same one.
+- `BANK 0` gives "Insufficient memory", because both sessions would share it.
+- The colours are common to both screens: the terminal has one setting.
+- There is no time slice. A program that calculates without calling TurboDOS
+  stops the other session, and Alt-F1 and Alt-F2, until it calls TurboDOS again.
+  Copying, or asking for a key all the time, is no problem.
+- The network drives work in both. `AGMUL` has no `ATTACH`.
+
+How it works: there is one copy of the code. `LCLUSR`, `CMDINT`, `BNKMGR`,
+`DOMGR`, `FANLED`, `CONMGR` and `AUTLOD` keep the state of the one local user at
+fixed addresses. The dispatcher calls `SESSWP` in `AGSES` before it resumes a
+process, and that swaps this state, and the bank for programs, when the other
+session's turn comes. In the `.PAR` file, session *n* has entry *n* of `CONAST`.
+`;UE3D0` puts the bottom of the common segment (`?BBEG?`) at `E000h`; if a module
+adds to that segment, raise it by as much, and check with `;M` or `;S`.
+
+The VDP's terminal has two screens, so two sessions fit it. More would need
+another way to keep the screens, and a bank each, out of the RAM disk.
+
 ## Files
 
 `AG` starts the names, so that they are not confused with those of other boards.
@@ -156,16 +191,19 @@ ATTYLD = 0FF
 | :--- | :--- |
 | `AGON.INC` | Memory map, MOS functions, eZ80 macros |
 | `AGCON.MAC` | Console driver: screen and keyboard, through the VDP on UART0 |
+| `AGCON2.MAC` | The same for two consoles, with Alt-F1 and Alt-F2, for `AGMUL` |
+| `AGSES.MAC` | Two sessions: swaps the state of the local user |
 | `AGRTC.MAC` | Clock: 60 Hz tick from PRT 1, date and time |
 | `AGBNK.MAC` | Bank-select driver (`SELBNK`) |
 | `AGDSKSD.MAC` | Disk driver A: images on the SD card, through MOS |
 | `AGDSKRAM.MAC` | Disk driver B: RAM disk |
 | `AGCKTU1.MAC` | Circuit driver for `tdfsd` on UART1 |
 | `AGCKTENC.MAC` | Circuit driver for `tdfsd` on Ethernet, MOD-ENC28J60 on UEXT |
-| `AGNITSGL`, `AGNITNET`, `AGNITLDR` | `HDWNIT`: `AGSGL`; `AGNET` and `AGETH`; the loader |
+| `AGNITSGL`, `AGNITNET`, `AGNITSES`, `AGNITLDR` | `HDWNIT`: `AGSGL`; `AGNET` and `AGETH`; `AGMUL`; the loader |
 | `AGSGL.GEN` / `.PAR` | Single user, banked (`STDSINGL` + `BNKMGR`) |
 | `AGNET.GEN` / `.PAR` | Banked, with network (`STDMASTR` + `BNKMGR` + `BNKREQ`) |
 | `AGETH.GEN` / `.PAR` | The same with `AGCKTENC` in place of `AGCKTU1` |
+| `AGMUL.GEN` / `.PAR` | `AGETH` with `AGCON2` and `AGSES` |
 | `AGATT.SYS` | `AGETH` with `USRSUP` and `ATTACH`; `build.sh` makes its `.GEN` and `.PAR` |
 | `AGLOAD.GEN` / `.PAR` | The standard loader (`STDLOADR`, the guide's `OSLOAD.COM`) |
 | `TDOS.ASM` | MOS program that starts the loader. MOS cannot run a `.COM` file |
@@ -181,7 +219,7 @@ them.
 
 | Address | Use |
 | :--- | :--- |
-| `04,0000h` | `TDOS.BIN`; afterwards only its clock reading is used |
+| `04,0000h` | `TDOS.BIN`; afterwards only its clock reading is used. In `AGMUL` then session 2's programs |
 | `05,0000h` | bank 0: TurboDOS |
 | `06,0000h` | bank 1: programs |
 | `07,0000h`-`0B,BFFFh` | RAM disk |
@@ -200,7 +238,8 @@ EMU=... TZ80=... TOOLSZ80=... EZ80ASM=... Agon/build.sh DIST OUTDIR
 `EZ80ASM` is [agon-ez80asm](https://github.com/AgonPlatform/agon-ez80asm), for
 `TDOS.ASM` and `ENCTEST.ASM`. The rest is as in the main README. Without the
 script: `M80 =module` for each driver, then `GEN AGSGL.SYS ;KE000;UF8D0`, the same
-for `AGNET.SYS` and `AGETH.SYS`, and `GEN AGLOAD.COM`.
+for `AGNET.SYS` and `AGETH.SYS`, `GEN AGMUL.SYS ;KE000;UE3D0` and `GEN
+AGLOAD.COM`.
 
 ## Testing
 
@@ -208,9 +247,11 @@ for `AGNET.SYS` and `AGETH.SYS`, and `GEN AGLOAD.COM`.
 [fab-agon-emulator](https://github.com/tomm/fab-agon-emulator) (commit
 `068a3cb`, with `test/emulator.patch`, `cargo build --release -p
 agon-cli-emulator`) and checks disks, clock, console and network, also with
-MOS's own SD card code, and the console from Linux. See the comment at its top. The patch adds a model of
+MOS's own SD card code, the console from Linux, and the two sessions of `AGMUL`
+(`ses`). See the comment at its top. The patch adds a model of
 the ENC28J60: it checks the timing on the SPI port and what the data sheet and
-the errata forbid, and can lose frames.
+the errata forbid, and can lose frames. It also adds the terminal's answer to
+"is Alt down?": a line of input that begins with 1Ch is typed with Alt down.
 
 The command-line emulator stands in for the real VDP: it doesn't show how
 TurboDOS looks on the terminal, and doesn't test the special keys.
@@ -227,7 +268,9 @@ Entry points, register use, semaphores and one-time code in `?INIT?` follow the
   Without help, a program that polls for a key, such as `DIR` at `<CR> to
   Continue`, lets nothing else run, not even the network. `ATTYLD = 0FF` in
   `AGATT` makes `ATTACH` give the others a turn in the console status call, once per
-  tick. The guide forbids a dispatch there; only `AGATT` does it.
+  tick. The guide forbids a dispatch there; only `AGATT` does it. `AGMUL` uses
+  `SETDR1#` and `SETDR2#`, which TurboDOS calls in every function, to ask for a
+  dispatch once per tick.
 - **The receive interrupts don't use `INTSTK#` or `SIGNAL#`.** They run in ADL
   mode and only fill a buffer; a poll routine signals the semaphore.
 - **Part of `SELBNK` is in bank 0**, not in `?BANK?`: only ADL code can change
@@ -238,4 +281,9 @@ Entry points, register use, semaphores and one-time code in `?INIT?` follow the
   waits in a loop for each byte on the SPI port (2.6 microseconds), up to 2 ms
   for a frame that is still being sent, and twice about 3 ms at the start for the
   reset of the chip, because `HDWNIT` may not call `DELAY#`.
+- **The poll routine of `AGCON2` stays linked** and also sends the few characters
+  that switch the screen or ask for the Alt key: a switch must work when no
+  process waits for a key.
+- **The dispatcher calls `SESSWP#`** (`DSPCHR`, only `AGMUL` has it). The guide
+  knows one local user. In other systems it is undefined and does nothing.
 - **A program of our own starts the standard loader**, because MOS can't.

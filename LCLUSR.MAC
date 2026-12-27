@@ -5,7 +5,7 @@
 ; supplies the CP/M BIOS branch table and the CP/M-style (CALL 5 / JP 0)
 ; entry points, and handles the local disk-error and warm-start paths.
 ;
-; Segment sizes: CSEG=790 bytes, DSEG=61 bytes, COMMON /?PAGE?/=245 bytes, COMMON /?INIT?/=12 bytes
+; Segment sizes: CSEG=792 bytes, DSEG=62 bytes, COMMON /?PAGE?/=245 bytes, COMMON /?INIT?/=12 bytes
 ; Public symbols:
 ;   MEMRES  memory reserve: safety margin between base of dynamic memory and top of bank-0 TPA when loading a program (default 0100H)
 ;   DSKSAV
@@ -19,6 +19,7 @@
 ;   LCLERR  error return path of the local entry: a disk error flag was set while processing the request
 ;   WARMST  warm start: reload the base page and restart the command interpreter
 ;   LCLMET
+;   CONNUM, LCLTOS, LCLDSE  console number, process and end of the state of the local user (for several sessions)
 ; External references:
 ;   ATNCHR  attention character (default ^S)
 ;   AUTLOG
@@ -64,6 +65,7 @@
 	PUBLIC	MEMRES,DSKSAV,USRSAV,BIOSBT
 	PUBLIC	WBOOTE,LCLNIT,LCNTRY,LTNTRY,CINTRY,LCLERR
 	PUBLIC	WARMST,LCLMET,C0INIT
+	PUBLIC	CONNUM,LCLTOS,LCLDSE
 	EXTRN	ATNCHR,AUTLOG,CIRES,CKBMST,CKDOST,CLBNIT
 	EXTRN	CLSAQP,CMDINT,COLCNT,COLDLD,CONST,CRPROC
 	EXTRN	CURBNK,DSPIFR,GETDDF,LCLDES,LOGUSR,MEMBAS
@@ -81,6 +83,7 @@ LD0006:	DB	00H,00H
 LD0008:	DB	00H,00H
 LD000A:	DB	00H,00H
 LD000C:	DB	00H,00H
+LCLTOS::
 LD000E:	DB	00H,00H
 LD0010:	DB	0FFH
 LD0011:	DB	00H
@@ -95,6 +98,10 @@ LD0019:	DB	00H
 	DB	00H,00H,00H,00H,00H
 LD003A:	DB	00H,00H
 LD003C:	DB	00H
+; CONNUM - entry of CONAST that the local user has, 1 = the first
+CONNUM::	DB	01H
+; LCLDSE - end of the state of the local user, which begins at MEMRES
+LCLDSE::
 	COMMON	/?PAGE?/
 ; ----------------------------------------------------------------------
 ; BIOSBT - CP/M BIOS cold-boot entry (start of BIOS branch table)
@@ -441,7 +448,8 @@ LC0168:	LD	HL,(LD0002)
 	LD	(LD0004),IX
 LC0177:	LD	SP,(LD0002)
 	LD	IX,(LD0004)
-	LD	(IX+59),1
+	LD	A,(CONNUM)
+	LD	(IX+59),A	; PD+59: console
 	LD	DE,0FFFFH
 	LD	C,0EH
 	XOR	A

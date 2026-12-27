@@ -21,6 +21,7 @@
 ;   CLRCLB
 ;   SAVCLB
 ;   CKCBST
+;   CLBDSE  end of the state of the local user (for several sessions)
 ; External references:
 ;   ALLOC   allocate a memory segment from the dynamic pool (MEMMGR)
 ;   CINTRY  common local-user entry: A<>0 = C-function, C = function number; C=00H warm-starts, C=FFH jumps to LC0168 (also the start address of the local user process); other functions are first offered to the local pre-processor, then passed to OCNTRY/OTNTRY
@@ -49,7 +50,7 @@
 	NAME	('CMDINT')
 	PUBLIC	CLBLEN,CLSCHR,CLPCHR,SRHDRV,CLBPTR
 	PUBLIC	CLBNIT,CMDINT,PFNFCN,CHNFCN,SCLFCN,SETCBF
-	PUBLIC	CLRCLB,SAVCLB,CKCBST
+	PUBLIC	CLRCLB,SAVCLB,CKCBST,CLBDSE
 	EXTRN	ALLOC,CINTRY,DEALOC,DSKSAV,ENADSP,EXITA
 	EXTRN	GETDER,GETDMA,LCLERR,LNKBEG,MSG001,MSG002
 	EXTRN	MSG003,MSG004,MSG005,RETHLR,SYSDSK,UNLINK
@@ -86,6 +87,8 @@ LD0040:	DB	00H,00H
 	DW	LD001C
 LD0044:	DW	LD0044
 	DW	LD0044
+; CLBDSE - end of the state of the local user, which begins at CLBLEN
+CLBDSE::
 	COMMON	/?INIT?/
 ; ----------------------------------------------------------------------
 ; CLBNIT

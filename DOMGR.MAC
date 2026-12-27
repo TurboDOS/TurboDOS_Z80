@@ -8,6 +8,7 @@
 ;   DOCONI
 ;   ADFFCN  T-function 16: Activate Do-File
 ;   CKDOST
+;   DODSG, DODSE  state of the local user (for several sessions)
 ; External references:
 ;   ALLOC   allocate a memory segment from the dynamic pool (MEMMGR)
 ;   CLRCLB
@@ -25,16 +26,19 @@
 	.Z80
 	TITLE	DOMGR
 	NAME	('DOMGR')
-	PUBLIC	DOCONI,ADFFCN,CKDOST
+	PUBLIC	DOCONI,ADFFCN,CKDOST,DODSG,DODSE
 	EXTRN	ALLOC,CLRCLB,DEALOC,EXITA,GETDMA,GETFA
 	EXTRN	LNKBEG,SAVCLB,SETCBF,SETDMA,UNLINK,XCNTRY
 
 	DSEG
+; DODSG, DODSE - start and end of the state of the local user
+DODSG::
 LD0000:	DW	LD0000
 	DW	LD0000
 LD0004:	DB	00H,00H
 LD0006:	DB	00H,00H
 LD0008:	DB	00H
+DODSE::
 	CSEG
 ; ----------------------------------------------------------------------
 ; DOCONI

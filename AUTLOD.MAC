@@ -13,6 +13,7 @@
 ;   COLDLD
 ;   WARMLD
 ;   ALDFCN  T-function 17: Dis/Enable Autoload
+;   AUTDSG, AUTDSE  state of the local user (for several sessions)
 ; External references:
 ;   CINTRY  common local-user entry: A<>0 = C-function, C = function number; C=00H warm-starts, C=FFH jumps to LC0168 (also the start address of the local user process); other functions are first offered to the local pre-processor, then passed to OCNTRY/OTNTRY
 ;   CKCBST
@@ -22,7 +23,7 @@
 	TITLE	AUTLOD
 	NAME	('AUTLOD')
 	PUBLIC	COLDFN,WARMFN,LDCOLD,LDWARM
-	PUBLIC	COLDLD,WARMLD,ALDFCN
+	PUBLIC	COLDLD,WARMLD,ALDFCN,AUTDSG,AUTDSE
 	EXTRN	CINTRY,CKCBST,CKDOST
 
 	DSEG
@@ -40,7 +41,10 @@ WARMFN::	DB	00H
 LDCOLD::	DB	0FFH
 ; LDWARM - autoload enable flags (cold/warm)
 LDWARM::	DB	0FFH
+; AUTDSG, AUTDSE - start and end of the state of the local user
+AUTDSG::
 LD004A:	DB	00H
+AUTDSE::
 	CSEG
 ; ----------------------------------------------------------------------
 ; COLDLD

@@ -52,7 +52,8 @@ SB_E0:
 SB_B1:
 	LD	A,I			; P/V = IFF2
 	DI
-	LD	A,PRG_RAM		; bank 1 (preserves P/V)
+	DB	3EH			; LD A,n: bank 1 (preserves P/V)
+PRGBNK::DB	PRG_RAM			; AGSES puts another one here for each session
 	JP	PE,SB_E0
 	JP_LIL	SB_AD0,EXT_RAM
 SB_RET:

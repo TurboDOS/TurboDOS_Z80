@@ -1,0 +1,533 @@
+	TITLE	TurboDOS Console Driver for the AgonLight2, two consoles
+	SUBTTL	Screen and keyboard: the VDP (ESP32) on UART0
+;
+;	AGCON2.MAC
+;	Console driver (CONDR@) for two consoles, 0 and 1, on the one screen and
+;	keyboard. Alt-F1 shows console 0 and Alt-F2 console 1, like CONVC on the
+;	PC SMP system. For one console use AGCON, from which this one comes.
+;
+;	The VDP's terminal sends the same code for a function key with and
+;	without Alt. So after F1 or F2 the driver asks it if the left Alt key is
+;	down (ESC _ K key $, answer $0 or $1). If not, the program gets the key.
+;
+;	Each console has its own screen: the terminal's normal and alternate
+;	screen buffer (ESC [ ? 47 l / h), with a cursor and scroll region each.
+;	Colours and other attributes are the terminal's, so the same for both.
+;
+;	Only the console on the screen gets keys and shows its output. The other
+;	one's output waits, and with it the program, once it has something to
+;	print. A switch waits for the end of an escape sequence.
+;
+;	Input is by interrupt into a 256-byte ring for each console. When it is
+;	full, characters are lost: RTS is not used, because it would keep the
+;	switch keys out as well. The attention character throws away the text
+;	typed ahead of it, because TurboDOS looks for it only at the front.
+;
+;	The interrupt routine holds back ESC and ESC O until it is clear that
+;	they don't begin F1 or F2. The ESC key comes alone; the poll routine
+;	hands it on after 2 to 3 ticks, and F1 or F2 after half a second without
+;	an answer. Characters typed before the answer reach the program before the
+;	F1 or F2.
+;
+;	CONIN@ must be called after RTCNIT.
+;
+	.Z80
+	INCLUDE	AGON.INC
+;
+	NAME	('AGCON2')
+;
+U0RBR	EQU	0C0H			; receive buffer
+U0THR	EQU	0C0H			; transmit holding
+U0IER	EQU	0C1H			; interrupt enable
+U0LSR	EQU	0C5H			; line status
+U0MSR	EQU	0C6H			; modem status
+;
+ESC	EQU	1BH
+VK_ALT	EQU	119			; left Alt key in the VDP's list (VirtualKey)
+ESCTIM	EQU	3			; ticks
+ASKTIM	EQU	30
+;
+; CALL_A addr16 -- call within ADL mode
+CALL_A	MACRO	ADDR16
+	DB	0CDH
+	DW	ADDR16
+	DB	EXT_RAM
+	ENDM
+;
+	DSEG
+;
+KEYCON:	DB	0			; console that gets the keys, and is or will
+					; be on the screen (ISR)
+SCRCON:	DB	0			; console on the screen
+KEYST:	DB	0			; keys: 0 = nothing held back, 1 = ESC, 2 = ESC O,
+					; 3 = F1 or F2, 4 = asked for Alt, 5 = $ came
+KEYFN:	DB	0			; P = F1, Q = F2
+KEYTIM:	DB	0			; TICCNT when that began
+;
+RXHEAD:	DB	0,0			; ring index of the next character stored (ISR)
+RXTAIL:	DB	0,0			; ring index of the next character read
+OUTST:	DB	0,0			; output: 0 = not in an escape sequence
+WAITNG:	DB	0,0			; a process waits for input
+;
+MXSPH:	DW	1			; mutual exclusion of waiting processes
+	DW	MXSPH+2
+	DW	MXSPH+2
+	DW	1
+	DW	MXSPH+8
+	DW	MXSPH+8
+CISPH:	DW	0			; input available
+	DW	CISPH+2
+	DW	CISPH+2
+	DW	0
+	DW	CISPH+8
+	DW	CISPH+8
+;
+RXBUF:	DS	512			; ring of console 0, ring of console 1
+;
+	COMMON	/?INIT?/
+;
+CONIN@::XOR	A
+	OUT0	(U0IER),A
+	LD	L,V.UAR0
+	LD	DE,CONISR
+	CALL	SETVEC##		; in AGRTC
+	LD	DE,CPOLL
+	CALL	LNKPOL##		; stays linked: it also switches the screen
+	LD	A,IER_RX
+	OUT0	(U0IER),A
+	RET
+;
+	CSEG
+;
+;  CONDR@: B = console, E = function code, C = char (for E=2, 10)
+;
+CONDR@::LD	A,E
+	OR	A
+	JR	Z,CN_ST			; 0: look-ahead input status
+	CP	2
+	JP	Z,CN_OUT		; 2: output
+	CP	10
+	JP	Z,CN_OPT		; 10: conditional output
+	DEC	A
+	JR	Z,CN_IN			; 1: input
+	CP	7
+	JP	Z,CN_ERR		; 8: enter error-message mode
+	CP	8
+	JP	Z,CN_ERR		; 9: leave it
+	XOR	A
+	RET
+;
+;  INDEX: HL = HL + B. Keeps the rest but the flags.
+;
+INDEX:	PUSH	DE
+	LD	E,B
+	LD	D,0
+	ADD	HL,DE
+	POP	DE
+	RET
+;
+;  PEEK: Z = ring of console B is empty, else C = next character, A = its index
+;
+PEEK:	LD	HL,RXTAIL
+	CALL	INDEX
+	LD	A,(HL)
+	LD	HL,RXHEAD
+	CALL	INDEX
+	CP	(HL)
+	RET	Z
+	LD	HL,RXBUF
+	LD	E,A
+	LD	D,B
+	ADD	HL,DE
+	LD	C,(HL)
+	RET				; NZ
+;
+;  0: status. Must not consume the character or dispatch.
+;
+CN_ST:	PUSH	BC
+	CALL	SWITCH			; also for a program that only polls
+	POP	BC
+	CALL	PEEK
+	LD	A,0
+	RET	Z
+	DEC	A
+	RET
+;
+;  1: input
+;
+CN_IN:	DI				; the ISR may change RXTAIL too
+	CALL	PEEK
+	JR	Z,CI_NO
+	INC	A
+	LD	HL,RXTAIL
+	CALL	INDEX
+	LD	(HL),A			; consume it
+	EI
+	LD	A,C
+	RET
+CI_NO:	EI
+	PUSH	BC
+	LD	HL,MXSPH
+	CALL	SEMAPH
+	CALL	WAIT##			; one process of a console at a time
+	POP	BC
+	PUSH	BC
+	LD	HL,WAITNG
+	CALL	INDEX
+	LD	(HL),0FFH		; the poll routine signals once and clears it
+	LD	HL,CISPH
+	CALL	SEMAPH
+	CALL	WAIT##
+	POP	BC
+	PUSH	BC
+	LD	HL,MXSPH
+	CALL	SEMAPH
+	CALL	SIGNAL##
+	POP	BC
+	JR	CN_IN
+;
+;  SEMAPH: HL = semaphore of console B in the pair at HL
+;
+SEMAPH:	LD	A,B
+	OR	A
+	RET	Z
+	LD	DE,6
+	ADD	HL,DE
+	RET
+;
+;  Poll routine, always linked
+;
+CPOLL:	DW	0,0			; poll list linkage
+	CALL	RELKEY
+	CALL	SWITCH
+	LD	B,0
+	CALL	CP.CON
+	INC	B
+CP.CON:	LD	HL,WAITNG
+	CALL	INDEX
+	LD	A,(HL)
+	OR	A
+	RET	Z			; nobody waits
+	PUSH	HL
+	CALL	PEEK
+	POP	HL
+	RET	Z
+	LD	(HL),0
+	LD	HL,CISPH
+	CALL	SEMAPH
+	PUSH	BC
+	CALL	SIGNAL##
+	POP	BC
+	RET
+;
+;  RELKEY: hand on a key that turned out not to switch
+;
+RELKEY:	LD	A,(KEYST)
+	OR	A
+	RET	Z
+	CP	3
+	RET	Z			; not asked yet
+	LD	B,ESCTIM
+	JR	C,RK_T
+	LD	B,ASKTIM
+RK_T:	LD	A,(KEYTIM)
+	LD	C,A
+	LD	A,(TICCNT##)
+	SUB	C
+	CP	B
+	RET	C
+	DI
+	JP_LIL	RK.ADL
+RK.ADL:	CALL_A	KEYREL			; looks at KEYST again
+	JP_SIS	RK.Z80
+RK.Z80:	EI
+	RET
+;
+;  SWITCH: ask for Alt, or show the console that gets the keys, if the one on
+;  the screen is not inside an escape sequence, or waits for input. Never
+;  waits: the UART takes 16 characters when it is empty. Uses A, BC, DE, HL.
+;
+SWITCH:	LD	A,(SCRCON)
+	LD	B,A
+	LD	A,(KEYST)
+	CP	3
+	JR	Z,SW_CHK
+	LD	A,(KEYCON)
+	CP	B
+	RET	Z
+SW_CHK:	LD	HL,WAITNG
+	CALL	INDEX
+	LD	A,(HL)
+	OR	A
+	JR	NZ,SW_NOW
+	LD	HL,OUTST
+	CALL	INDEX
+	LD	A,(HL)
+	OR	A
+	RET	NZ
+SW_NOW:	CALL	READY
+	RET	Z
+	LD	A,(KEYST)
+	CP	3
+	JR	Z,SW_ASK
+	LD	HL,SW_SEQ
+	LD	B,5
+	CALL	SW_LP
+	LD	A,(KEYCON)
+	LD	(SCRCON),A
+	OR	A
+	LD	A,'l'			; console 0: the normal screen
+	JR	Z,SW_END
+	LD	A,'h'
+SW_END:	OUT0	(U0THR),A
+	RET
+SW_ASK:	LD	A,(TICCNT##)
+	LD	(KEYTIM),A
+	LD	A,4
+	LD	(KEYST),A
+	LD	HL,SW_ALT
+	LD	B,5
+SW_LP:	LD	A,(HL)
+	OUT0	(U0THR),A
+	INC	HL
+	DJNZ	SW_LP
+	RET
+;
+SW_ALT:	DB	ESC,'_K'
+ALTKEY::DB	VK_ALT,'$'
+SW_SEQ:	DB	ESC,'[?47'
+;
+;  READY: NZ = the UART is empty and the VDP takes characters
+;
+READY:	IN0	A,(U0MSR)
+	AND	10H			; CTS
+	RET	Z
+	IN0	A,(U0LSR)
+	AND	20H			; THRE
+	RET
+;
+;  2: output C
+;
+CN_OUT:	PUSH	BC
+	CALL	SWITCH
+	POP	BC
+	LD	A,(SCRCON)
+	CP	B
+	LD	HL,1			; not on the screen: look again every tick
+	JR	NZ,CO_WT
+	CALL	READY
+	JR	NZ,CO_PUT
+	LD	HL,0
+CO_WT:	PUSH	BC
+	CALL	DELAY##
+	POP	BC
+	JR	CN_OUT
+CO_PUT:	OUT0	(U0THR),C
+;
+;  Follow escape sequences. OUTST: 0 = none, 1 = after ESC, 2 = in ESC [,
+;  3 = one more character, 4 = in ESC _ (up to $)
+;
+	LD	HL,OUTST
+	CALL	INDEX
+	LD	A,C
+	CP	ESC
+	LD	B,1
+	JR	Z,ES_SET
+	LD	B,(HL)
+	DEC	B
+	RET	M			; plain text
+	JR	Z,ES_1
+	DEC	B
+	JR	Z,ES_2
+	DEC	B
+	JR	Z,ES_SET		; B = 0
+	CP	'$'
+	RET	NZ
+	LD	B,0
+	JR	ES_SET
+ES_1:	LD	B,2
+	CP	'['
+	JR	Z,ES_SET
+	LD	B,4
+	CP	'_'
+	JR	Z,ES_SET
+	LD	B,3
+	CP	'#'
+	JR	Z,ES_SET
+	CP	'('
+	JR	Z,ES_SET
+	CP	')'
+	JR	Z,ES_SET
+	LD	B,0
+	JR	ES_SET
+ES_2:	CP	40H			; ends with @ to ~
+	RET	C
+ES_SET:	LD	(HL),B
+	RET
+;
+;  10: conditional output. A = 0FFh if C was sent, 0 if it would have to wait.
+;
+CN_OPT:	PUSH	BC
+	CALL	SWITCH
+	POP	BC
+	LD	A,(SCRCON)
+	CP	B
+	JR	NZ,COP_NO
+	CALL	READY
+	RET	Z
+	CALL	CO_PUT
+	LD	A,0FFH
+	RET
+COP_NO:	XOR	A
+	RET
+;
+;  8, 9: enter and leave error-message mode: CR-LF
+;
+CN_ERR:	PUSH	BC
+	LD	C,0DH
+	CALL	CN_OUT
+	POP	BC
+	LD	C,0AH
+	JP	CN_OUT
+;
+;  CONISR: UART0 receive interrupt, entered in ADL mode through the vector set
+;  by AGRTC. It stays in ADL mode with 24-bit addresses, so it works whichever
+;  bank is selected, and leaves MBASE alone.
+;
+CONISR:	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+CR_LP:	IN0	A,(U0LSR)
+	BIT	0,A			; another character?
+	JR	Z,CR_X
+	AND	LSR_BD			; parity / framing / break?
+	LD	C,A
+	IN0	A,(U0RBR)
+	LD	B,A
+	LD	A,C
+	OR	A
+	JR	NZ,CR_LP		; yes: discard it
+	OR	B
+	JR	Z,CR_LP			; discard NUL too
+	CP	7FH			; the Backspace key sends DEL
+	JR	NZ,CR_KEY
+	LD	B,8
+CR_KEY:	CALL_A	KEY
+	JR	CR_LP
+CR_X:	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	EI
+	RETI_L
+;
+;  KEY (ADL mode): character B from the terminal
+;
+KEY:	LDA_M	KEYST
+	OR	A
+	JR	Z,KEY_0
+	DEC	A
+	JR	Z,KEY_1
+	DEC	A
+	JR	Z,KEY_2
+	DEC	A
+	JR	Z,PUT			; 3: typed after F1
+	DEC	A
+	JR	NZ,KEY_5
+	LD	A,B			; 4
+	CP	'$'
+	JR	NZ,PUT
+	LD	A,5
+	JR	SETST
+KEY_5:	LD	A,B
+	CP	'1'
+	JR	NZ,KEYREL		; no Alt: the program's key
+	LDA_M	KEYFN
+	SUB	'P'
+	STA_M	KEYCON			; from now on the keys are for this one
+	XOR	A
+	JR	SETST
+KEY_2:	LD	A,B
+	CP	'P'
+	JR	Z,KEY_FN
+	CP	'Q'
+	JR	Z,KEY_FN
+	JR	KEY_NO
+KEY_FN:	STA_M	KEYFN
+	LD	A,3			; SWITCH asks
+	JR	SETST
+KEY_1:	LD	A,B
+	CP	'O'
+	LD	A,2
+	JR	Z,SETST
+KEY_NO:	PUSH	BC			; neither F1 nor F2
+	CALL_A	KEYREL
+	POP	BC
+KEY_0:	LD	A,B
+	CP	ESC
+	JR	NZ,PUT
+	LDA_M	TICCNT##
+	STA_M	KEYTIM
+	LD	A,1
+SETST:	STA_M	KEYST
+	RET
+;
+;  KEYREL (ADL mode, interrupts off): store what is held back
+;
+KEYREL:	LDA_M	KEYST
+	OR	A
+	RET	Z
+	LD	C,A
+	XOR	A
+	STA_M	KEYST
+	PUSH	BC
+	LD	B,ESC
+	CALL_A	PUT
+	POP	BC
+	DEC	C
+	RET	Z
+	PUSH	BC
+	LD	B,'O'
+	CALL_A	PUT
+	POP	BC
+	DEC	C
+	RET	Z
+	LDA_M	KEYFN
+	LD	B,A
+;
+;  PUT (ADL mode, interrupts off): character B into the ring of KEYCON
+;
+PUT:	LD24DE	0,0
+	LDA_M	KEYCON
+	LD	E,A
+	LD	D,A			; D = console, for later
+	PUSH	DE
+	LD	D,0
+	LD24HL	RXTAIL,EXT_RAM
+	ADD	HL,DE
+	LDA_M	ATNCHR##
+	CP	B			; attention character?
+	JR	NZ,PUT_1
+	DEC	HL
+	DEC	HL
+	LD	A,(HL)			; yes: discard the text typed ahead
+	INC	HL
+	INC	HL
+	LD	(HL),A
+PUT_1:	LD	C,(HL)			; C = tail
+	DEC	HL			; RXHEAD is 2 bytes before RXTAIL
+	DEC	HL
+	POP	DE
+	LD	A,(HL)
+	LD	E,A			; DE = place in the rings
+	INC	A
+	CP	C
+	RET	Z			; full: lost
+	LD	(HL),A
+	LD24HL	RXBUF,EXT_RAM
+	ADD	HL,DE
+	LD	(HL),B
+	RET
+;
+	END
