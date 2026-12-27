@@ -183,6 +183,23 @@ adds to that segment, raise it by as much, and check with `;M` or `;S`.
 The VDP's terminal has two screens, so two sessions fit it. More would need
 another way to keep the screens, and a bank each, out of the RAM disk.
 
+## Printing
+
+Printer `A:` and queue `A:` of `AGNET`, `AGETH` and `AGATT` are those of `tdfsd`
+node `0101h` (`printer A` in its configuration says where a job goes). Programs
+print to the spooler, on `K:`.
+
+```text
+queue k:letter.txt      print a text file
+print printer=a         programs print directly from now on
+print queue=a           and to the spooler again
+print                   how is it set?
+```
+
+The queue reads the file from a drive of its own machine. So the spool drive and
+the files for `QUEUE` must be on `K:`, `L:` or `N:`. A file on `C:` is `not
+queued`; copy it to `K:` first. `AGSGL` has no printer.
+
 ## Files
 
 `AG` starts the names, so that they are not confused with those of other boards.
