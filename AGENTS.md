@@ -180,7 +180,7 @@ disagree, tell John before you pick one.
 | `Min-Ez/` | Min-eZ drivers (`.MAC`, CRLF), `.GEN`/`.PAR` for TDSGL, TDBPI and the loader TDLOAD; its README has the memory map, the drives and the differences from the guide |
 | `Agon/` | AgonLight2 (eZ80F92, MOS) drivers (`.MAC`, CRLF), `.GEN`/`.PAR` for AGSGL, AGNET (serial), AGETH (Ethernet; AGATT is the same with ATTACH), AGMUL (AGETH with two sessions), AGALL (AGMUL with ATTACH) and the loader AGLOAD, `build.sh`, `test/gate.py`; see its README |
 | `package/` | `mkpackage.py BOARD OUTDIR` makes the standalone zip of a board (settings in `BOARD/package/`), `simtest.py` rebuilds it under TurboDOS in SIMH and compares; see its README and the skill `turbodos-package` |
-| `images/` | the bootable 1.44 SIMH release image and the packages of the Min-eZ and the AgonLight2 (zips) |
+| `images/` | the bootable 1.44 SIMH release image (zip). The standalone package of a board is in the board's directory: `Min-Ez/turbodos-1.44-minez.zip`, `Agon/turbodos-1.44-agonlight2.zip` |
 
 ## Build and test
 
@@ -230,7 +230,7 @@ Agon emulator (Agon/README.md "Testing"), then John's board.
 * Commit messages: a subject line, then a short body on what changed and
   why. Name the module or `Min-eZ` in the subject.
 * Don't commit `.REL`, `.COM`, `.SYS` or listings; the zips in
-  `images/` are the exception.
+  `images/` and the board directories are the exception.
 * Update README.md (and Min-Ez/README.md) when a module, a system or the
   build changes.
 
