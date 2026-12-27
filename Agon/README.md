@@ -148,6 +148,23 @@ CONAST = 0,(ATTACH)     in the .PAR file
 ATTYLD = 0FF
 ```
 
+## Printing
+
+Printer `A:` and queue `A:` of `AGNET`, `AGETH` and `AGATT` are those of `tdfsd`
+node `0101h` (`printer A` in its configuration says where a job goes). Programs
+print to the spooler, on `K:`.
+
+```text
+queue k:letter.txt      print a text file
+print printer=a         programs print directly from now on
+print queue=a           and to the spooler again
+print                   how is it set?
+```
+
+The queue reads the file from a drive of its own machine. So the spool drive and
+the files for `QUEUE` must be on `K:`, `L:` or `N:`. A file on `C:` is `not
+queued`; copy it to `K:` first. `AGSGL` has no printer.
+
 ## Files
 
 `AG` starts the names, so that they are not confused with those of other boards.
