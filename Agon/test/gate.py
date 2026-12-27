@@ -4,10 +4,12 @@
     Agon/test/gate.py OUTDIR COMDIR [test]...
 
 OUTDIR   output of Agon/build.sh
-COMDIR   folder with the TurboDOS commands (COPY.COM, DATE.COM, DIR.COM, ...)
+COMDIR   folder with the TurboDOS commands (COPY.COM, DATE.COM, DIR.COM,
+         PRINT.COM, QUEUE.COM, ...)
 sgl      AGSGL: disks, clock, console
 net      AGNET over UART1 (a TCP connection) with a tdfsd that is a member
-         (node 0102h, circuit 3), and through it the controller (node 0101h)
+         (node 0102h, circuit 3), and through it the controller (node 0101h).
+         Also prints on the controller, as eth and ethbad do
 card     AGSGL from a FAT32 card image, so with MOS's own SD card code
          (needs the Python package pyfatfs)
 eth      AGETH over the emulator's ENC28J60, with the controller and a member on
@@ -39,6 +41,10 @@ EMUDIR = EMU.split('/target/')[0]
 RAND = random.Random(1).randbytes(100096)       # whole records
 UGLY = bytes([0x7E, 0x7D]) * 5000 + bytes(112)  # doubled in tdfsd's frames
 PROMPT = rb'\d+[A-P]>$'
+PAPER = b''.join(b'Line %03d for the printer\r\n' % i for i in range(20)) + b'\f'
+# LST.COM prints PAPER with C-function 5: LD HL,PAPER / loop: LD A,(HL), OR A,
+# JP Z,0, PUSH HL, LD E,A, LD C,5, CALL 5, POP HL, INC HL, JR loop
+LST = bytes.fromhex('211301 7E B7 CA0000 E5 5F 0E05 CD0500 E1 23 18F0') + PAPER + b'\0'
 
 
 class Agon:
@@ -105,6 +111,7 @@ def images(d):
         cpmimg.write(c, os.path.basename(f), open(f, 'rb').read())
     cpmimg.write(c, 'RAND.BIN', RAND)
     cpmimg.write(c, 'UGLY.BIN', UGLY)
+    cpmimg.write(c, 'LST.COM', LST)
     open(f'{d}/cpmc.dsk', 'wb').write(c)
     for x in 'defghij':
         open(f'{d}/cpm{x}.dsk', 'wb').write(cpmimg.new())
@@ -177,6 +184,27 @@ def start_servers(tmp, listener='memb'):
     return servers, port, uport
 
 
+def printing(check, a, tmp, slow=1):
+    """Print on printer A: of the controller, spooled, queued and direct"""
+    def printed(what, *commands):
+        before = set(glob.glob(f'{tmp}/ctrl/spool/*.prn'))
+        text = ''.join(a.cmd(c, 30 * slow) for c in commands)
+        end = time.time() + 5
+        while not (new := set(glob.glob(f'{tmp}/ctrl/spool/*.prn')) - before) and time.time() < end:
+            time.sleep(.1)
+        data = [open(f, 'rb').read() for f in new]
+        check(what, data == [PAPER] and all('/A-' in f for f in new), text + repr(data))
+
+    open(f'{tmp}/ctrl/PAPER.TXT', 'wb').write(PAPER)
+    t = a.cmd('print')
+    check('PRINT: to the spooler on K:, queue A', re.search(r'(?si)spooler on drive K.*queue A', t), t)
+    printed('a program prints, spooled', 'lst')
+    check('spool file deleted after printing', not [f for f in os.listdir(f'{tmp}/ctrl') if 'PRINT' in f.upper()])
+    printed('QUEUE of a file on K:', 'queue k:paper.txt')
+    printed('a program prints, direct', 'print printer=a', 'lst')
+    printed('back to the spooler', 'print queue=a', 'lst')
+
+
 def net(check, tmp):
     images(f'{tmp}/sd/td')
     servers, port, _ = start_servers(tmp)
@@ -193,6 +221,7 @@ def net(check, tmp):
             check(f'copy from {x.upper()}:', True, f'{len(RAND) / (time.time() - t) / 1000:.1f} KB/s')
             a.cmd(f'copy rand.bin {x}:up.bin', 90)
             a.cmd(f'copy ugly.bin {x}:', 60)
+        printing(check, a, tmp)
         size = os.path.getsize(f'{tmp}/memb.log')
         boot = int(re.findall('0x0100 up .boot id ([0-9A-F]+)', open(f'{tmp}/memb.log').read())[0], 16)
         # HELLO sent two other fields in place of these bytes once, both zero
@@ -291,6 +320,7 @@ def eth(check, tmp, env={}, files=('DOWN.BIN', 'RAND.BIN', 'UGLY.BIN'), slow=1):
                     a.cmd(f'copy {f} {x}:{"up.bin" if f == "RAND.BIN" else ""}', 60 * slow)
                 check(f'copy {f} ' + (f'from {x.upper()}:' if f == 'DOWN.BIN' else f'to {x.upper()}:'), True,
                       f'{(10 if f == "UGLY.BIN" else 100) / (time.time() - t):.1f} KB/s')
+        printing(check, a, tmp, slow)
         size = len(ctrl())
         servers[0].send_signal(signal.SIGSTOP)  # the Agon takes tdfsd for lost and says HELLO
         time.sleep(9)
