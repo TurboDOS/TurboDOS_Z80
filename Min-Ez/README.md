@@ -177,7 +177,7 @@ tdattach -n 3 0329          # session 3
 tdattach --status 0329      # who has which session
 ```
 
-The number is the board's node, from `tdfsd`'s log. All of [Two sessions](#two-sessions) is true here too: 63 KB for each session, no `BANK 0`, and so on.
+The number is the board's node, from `tdfsd`'s log. `tdattach` has to connect to the `tdfsd` that has the board's serial line, so run it there, or name it with `-s`: another `tdfsd` does not pass its calls on. All of [Two sessions](#two-sessions) is true here too: 63 KB for each session, no `BANK 0`, and so on.
 
 - **The sessions exist from the start**, each with 64 KB at the end of the RAM, so the RAM disk `A:` is 256 KB smaller than in `TDBPI`. A file that CP/M or another system has put there makes `A:` not ready.
 - **A session goes on when its user detaches** (Ctrl-] `d`), or when the connection is lost, after 10 seconds. The next `tdattach` of the same user goes back to it. The last 255 characters of output are kept for that.
