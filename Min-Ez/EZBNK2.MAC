@@ -1,0 +1,151 @@
+	TITLE	TurboDOS Bank Driver for Min-eZ V1.xM without Common Memory
+	SUBTTL	MBASE and 24-bit copies
+;
+;	EZBNK2.MAC
+;	Bank driver for EZBKMGR, in place of EZBNK (SELBNK) for BNKMGR.
+;
+;	Bank 0 is MBASE = 20h (20,0000h), TurboDOS. A program's bank is any other
+;	64 KB of the external RAM: PRGBNK has the upper byte of its address. The
+;	on-chip RAM is not used, so each bank is the external RAM up to FFFFh.
+;
+;	MBASE can only be loaded in ADL mode, by code that has a fixed 24-bit
+;	address. That code is here, in bank 0, and nothing has to be at the same
+;	address in both banks. Interrupts may stay on: their routines run on the
+;	ADL stack, and EZRTC and EZTSL save and restore MBASE.
+;
+;	GATEC, GATET	24-bit entries for a program's C- and T-functions
+;	GATEE		the same for the end of a program's error routine
+;	RTPRG		back to the program after a function
+;	GOPRG		go to address HL in the program's bank
+;	BNKIN, BNKOUT	copy from and to the program's bank
+;
+	.Z80
+	INCLUDE	MINEZ.INC
+;
+	NAME	('EZBNK2')
+;
+;	In ADL mode: MBASE = program's bank. Keeps A.
+;
+TOPRG	MACRO
+	PUSH	AF
+	DB	3AH			; LD A,(PRGBNK) in ADL=1
+	DW	PRGBNK
+	DB	EXT_RAM
+	LD_MB_A
+	POP	AF
+	ENDM
+;
+	DSEG
+;
+PRGBNK::DB	0			; bits 23-16 of the program's bank. BNKINA
+					; sets it, EZSES changes it
+;
+	COMMON	/?INIT?/
+;
+;	BNKINA: switch the on-chip RAM off, or it would hide part of a bank: EZRTC
+;	makes RAMADU follow MBASE. TDLOAD has moved it away before it loaded the
+;	system, so all of the system is in the external RAM. The program's bank is
+;	the last 64 KB of the external RAM.
+;
+BNKINA::XOR	A
+	OUT0	(RAMCTL),A
+	RAMTOP
+	LD	(PRGBNK),A
+	RET
+;
+	CSEG
+;
+;	From a program, by JP.LIL, so in ADL mode and with the program's MBASE
+;	and Z80 stack pointer
+;
+GATEC::	LD	A,EXT_RAM		; A is not a parameter of a function
+	LD_MB_A
+	JP_SIS	BKCENT##
+GATET::	LD	A,EXT_RAM
+	LD_MB_A
+	JP_SIS	BKTENT##
+GATEE::	PUSH	AF			; A is the result
+	LD	A,EXT_RAM
+	LD_MB_A
+	POP	AF
+	JP_SIS	BKEENT##
+;
+;	To a program. SP is set already. All registers but HL of GOPRG are kept.
+;	The next process is only chosen in bank 0's Z80 code, so sessions can't
+;	disturb each other in GP.JP.
+;
+RTPRG::	JP_LIL	RP.ADL
+RP.ADL:	TOPRG
+	JP_SIS	PBRET##
+GOPRG::	LD	(GP.JP+2),HL
+	JP_LIL	GP.ADL
+GP.ADL:	TOPRG
+GP.JP:	JP_SIS	0
+;
+;	BNKIN: copy BC bytes from HL in the program's bank to DE in bank 0
+;	BNKOUT: copy BC bytes from HL in bank 0 to DE in the program's bank
+;	Not more than up to the end of the program's bank: the next bank may
+;	belong to somebody else. Keep IX and IY.
+;
+BNKIN::	CALL	CLIP
+	RET	Z
+	LD	A,(PRGBNK)
+	JP_LIL	BI.ADL
+BI.ADL:	PUSH	BC			; the upper bytes of the registers are
+	PUSH	DE			; undefined: set them on the ADL stack
+	PUSH	HL
+	LD24HL	2,0
+	ADD	HL,SP
+	LD	(HL),A
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	(HL),EXT_RAM
+	JR	COPY
+;
+BNKOUT::EX	DE,HL
+	CALL	CLIP
+	RET	Z
+	EX	DE,HL
+	LD	A,(PRGBNK)
+	JP_LIL	BO.ADL
+BO.ADL:	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD24HL	2,0
+	ADD	HL,SP
+	LD	(HL),EXT_RAM
+	INC	HL
+	INC	HL
+	INC	HL
+	LD	(HL),A
+COPY:	INC	HL
+	INC	HL
+	INC	HL
+	LD	(HL),0
+	POP	HL
+	POP	DE
+	POP	BC
+	LDIR
+	JP_SIS	CP.RET
+CP.RET:	RET
+;
+;	CLIP: shorten BC if HL + BC is beyond 10000H. Z if BC = 0.
+;
+CLIP:	LD	A,B
+	OR	C
+	RET	Z
+	PUSH	HL
+	ADD	HL,BC
+	JR	NC,CL.OK
+	LD	A,C
+	SUB	L
+	LD	C,A
+	LD	A,B
+	SBC	A,H
+	LD	B,A
+CL.OK:	POP	HL
+	OR	0FFH
+	RET
+;
+	END

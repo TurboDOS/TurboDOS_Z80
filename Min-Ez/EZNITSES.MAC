@@ -1,0 +1,21 @@
+	TITLE	TurboDOS Initialization Routines (Min-eZ V1.1M, sessions)
+;
+;	EZNITSES.MAC
+;	Hardware init for TDMUL (two sessions, no common memory, no network)
+;
+	.Z80
+	NAME	('EZNITM')
+;
+	COMMON	/?INIT?/
+;
+HDWNIT::
+	CALL	BNKINA##		; on-chip RAM off, bank for programs
+	CALL	RTCNIT##		; MADL=1 IVT, BCD RTC, Timer 1 60 Hz
+	CALL	TSNIT##			; time slice; needs the vector of RTCNIT
+	CALL	CONINA##		; both terminals; needs the IVT of RTCNIT
+	CALL	DSKINA##		; RAM disk and MRAM (EZDSKRAM, A)
+	CALL	DSKINB##		; ROM disk (EZDSKROM, B)
+	CALL	DSKINC##		; SD card (EZDSKSD, C)
+	JP	SESNIT##		; the other session
+;
+	END

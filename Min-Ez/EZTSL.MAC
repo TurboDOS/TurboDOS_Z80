@@ -1,0 +1,118 @@
+	TITLE	TurboDOS Time Slice for the Min-eZ
+;
+;	EZTSL.MAC
+;	Lets other processes run while a program calculates. The guide has the
+;	clock interrupt end in ISRXIT#, which dispatches from there. Here it
+;	can't: it must return with RETI.L (see EZRTC). So TSNIT puts TSISR before
+;	the routine of EZRTC. If the tick came while a program ran in its bank,
+;	TSISR changes the interrupt's return address, and the bank it returns to,
+;	to TSLICE in bank 0. That dispatches as ISRXIT# does, and goes back to the
+;	program.
+;
+;	Only programs are stopped, never TurboDOS. Their own stack is not touched.
+;	A program that turns interrupts off, or runs in ADL mode, is not stopped.
+;
+;	TSBEG to TSEND belongs to the program. With several sessions EZSES swaps it.
+;	Needs EZBNK2.
+;
+	.Z80
+	INCLUDE	MINEZ.INC
+;
+	NAME	('EZTSL')
+;
+	DSEG
+;
+TSBEG::	DS	40			; stack: 12 bytes, and what the kernel needs
+TSTOP:					; to dispatch
+TSSP:	DW	0			; the program's SP
+TSPC:	DW	0			; where it goes on
+TSEND::
+;
+	CSEG
+;
+;	TSISR: clock interrupt, entered in ADL mode. On the ADL stack are the mode
+;	of the interrupted code (2 = Z80) and its address.
+;
+TSISR:	PUSH	AF
+	LD_A_MB
+	CP	EXT_RAM			; TurboDOS?
+	JR	Z,TI.X
+	PUSH	HL
+	LD24HL	6,0
+	ADD	HL,SP
+	LD	A,(HL)
+	CP	2
+	JR	NZ,TI.NO
+	PUSH	DE
+	LD24DE	TSLICE,0
+	INC	HL
+	LD	A,(HL)
+	LD	(HL),E
+	DB	32H			; LD (TSPC),A in ADL=1
+	DW	TSPC
+	DB	EXT_RAM
+	INC	HL
+	LD	A,(HL)
+	LD	(HL),D
+	DB	32H			; LD (TSPC+1),A in ADL=1
+	DW	TSPC+1
+	DB	EXT_RAM
+	POP	DE
+	LD	A,EXT_RAM
+	LD_MB_A
+TI.NO:	POP	HL
+TI.X:	POP	AF
+	DB	0C3H			; JP in ADL=1 to the routine of EZRTC
+TI.OLD:	DB	0,0,0			; TSNIT stores its address
+;
+;	TSLICE: the program goes on here, in bank 0, with all of its registers
+;
+TSLICE:	LD	(TSSP),SP
+	LD	SP,TSTOP
+	PUSH	AF
+	EX	AF,AF'
+	PUSH	AF
+	EXX
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	EXX
+	PUSH	HL			; the dispatcher keeps BC, DE, IX and IY
+	CALL	SETDRF##
+	CALL	DSPIFR##
+	LD	HL,(TSPC)		; from here on no other process runs
+	LD	(TS.JP+2),HL
+	POP	HL
+	EXX
+	POP	HL
+	POP	DE
+	POP	BC
+	EXX
+	POP	AF
+	EX	AF,AF'
+	POP	AF
+	LD	SP,(TSSP)
+	JP_LIL	TS.ADL
+TS.ADL:	PUSH	AF
+	DB	3AH			; LD A,(PRGBNK) in ADL=1
+	DW	PRGBNK##
+	DB	EXT_RAM
+	LD_MB_A
+	POP	AF
+TS.JP:	JP_SIS	0
+;
+	COMMON	/?INIT?/
+;
+;	TSNIT: called by HDWNIT after RTCNIT, which sets the vector
+;
+TSNIT::	JP_LIL	TN.ADL
+TN.ADL:	LD24HL	IVTPAG*256+T1VEC,IVTU
+	LD24DE	TI.OLD,EXT_RAM
+	LD24BC	3,0
+	LDIR
+	JP_SIS	TN.Z80
+TN.Z80:	LD	L,T1VEC
+	LD	DE,TSISR
+	JP	SETVEC##
+;
+	END

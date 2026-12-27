@@ -1,0 +1,282 @@
+	TITLE	Several User Sessions on the Min-eZ
+	SUBTTL	One copy of LCLUSR and CMDINT, with the state swapped
+;
+;	EZSES.MAC
+;	TurboDOS has one local user: LCLUSR, CMDINT, EZBKMGR, DOMGR, FANLED,
+;	CONMGR and AUTLOD keep that user's state at fixed addresses. The files
+;	are different: the kernel keeps their state in the process descriptor.
+;
+;	So a second session needs its own process, its own bank for programs and
+;	its own copy of that state. SESNIT makes them. The dispatcher calls
+;	SESSWP before it resumes a process: if that is the process of a session
+;	whose state is not in place, SESSWP saves the state that is, and loads
+;	the other one, with the bank in PRGBNK. Processes that are not a session
+;	(FLUSHR, ...) don't touch the state and leave it alone.
+;
+;	CMDINT leaves the file names and the command tail for a program in the
+;	base page of bank 0, and XFRBNK copies them to the program's bank. The
+;	other session can run in between, so these bytes are swapped too (AGSES
+;	does not do this).
+;
+;	Session n has entry n of CONAST. Its programs run in the 64 KB of RAM
+;	below those of session n-1; session 1 has the last 64 KB. RAMBKS (EZDSKRAM)
+;	keeps the RAM disk out of them: set it to the number of sessions.
+;	Only bank 1 can be used for programs: MEMBLL in the .PAR file makes BANK 0
+;	fail, because all sessions would share it.
+;
+;	.GEN: with STDMASTR's modules, EZBKMGR, EZBNK2 and EZTSL.
+;
+	.Z80
+;
+	NAME	('EZSES')
+;
+NSES	EQU	2			; sessions; each needs a bank and a console
+;
+;	Session table entry
+SENODE	EQU	0			; process, as in the ready list (word)
+SEAREA	EQU	2			; saved state (word)
+SEBANK	EQU	4			; upper byte of the bank for programs
+SELEN	EQU	5
+;
+	DSEG
+;
+SESTAB:	DW	0,0
+	DB	0			; SESNIT fills in the banks
+	DW	0,0
+	DB	0
+SESCUR:	DW	SESTAB			; entry whose state is in place
+LASTTK:	DB	0			; TICCNT at the last SETDRF or SESSWP
+;
+;	The state: start and end, which SESNIT replaces by the length
+;
+SEGTAB:	DW	MEMRES##,LCLDSE##
+	DW	CLBLEN##,CLBDSE##
+	DW	CURBNK##,BNKDSE##
+	DW	DODSG##,DODSE##
+	DW	FANDSG##,FANDSE##
+	DW	COLCNT##,COLDSE##
+	DW	AUTDSG##,AUTDSE##
+	DW	TSBEG##,TSEND##		; EZTSL
+SEGBAS:	DW	0,1			; base page, from the end of SESNIT on:
+	DW	5CH,0A4H		; drive and user, file names, command tail
+	DW	0
+SWRET:	DW	0			; return address of SESSWP
+BASLEN	EQU	1+0A4H
+	DS	24
+SWSTK:
+;
+	CSEG
+;
+;	SETDR1, SETDR2: TurboDOS calls them in every function. In a system
+;	without a clock interrupt RTCNUL asks for a dispatch there now and then.
+;	Here ask when a tick has passed since the process was resumed (SESSWP):
+;	EZTSL stops programs, but not TurboDOS.
+;	A program that only polls the keyboard, or copies files, then lets the
+;	other session run.
+;
+SETDR1::
+SETDR2::LD	A,(TICCNT##)
+	LD	HL,LASTTK
+	CP	(HL)
+	RET	Z
+	LD	(HL),A
+	JP	SETDRF##
+;
+;	SESSWP: called by RESUME in DSPCHR, with interrupts on. No interrupt
+;	routine uses the state.
+;
+SESSWP::LD	A,(TICCNT##)
+	LD	(LASTTK),A		; its turn begins
+	LD	DE,(RDYSPH##+2)		; process that runs next
+	LD	HL,(LCLTOS##)		; process of the state in place
+	OR	A
+	SBC	HL,DE
+	RET	Z
+	POP	HL			; the first time this is the stack of
+	LD	(SWRET),HL		; SYSNIT, in the base page. Nothing in it
+	LD	SP,SWSTK		; is used again
+	CALL	SWAP
+	LD	HL,(SWRET)
+	JP	(HL)
+;
+SWAP:	LD	HL,SESTAB
+	LD	B,NSES
+SW.FND:	LD	A,(HL)			; a session?
+	INC	HL
+	CP	E
+	JR	NZ,SW.NXT
+	LD	A,(HL)
+	CP	D
+	JR	Z,SW.GOT
+SW.NXT:	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	DJNZ	SW.FND
+	RET
+SW.GOT:	DEC	HL
+	PUSH	HL
+	LD	HL,(SESCUR)
+	CALL	SAVSES
+	POP	HL
+	LD	(SESCUR),HL
+;
+;	LODSES: load the state of entry HL
+;
+LODSES:	INC	HL
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	LD	A,(HL)
+	LD	(PRGBNK##),A
+	LD	A,0EBH			; EX DE,HL: from the area
+	JR	COPSES
+;
+;	SAVSES: save the state in entry HL
+;
+SAVSES:	LD	DE,(LCLTOS##)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	XOR	A			; NOP: to the area
+;
+;	Copy between the area at DE and the segments
+;
+COPSES:	LD	(CS.DIR),A
+	LD	(CS.BAK),A
+	LD	HL,SEGTAB
+CS.LOP:	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	INC	HL
+	LD	A,B
+	OR	C
+	RET	Z
+	PUSH	BC
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	INC	HL
+	EX	(SP),HL			; HL = segment, DE = area, BC = length
+CS.DIR:	NOP
+	LDIR
+CS.BAK:	NOP				; DE = area again
+	POP	HL
+	JR	CS.LOP
+;
+	COMMON	/?INIT?/
+;
+;	SESNIT: called by HDWNIT, before SYSNIT calls LCLNIT for session 1
+;
+SESNIT::LD	DE,SEGTAB		; end -> length
+	LD	BC,0			; BC = all of them
+SN.LEN:	LD	A,(DE)
+	LD	L,A
+	INC	DE
+	LD	A,(DE)
+	LD	H,A
+	INC	DE
+	OR	L
+	JR	Z,SN.ALL
+	PUSH	HL
+	LD	A,(DE)
+	LD	L,A
+	INC	DE
+	LD	A,(DE)
+	LD	H,A			; HL = end
+	EX	(SP),HL
+	EX	DE,HL
+	EX	(SP),HL			; HL = end, DE = start, (SP) = table
+	OR	A
+	SBC	HL,DE
+	EX	DE,HL
+	POP	HL
+	LD	(HL),D
+	DEC	HL
+	LD	(HL),E
+	INC	HL
+	INC	HL
+	EX	DE,HL			; HL = length, DE = next
+	ADD	HL,BC
+	LD	C,L
+	LD	B,H
+	JR	SN.LEN
+;
+SN.ALL:	LD	HL,BASLEN
+	ADD	HL,BC
+	LD	C,L
+	LD	B,H
+	LD	HL,SESTAB+SEAREA
+	LD	A,NSES
+SN.ARE:	PUSH	AF
+	PUSH	HL
+	PUSH	BC
+	LD	L,C
+	LD	H,B
+	CALL	ALLOC##
+	POP	BC
+	EX	DE,HL
+	POP	HL
+	OR	A
+	JR	NZ,SN.NO		; no memory: one session
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	PUSH	HL			; clear it
+	PUSH	BC
+	LD	L,E
+	LD	H,D
+	INC	DE
+	DEC	BC
+	LD	(HL),0
+	LDIR
+	POP	BC
+	POP	HL
+	LD	DE,SELEN-1
+	ADD	HL,DE
+	POP	AF
+	DEC	A
+	JR	NZ,SN.ARE
+;
+	LD	HL,SESTAB+SEBANK	; banks
+	LD	DE,SELEN
+	LD	A,(PRGBNK##)
+	LD	B,NSES
+SN.BNK:	LD	(HL),A
+	DEC	A
+	ADD	HL,DE
+	DJNZ	SN.BNK
+;
+	LD	HL,SESTAB		; the state as it was linked
+	CALL	SAVSES
+	LD	A,2
+	LD	HL,SESTAB+SELEN
+SN.SES:	PUSH	AF
+	PUSH	HL
+	LD	(CONNUM##),A
+	CALL	LCLNIT##		; process and command line buffer
+	POP	HL
+	PUSH	HL
+	CALL	SAVSES
+	LD	HL,SESTAB
+	CALL	LODSES
+	POP	HL
+	LD	DE,SELEN
+	ADD	HL,DE
+	POP	AF
+	INC	A
+	CP	NSES+1
+	JR	C,SN.SES
+	LD	HL,4			; from now on with the base page
+	LD	(SEGBAS),HL
+	RET
+SN.NO:	POP	AF
+	RET
+;
+	END

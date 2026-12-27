@@ -1,0 +1,349 @@
+	TITLE	TurboDOS Console Driver for Min-eZ, both serial ports
+	SUBTTL	UART0 and UART1, 8N1 with RTS/CTS flow control
+;
+;	EZCON2.MAC
+;	EZCON for two terminals: unit 0 is UART0, unit 1 is UART1 (the two ports
+;	of the CP2105 USB bridge). It takes the place of EZCON in a system with
+;	two sessions; UART1 is then not free for the network (EZCKTU1).
+;
+;	It works as EZCON does; see there for the reasons:
+;	* Receive interrupts fill a ring buffer of 256 characters for each unit,
+;	  and drop RTS while that is nearly full.
+;	* The attention character discards the text typed ahead of it.
+;	* A process that waits for input waits for a semaphore. A poll routine
+;	  signals it, because the interrupt routine runs in ADL mode.
+;
+;	Without a terminal program on its port CTS is off, and output to that
+;	unit waits, a tick at a time, so the other unit is not slowed down.
+;
+;	CONBRG	patch point: baud rate divisors of the units, 27 = 115200
+;
+;	CONDR@: B = unit, E = 0 status, 1 input, 2 output, 8/9 error message mode,
+;	10 conditional output. CONIN@ must be called after RTCNIT.
+;
+	.Z80
+	INCLUDE	MINEZ.INC
+;
+	NAME	('EZCON2')
+;
+NUNIT	EQU	2
+U0VEC	EQU	70H			; vector offsets (PS0192)
+U1VEC	EQU	74H
+;
+;	UART registers, from the base port of the unit (0C0H, 0D0H)
+RBR	EQU	0
+THR	EQU	0
+BRGL	EQU	0
+IER	EQU	1
+BRGH	EQU	1
+FCTL	EQU	2
+LCTL	EQU	3
+MCTL	EQU	4
+LSR	EQU	5
+MSR	EQU	6
+;
+RXOFF	EQU	192			; drop RTS at this many characters
+RXON	EQU	64			; raise RTS again below this many
+LSR_BD	EQU	1CH			; LSR errors of the character itself (PE FE BI)
+IER_RX	EQU	01H			; IER receive interrupt enable (bit 0)
+;
+;	Control block of a unit
+;
+RXHEAD	EQU	0			; ring index of the next character stored
+RXTAIL	EQU	1			; ring index of the next character read
+UPORT	EQU	2			; base port
+UMXSPH	EQU	3			; semaphore: one process at a time
+UCISPH	EQU	9			; semaphore: input available
+UPOLL	EQU	15			; poll routine (4 bytes linkage, then code)
+URING	EQU	25			; ring buffer
+UCBLEN	EQU	URING+256
+;
+UCBDEF	MACRO	LBL,PORT
+	LOCAL	MX,CI
+LBL:	DB	0,0,PORT
+MX:	DW	1
+	DW	MX+2,MX+2
+CI:	DW	0
+	DW	CI+2,CI+2
+	DW	0,0			; poll routine
+	LD	DE,LBL
+	JP	CIPRTN
+	DS	256
+	ENDM
+;
+	DSEG
+;
+CONBRG::DB	BRG115,BRG115
+	UCBDEF	UCB0,0C0H
+	UCBDEF	UCB1,0D0H
+;
+	COMMON	/?INIT?/
+;
+CONIN@::LD	L,U0VEC
+	LD	DE,CR0ISR
+	CALL	SETVEC##
+	LD	L,U1VEC
+	LD	DE,CR1ISR
+	CALL	SETVEC##
+	LD	A,(CONBRG)
+	LD	C,0C0H
+	CALL	CI.UNI
+	LD	A,(CONBRG+1)
+	LD	C,0D0H
+CI.UNI:	LD	E,A			; set up the UART at port C
+	LD	HL,CI.TAB
+	LD	B,CI.NUM
+CI.LP:	PUSH	BC
+	LD	A,(HL)			; register
+	INC	HL
+	ADD	A,C
+	LD	C,A
+	LD	A,(HL)			; value; 0FFH = the divisor
+	INC	HL
+	CP	0FFH
+	JR	NZ,CI.OUT
+	LD	A,E
+CI.OUT:	LD	B,0			; the on-chip ports are at 00xxH
+	OUT	(C),A
+	POP	BC
+	DJNZ	CI.LP
+	RET
+;
+CI.TAB:	DB	LCTL,LCTL_8		; no divisor access: IER is IER
+	DB	IER,0
+	DB	LCTL,LCTL_D
+	DB	BRGL,0FFH
+	DB	BRGH,0
+	DB	LCTL,LCTL_8
+	DB	FCTL,FCTL_E		; FIFO on, and empty
+	DB	MCTL,MCTL_D OR MCTL_R
+	DB	IER,IER_RX
+CI.NUM	EQU	($-CI.TAB)/2
+;
+	CSEG
+;
+;	Driver entry
+;
+CONDR@::PUSH	IX
+	CALL	CONDRV
+	POP	IX
+	RET
+CONDRV:	LD	A,B
+	CP	NUNIT
+	JR	NC,CN.NO
+	LD	IX,UCB0
+	OR	A
+	JR	Z,CN.FCN
+	LD	IX,UCB1
+CN.FCN:	LD	A,E
+	OR	A
+	JR	Z,CONST
+	DEC	A
+	JR	Z,CONIN
+	DEC	A
+	JP	Z,CONOUT
+	CP	10-2
+	JP	Z,CONOPT
+	CP	8-2
+	JP	Z,CONERR
+	CP	9-2
+	JP	Z,CONERR
+CN.NO:	XOR	A
+	RET
+;
+;	Status: A = 0FFH and C = character, or A = 0. The character stays.
+;
+CONST:	LD	A,(IX+RXTAIL)
+	CP	(IX+RXHEAD)
+	JR	Z,CN.NO
+	CALL	RINGCH
+	LD	C,(HL)
+	LD	A,0FFH
+	RET
+RINGCH:	LD	E,A			; HL = character A of the ring. Keeps A
+	LD	D,0
+	PUSH	IX
+	POP	HL
+	ADD	HL,DE
+	LD	DE,URING
+	ADD	HL,DE
+	RET
+;
+;	Input
+;
+CONIN:	DI				; the ISR may change RXTAIL too
+	LD	A,(IX+RXTAIL)
+	CP	(IX+RXHEAD)
+	JR	NZ,CI.GOT
+	EI
+	LD	DE,UMXSPH		; one process at a time: there is only one
+	CALL	UCBADR			; poll routine to link
+	CALL	WAIT##
+	LD	DE,UPOLL
+	CALL	UCBADR
+	EX	DE,HL
+	CALL	LNKPOL##
+	PUSH	IX
+	POP	DE
+	CALL	CIPRTN			; pretest
+	LD	DE,UCISPH
+	CALL	UCBADR
+	CALL	WAIT##
+	LD	DE,UMXSPH
+	CALL	UCBADR
+	CALL	SIGNAL##
+	JR	CONIN
+CI.GOT:	CALL	RINGCH
+	LD	E,(HL)			; E = character
+	INC	A
+	LD	(IX+RXTAIL),A
+	EI
+	LD	D,A
+	LD	A,(IX+RXHEAD)
+	SUB	D			; characters left
+	CP	RXON
+	LD	A,E
+	RET	NC
+	LD	A,MCTL_D OR MCTL_R	; room again: raise RTS
+	LD	D,MCTL
+	CALL	PORT
+	OUT	(C),A
+	LD	A,E
+	RET
+;
+UCBADR:	PUSH	IX			; HL = control block + DE
+	POP	HL
+	ADD	HL,DE
+	RET
+PORT:	PUSH	AF			; BC = port of register D
+	LD	A,(IX+UPORT)
+	ADD	A,D
+	LD	C,A
+	LD	B,0
+	POP	AF
+	RET
+;
+;	Poll routine, linked only while a process waits for input. DE = control
+;	block
+;
+CIPRTN:	LD	L,E
+	LD	H,D
+	LD	A,(HL)			; RXHEAD
+	INC	HL
+	CP	(HL)			; RXTAIL
+	RET	Z			; still no input
+	LD	HL,UPOLL
+	ADD	HL,DE
+	PUSH	HL
+	LD	HL,UCISPH
+	ADD	HL,DE
+	CALL	SIGNAL##		; wake the process, once
+	POP	HL
+	JP	UNLINK##
+;
+;	Output: the character is in C
+;
+CONERR:	LD	C,0DH
+	CALL	CONOUT
+	LD	C,0AH
+CONOUT:	CALL	OUTRDY
+	JR	NZ,OUTCHR
+	PUSH	BC
+	CALL	DELAY##			; HL = 0 or 1
+	POP	BC
+	JR	CONOUT
+CONOPT:	CALL	OUTRDY			; without waiting: A = 0 if not sent
+	RET	Z
+OUTCHR:	LD	E,C
+	LD	D,THR
+	CALL	PORT
+	OUT	(C),E
+	LD	A,0FFH
+	RET
+;
+;	OUTRDY: Z and A = 0 if the unit can't take a character now, and HL = time
+;	to wait: 1 tick if CTS is off, else 0 (one dispatch). Keeps C.
+;
+OUTRDY:	PUSH	BC
+	LD	HL,1
+	LD	D,MSR
+	CALL	PORT
+	IN	A,(C)
+	AND	MSR_CT
+	JR	Z,OR.X
+	DEC	HL
+	DEC	C			; LSR
+	IN	A,(C)
+	AND	LSR_TH
+OR.X:	POP	BC
+	RET
+;
+;------------------------------------------------------------------------------
+;  Receive interrupts, entered in ADL mode through the vector table of EZRTC.
+;  They use 24-bit addresses, whichever bank is selected, and leave MBASE alone.
+;------------------------------------------------------------------------------
+;
+LDAADL	MACRO	ADR			; LD A,(ADR) in ADL=1
+	DB	3AH
+	DW	ADR
+	DB	EXT_RAM
+	ENDM
+STAADL	MACRO	ADR			; LD (ADR),A in ADL=1
+	DB	32H
+	DW	ADR
+	DB	EXT_RAM
+	ENDM
+;
+RXISR	MACRO	LBL,UCB,BASE
+	LOCAL	NEXT,STORE,DONE
+LBL:	PUSH	AF
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+NEXT:	IN0	A,(BASE+LSR)
+	BIT	0,A			; LSR_DR: another character?
+	JR	Z,DONE
+	AND	LSR_BD			; parity, framing, break?
+	LD	C,A
+	IN0	A,(BASE+RBR)
+	LD	B,A			; B = character
+	LD	A,C
+	OR	A
+	JR	NZ,NEXT			; yes: discard it
+	LDAADL	ATNCHR##
+	CP	B			; attention character?
+	JR	NZ,STORE
+	LDAADL	UCB+RXHEAD		; yes: discard the text typed ahead
+	STAADL	UCB+RXTAIL
+STORE:	LD24DE	0,0
+	LDAADL	UCB+RXHEAD
+	LD	E,A
+	INC	A
+	LD	C,A			; C = new head
+	LDAADL	UCB+RXTAIL
+	CP	C
+	JR	Z,NEXT			; ring full: character is lost
+	LD24HL	UCB+URING,EXT_RAM
+	ADD	HL,DE
+	LD	(HL),B
+	LD	B,A			; B = tail
+	LD	A,C
+	STAADL	UCB+RXHEAD
+	SUB	B			; characters in the ring
+	CP	RXOFF
+	JR	C,NEXT
+	LD	A,MCTL_D		; nearly full: drop RTS
+	OUT0	(BASE+MCTL),A
+	JR	NEXT
+DONE:	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	EI
+	RETI_L
+	ENDM
+;
+	RXISR	CR0ISR,UCB0,0C0H
+	RXISR	CR1ISR,UCB1,0D0H
+;
+	END

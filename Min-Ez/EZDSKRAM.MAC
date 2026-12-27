@@ -19,6 +19,9 @@
 ;	that much smaller here. If a file is in this part already, the disk is
 ;	not ready.
 ;
+;	RAMBKS	patch point: number of 64 KB banks for programs at the end of the
+;		RAM. 1, or the number of sessions (EZSES).
+;
 	.Z80
 	INCLUDE	MINEZ.INC
 ;
@@ -50,6 +53,7 @@ RAMTRK:	DW	0			; tracks
 	DW	0			; reserved tracks
 RAMBAS:	DW	0			; start
 RAMEND:	DW	0			; end; 0 = the disk is not ready
+RAMBKS::DB	1			; banks for programs after it
 DSTMRM:	DB	MRMBSZ
 	DW	256			; blocks
 	DB	MRMDIR
@@ -75,11 +79,19 @@ DSKIN@::CALL	RAMDPB##
 	LD	A,D			; more than 256 blocks in CP/M: its block
 	LD	(RAMBIG),A		; numbers have 16 bits
 	INC	DE
-	LD	HL,512			; blocks in the last 64 KB
+	LD	HL,512			; blocks in 64 KB
 	LD	B,C
 RS.TP:	SRL	H
 	RR	L
 	DJNZ	RS.TP
+	LD	A,(RAMBKS)		; and in the banks for programs
+	LD	B,A
+	PUSH	DE
+	EX	DE,HL
+	LD	HL,0
+RS.BK:	ADD	HL,DE
+	DJNZ	RS.BK
+	POP	DE
 	EX	DE,HL
 	OR	A
 	SBC	HL,DE
@@ -109,7 +121,7 @@ RS.DR:	SRL	H
 	LD	(RAMDIR),A
 ;
 ;	Look at the whole directory. Something else than a CP/M directory, or a
-;	file with blocks in the last 64 KB, keeps the disk from being used.
+;	file with blocks in those banks, keeps the disk from being used.
 ;
 	LD	HL,(RAMBAS)
 	XOR	A
@@ -137,7 +149,10 @@ RS.NX:	LD	DE,CHKCNT
 	DEC	(HL)
 	EX	DE,HL
 	JR	NZ,RS.CK
-	RAMTOP				; good: the disk ends at the last 64 KB
+	RAMTOP				; good: the disk ends at those banks
+	LD	HL,RAMBKS
+	SUB	(HL)
+	INC	A
 	LD	(RAMEND+1),A
 	RET
 RS.BAD:	POP	HL
