@@ -60,12 +60,68 @@ The letters follow CP/M 3:
 An image must have its full 8 MB. Don't use one image under two systems at the
 same time.
 
+## Files on the SD card: MOSXFER
+
+`MOSXFER` copies files between the TurboDOS drives and the FAT32 card itself,
+where MOS and a PC keep theirs. Without arguments it asks for commands, as FTP
+does:
+
+```text
+0C>mosxfer
+MOSXFER 1.0: files between TurboDOS and the SD card. HELP lists the commands.
+mos> cd /docs
+mos> dir *.txt
+mos> get "my letter.txt" m:letter.txt
+mos> put c:*.bas /basic
+mos> quit
+```
+
+| Command | Does |
+| :--- | :--- |
+| `DIR [path]` | lists files on the card, also with `*` and `?` |
+| `CD [path]` | changes the directory on the card, or shows it. It starts where TurboDOS was started from |
+| `GET file [d:][name]` | copies from the card to TurboDOS |
+| `PUT [d:]file [path]` | copies from TurboDOS to the card |
+| `ASCII`, `BINARY` | copy as text, or all bytes as they are (at the start) |
+| `HELP`, `QUIT` | |
+
+One command fits on the command line too, also in a DO file. A copy then has
+`MOS:` in front of the name on the card:
+
+```text
+mosxfer mos:/docs/letter.txt c:
+mosxfer c:*.bas mos:/basic ;n
+mosxfer dir /docs
+```
+
+- If a file exists, it asks before it replaces it. `;N` replaces without a
+  question. `;Y` asks for every file. `;A` and `;B` copy as text or binary.
+- Long names are shortened for TurboDOS: `My letter to Bob.txt` becomes
+  `MYLETTER.TXT`. If two files of one `GET` get the same short name, the second is
+  not copied; give it a name.
+- TurboDOS files are whole records of 128 bytes. A binary `GET` fills the last one
+  with 1Ah, and `PUT` copies it all. As text, `PUT` stops at the Ctrl-Z, and `GET`
+  makes CR LF out of a LF alone.
+- **The files behind your drives, `cpmc.dsk` and so on, can't be written**, whatever
+  path you type. Reading them is allowed, but stop other work on that drive first.
+- There is no command to delete or rename on the card, or to make a directory. Do
+  that in MOS or on the PC.
+- It works in both sessions, not from another machine on the network: nobody
+  else can reach the card that way.
+- It needs MOS 2.2 or later, and in the system the modules `USRSUP` and `AGMOSF`,
+  which all systems here have.
+
 ## Date and time
 
 `TDOS.BIN` reads the clock of the VDP (the ESP32) before the start, because it
 doesn't answer in its terminal mode. That clock has no battery: without a date
 from MOS, set it with TurboDOS's `DATE`. `DATE` doesn't set the VDP's clock.
 Needs a MOS with `mos_unpackrtc` (3.0.2 has it).
+
+Files that `MOSXFER` writes get TurboDOS's date. MOS would ask the VDP, which
+shows the question on the screen in its terminal mode. So while TurboDOS runs, MOS's
+system variable `sysvar_rtcEnable` is 0, and MOS takes the time that `MOSXFER` gives
+it. RESET sets the variable again.
 
 ## Network over the serial line
 
@@ -153,8 +209,7 @@ a system that starts. Out of a running `AGETH`: `copy k:agatt.sys c:`.
 added:
 
 ```text
-USRSUP                  in the .GEN file
-ATTACH
+ATTACH                  in the .GEN file
 CONAST = 0,(ATTACH)     in the .PAR file
 ATTYLD = 0FF
 ```
@@ -256,6 +311,8 @@ queued`; copy it to `K:` first. `AGSGL` has no printer.
 | `AGBNK2.MAC` | Bank driver for `EZBKMGR` (`AGBIG`), from the Min-eZ's `EZBNK2` |
 | `AGDSKSD.MAC` | Disk driver A: images on the SD card, through MOS |
 | `AGDSKRAM.MAC` | Disk driver B: RAM disk |
+| `AGMOSF.MAC` | Files of the SD card for programs: user-defined functions (T-function 41, with `USRSUP`) that call MOS. Its header describes them |
+| `MOSXFER.MAC` / `.GEN` | The command `MOSXFER` |
 | `AGCKTU1.MAC` | Circuit driver for `tdfsd` on UART1 |
 | `AGCKTENC.MAC` | Circuit driver for `tdfsd` on Ethernet, MOD-ENC28J60 on UEXT |
 | `AGNITSGL`, `AGNITNET`, `AGNITSES`, `AGNITSE2`, `AGNITLDR` | `HDWNIT`: `AGSGL`; `AGNET` and `AGETH`; `AGMUL`; `AGBIG`; the loader |
@@ -264,7 +321,7 @@ queued`; copy it to `K:` first. `AGSGL` has no printer.
 | `AGETH.GEN` / `.PAR` | The same with `AGCKTENC` in place of `AGCKTU1` |
 | `AGMUL.GEN` / `.PAR` | `AGETH` with `AGCON2`, `AGSES` and `AGTSL` |
 | `AGBIG.GEN` / `.PAR` | Two sessions without common memory, with network, printing and `ATTACH` |
-| `AGATT.SYS` | `AGETH` with `USRSUP` and `ATTACH`; `build.sh` makes its `.GEN` and `.PAR` |
+| `AGATT.SYS` | `AGETH` with `ATTACH`; `build.sh` makes its `.GEN` and `.PAR` |
 | `AGLOAD.GEN` / `.PAR` | The standard loader (`STDLOADR`, the guide's `OSLOAD.COM`) |
 | `TDOS.ASM` | MOS program that starts the loader. MOS cannot run a `.COM` file |
 | `ENCTEST.ASM` | MOS program that checks the MOD-ENC28J60 and the way to `tdfsd` |
@@ -309,8 +366,8 @@ EMU=... TZ80=... TOOLSZ80=... EZ80ASM=... Agon/build.sh DIST OUTDIR
 `EZ80ASM` is [agon-ez80asm](https://github.com/AgonPlatform/agon-ez80asm), for
 `TDOS.ASM` and `ENCTEST.ASM`. The rest is as in the main README. Without the
 script: `M80 =module` for each driver, then `GEN AGSGL.SYS ;KE000;UF8D0`, the same
-for `AGNET.SYS` and `AGETH.SYS`, `GEN AGMUL.SYS ;KE000;UE41B`, `GEN AGBIG.SYS`
-and `GEN AGLOAD.COM`.
+for `AGNET.SYS` and `AGETH.SYS`, `GEN AGMUL.SYS ;KE000;UE41B`, `GEN AGBIG.SYS`,
+`GEN AGLOAD.COM` and `GEN MOSXFER.COM`.
 
 ## Testing
 
@@ -319,8 +376,8 @@ and `GEN AGLOAD.COM`.
 `068a3cb`, with `test/emulator.patch`, `cargo build --release -p
 agon-cli-emulator`) and checks disks, clock, console and network, also with
 MOS's own SD card code, the console from Linux, and the two sessions of `AGMUL`
-(`ses`), also with a program that only calculates (`test/BURN.ASM`), and of
-`AGBIG` (`bigses`, `bigboth`, `big`). See the comment at its top. The patch adds a model of the ENC28J60: it checks the timing on the SPI port and what the data sheet and
+(`ses`), also with a program that only calculates (`test/BURN.ASM`), of
+`AGBIG` (`bigses`, `bigboth`, `big`), and `MOSXFER` (`xfer`, `bigxfer`). See the comment at its top. The patch adds a model of the ENC28J60: it checks the timing on the SPI port and what the data sheet and
 the errata forbid, and can lose frames. It also adds the terminal's answer to
 "is Alt down?": a line of input that begins with 1Ch is typed with Alt down.
 
@@ -350,7 +407,8 @@ Entry points, register use, semaphores and one-time code in `?INIT?` follow the
 - **Part of `SELBNK` is in bank 0**, not in `?BANK?`: only ADL code can change
   `MBASE`.
 - **The SD card driver waits inside MOS.** Its file functions return when the
-  transfer is done, so other processes stand still for that time.
+  transfer is done, so other processes stand still for that time. The same goes for
+  `AGMOSF`, for 128 bytes at a time.
 - **`AGCKTENC` polls**, because the chip's interrupt is on the I2C clock line. It
   waits in a loop for each byte on the SPI port (2.6 microseconds), up to 2 ms
   for a frame that is still being sent, and twice about 3 ms at the start for the

@@ -18,5 +18,7 @@ AGDSKSD		; Disk images on the SD card (driver A)
 AGDSKRAM	; RAM disk (driver B)
 AGCKTENC	; Circuit to tdfsd over Ethernet (ENC28J60)
 AGBNK		; Bank-select driver
+USRSUP		; User-defined functions, for AGMOSF
+AGMOSF		; Files of the SD card for programs (MOSXFER)
 ;
 ;	*** END OF GEN FILE ***
