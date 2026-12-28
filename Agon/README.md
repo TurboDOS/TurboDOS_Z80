@@ -377,7 +377,7 @@ for `AGNET.SYS` and `AGETH.SYS`, `GEN AGMUL.SYS ;KE000;UE41B`, `GEN AGBIG.SYS`,
 agon-cli-emulator`) and checks disks, clock, console and network, also with
 MOS's own SD card code, the console from Linux, and the two sessions of `AGMUL`
 (`ses`), also with a program that only calculates (`test/BURN.ASM`), of
-`AGBIG` (`bigses`, `bigboth`, `big`), and `MOSXFER` (`xfer`, `bigxfer`). See the comment at its top. The patch adds a model of the ENC28J60: it checks the timing on the SPI port and what the data sheet and
+`AGBIG` (`bigses`, `bigboth`, `big`, `slow`), and `MOSXFER` (`xfer`, `bigxfer`). See the comment at its top. The patch adds a model of the ENC28J60: it checks the timing on the SPI port and what the data sheet and
 the errata forbid, and can lose frames. It also adds the terminal's answer to
 "is Alt down?": a line of input that begins with 1Ch is typed with Alt down.
 
@@ -402,6 +402,12 @@ Entry points, register use, semaphores and one-time code in `?INIT?` follow the
   `ISRXIT#` does, when it stopped a program. TurboDOS itself is not stopped:
   there, `AGSES` uses `SETDR1#` and `SETDR2#`, which TurboDOS calls in every
   function, to ask for a dispatch when a process has run for a tick.
+- **`AGBIG` uses PRT 2 for shorter time slices** while frames go over the network,
+  and for 50 ms after. `AGCKTENC` polls (see below), once per dispatch: 60 times
+  a second next to a program that calculates. It calls `TSFAST` in `AGTSL2`
+  for each frame; PRT 2 then interrupts every ms, and otherwise is off. In the
+  emulator a copy from `tdfsd` next to such a program went from 3 to 21 KB/s
+  (38 KB/s alone).
 - **The receive interrupts don't use `INTSTK#` or `SIGNAL#`.** They run in ADL
   mode and only fill a buffer; a poll routine signals the semaphore.
 - **Part of `SELBNK` is in bank 0**, not in `?BANK?`: only ADL code can change

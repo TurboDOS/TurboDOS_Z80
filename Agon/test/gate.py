@@ -27,6 +27,8 @@ bigses, bigboth   the same two with AGBIG
 big      AGBIG: programs up to FE05h, the buffer for the output of the session that
          is not on the screen (longer than the buffer, switches in the middle, with
          somebody attached), and 300 commands in both sessions at the same time
+slow     AGBIG: speed of the screen, of an attached session and of tdfsd's drives while a
+         program calculates in the other session
 enctest  ENCTEST.BIN with the module and tdfsd, without tdfsd, without a link
          and without the module
 
@@ -39,7 +41,7 @@ bigxfer  the same with AGBIG, while the other session copies on the same card, a
 AGON_EMU agon-cli-emulator of fab-agon-emulator with test/emulator.patch,
          started from its own folder, where its MOS is
 TDFSD    the tdfsd program (all but sgl, card and noeth)
-TDATTACH scripts/tdattach of TurboDOS/tdfsd (attach, both, bigboth, big)
+TDATTACH scripts/tdattach of TurboDOS/tdfsd (attach, both, bigboth, big, slow)
 
 pkg      the package of package/mkpackage.py, if PACKAGE is its folder: starts it,
          assembles a driver, links, installs, compares, and opens a file in TE
@@ -778,6 +780,67 @@ def big(check, tmp):
             p.kill()
 
 
+def slow(check, tmp):
+    td = importlib.machinery.SourceFileLoader('tdattach', os.environ['TDATTACH']).load_module()
+    sd = f'{tmp}/sd/td'
+    images(sd)
+    c = bytearray(open(f'{sd}/cpmc.dsk', 'rb').read())
+    text = b''.join(b'%06d of a long text to print\r\n' % i for i in range(600))
+    prints = LST[:LST.index(b'\x0e\x05') + 1] + b'\x02' + LST[LST.index(b'\x0e\x05') + 2:-len(PAPER) - 1] + text + b'\0'
+    cpmimg.write(c, 'TEXT.COM', prints)
+    cpmimg.write(c, 'TSTSES.COM', open(f'{out}/tstses.com', 'rb').read())
+    open(f'{sd}/cpmc.dsk', 'wb').write(c)
+    servers, port, uport = start_servers(tmp, 'ctrl')
+    a = Agon(f'{tmp}/sd', f'{tmp}/console.log', env={'ENC28J60': f'mcast:230.0.0.1:{uport}'}.items())
+
+    def screen(n, end=b'', seconds=60):
+        time.sleep(.3)
+        a.send('\x1c\x1bO' + 'PQ'[n - 1])
+        return a.wait(rb'(?s)\x1b\[\?47' + b'lh'[n - 1:n] + b'.*' + end, seconds)
+
+    def rates(run):
+        r = []
+        for c, size in (('c:text', len(text)), ('copy k:down.bin m: ;n', len(RAND))):
+            t = time.time()
+            x = run(c)
+            assert c == 'c:text' or 'copied' in x, x
+            r.append(size / (time.time() - t))
+        return r
+
+    def attached(c):
+        keys(s, c + '\r')
+        return gather(s, rb'(?s)\n.*' + PROMPT, 120)
+
+    try:
+        check('boots AGBIG', 'TurboDOS 1.44' in a.start('tdos c:agbig'))
+        node = int(re.search(r'is node (0x01[2-9A-F][0-9A-F])', open(f'{tmp}/ctrl.log').read())[1], 16)
+        a.cmd('copy k:down.bin m: ;n')
+        on = lambda c: a.cmd(c, 120)
+        alone = rates(on)
+        screen(2)
+        a.send('c:tstses s')
+        a.wait(rb'running')
+        screen(1)
+        busy = rates(on)
+        screen(2)
+        a.send('q')
+        a.wait(PROMPT)
+        screen(1)
+        s = td.Session(td.Link('127.0.0.1', port), node)
+        attached('')
+        alone += rates(attached)
+        a.send('c:tstses s')
+        a.wait(rb'running')
+        busy += rates(attached)
+        s.end()
+        for what, x, y, least in zip(('screen', 'copy from tdfsd', 'attached session', 'copy from tdfsd in it'), alone, busy, (3000, 8000, 500, 5000)):
+            check(f'{what} while the other session calculates', y > least, f'{y:.0f} a second, alone {x:.0f}')
+    finally:
+        a.stop()
+        for p in servers:
+            p.kill()
+
+
 def enctest(check, tmp):
     img = card_image(tmp)       # MOS sets up the SPI port only for a real card
     servers, _, uport = start_servers(tmp)
@@ -1029,4 +1092,4 @@ def run(name):
 
 
 with cf.ThreadPoolExecutor(8) as ex:
-    sys.exit(0 if all(list(ex.map(run, which or ['sgl', 'net', 'card', 'eth', 'ethbad', 'noeth', 'attach', 'ses', 'both', 'bigses', 'bigboth', 'big', 'enctest', 'xfer', 'bigxfer'] + ['pkg'] * ('PACKAGE' in os.environ)))) else 1)
+    sys.exit(0 if all(list(ex.map(run, which or ['sgl', 'net', 'card', 'eth', 'ethbad', 'noeth', 'attach', 'ses', 'both', 'bigses', 'bigboth', 'big', 'slow', 'enctest', 'xfer', 'bigxfer'] + ['pkg'] * ('PACKAGE' in os.environ)))) else 1)
