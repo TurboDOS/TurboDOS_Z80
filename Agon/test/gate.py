@@ -32,6 +32,12 @@ slow     AGBIG: speed of the screen, of an attached session and of tdfsd's drive
 enctest  ENCTEST.BIN with the module and tdfsd, without tdfsd, without a link
          and without the module
 
+xfer     MOSXFER under AGSGL, on a card image: files both ways, text, long names,
+         patterns, DO files, the disk images refused, dates, an abort. Checks the
+         card with fsck.fat (package dosfstools) if it is there
+bigxfer  the same with AGBIG, while the other session copies on the same card, and
+         with a network drive
+
 AGON_EMU agon-cli-emulator of fab-agon-emulator with test/emulator.patch,
          started from its own folder, where its MOS is
 TDFSD    the tdfsd program (all but sgl, card and noeth)
@@ -266,11 +272,15 @@ def server_file(tmp, n, f):
     return open(next(p for p in glob.glob(f'{tmp}/{n}/*') if p.upper().endswith('/' + f)), 'rb').read()
 
 
-def card_image(tmp):
-    """A FAT32 card with C: and D:"""
+def card_image(tmp, more={}):
+    """A FAT32 card with C: and D:. more = files for C:"""
     from pyfatfs.PyFat import PyFat
     from pyfatfs.PyFatFS import PyFatFS
     images(f'{tmp}/td')
+    c = bytearray(open(f'{tmp}/td/cpmc.dsk', 'rb').read())
+    for f, d in more.items():
+        cpmimg.write(c, f, d)
+    open(f'{tmp}/td/cpmc.dsk', 'wb').write(c)
     img = f'{tmp}/card.img'
     open(img, 'wb').truncate(128 << 20)
     p = PyFat()
@@ -867,6 +877,163 @@ def enctest(check, tmp):
             s.kill()
 
 
+def xfer(check, tmp, system='agsgl'):
+    """MOSXFER on a card image, so with MOS's own FAT code. With AGBIG the other session copies too"""
+    from pyfatfs.PyFatFS import PyFatFS
+    img = card_image(tmp, {'MOSXFER.COM': open(f'{out}/mosxfer.com', 'rb').read(),
+                           'MX.DO': b'MOSXFER MOS:/docs/unix.txt M:DO1.TXT ;NA\r\n'
+                                    b'MOSXFER M:DO1.TXT MOS:/docs/FROMDO.TXT ;NA\r\n\x1a',
+                           'BUSY.DO': b'COPY C:RAND.BIN D:BUSY.* ;N\r\nMOSXFER D:BUSY.BIN MOS:/docs/ ;N\r\n' * 4 + b'\x1a'})
+    unix = b''.join(b'line %d of a text\n' % i for i in range(700))
+    dos = unix.replace(b'\n', b'\r\n')
+    long = 'My Letter 2026.txt'
+    fs = PyFatFS(img)
+    fs.makedir('/docs')
+    fs.makedir('/docs/sub')
+    mos = {'rand.bin': RAND[:99999], long: b'Dear John', 'My Letter 2025.txt': b'older', 'unix.txt': unix,
+           'dos.txt': dos, 'empty.bin': b'', 'full.dat': UGLY[:1280]}
+    for f, d in mos.items():
+        with fs.open('/docs/' + f, 'wb') as o:
+            o.write(d)
+    fs.close()
+    fsck = shutil.which('fsck.fat')
+    if fsck:
+        subprocess.run([fsck, '-a', img], capture_output=True)      # pyfatfs leaves a wrong free count
+    pad = lambda d: d + b'\x1a' * (-len(d) % 128)
+    servers = []
+    env = {'AGON_RTC': '2028,2,28,23,59,59'}
+    if system == 'agbig':
+        servers, port, uport = start_servers(tmp)
+        env['ENC28J60'] = f'mcast:230.0.0.1:{uport}'
+    a = Agon(None, f'{tmp}/console.log', ['--sdcard-img', img], env=env.items())
+    MOS, ASK = rb'mos> $', rb'\(y/n\)\? $'
+
+    def x(line, end=MOS, seconds=60):
+        time.sleep(.3)
+        a.buf = b''
+        a.send(line)
+        return a.wait(end, seconds)
+
+    def screen(n):
+        time.sleep(.3)
+        a.send('\x1c\x1bO' + 'PQ'[n - 1])
+        return a.wait(rb'\x1b\[\?47' + b'lh'[n - 1:n])
+    try:
+        a.start('tdos c:' + system)
+        x('mosxfer')
+        t = x('dir /docs')
+        check('DIR', all(re.search(rf' {len(d)}  .*  {re.escape(f)}\r?\n', t, re.I) for f, d in mos.items()) and '<DIR>' in t, t)
+        t = x('dir MOS:/docs/*.TXT')
+        check('DIR with a pattern', t.count('.txt') == 4 and 'rand' not in t, t)
+        x('cd ../docs/./sub/..')
+        t = x('cd')
+        check('CD', '\n/docs\r' in t.replace('\r\r', '\r') or '\n/docs\n' in t, repr(t))
+        check('CD to nothing', 'not found' in x('cd nowhere') and '/docs' in x('cd'))
+        x('get rand.bin d:mos.bin')
+        t = x(f'get "{long}" d:')
+        check('short name for a long one', 'copied to D:MYLETTER.TXT' in t, t)
+        t = x('get "My Letter 2025.txt" d:', ASK)
+        check('asks before it replaces', 'exists' in t, t)
+        t = x('n')
+        check('N keeps the file', 'copied' not in t, t)
+        t = x('get my*.txt m:')
+        check('two files with the same short name', t.count('copied to') == 1 and 'same short name' in t, t)
+        x('get rand.bin e:', rb'Not ready error')
+        a.p.stdin.write(b'A')                   # aborts MOSXFER
+        a.send('')
+        a.wait(PROMPT)
+        x('mosxfer')
+        t = x('get /docs/full.dat d:')
+        check('works after an abort', 'copied to D:FULL.DAT' in t, t)
+        t = x('get /td/cpmd.dsk m:big.dsk')
+        check('TurboDOS disk full', 'disk is full' in t, t)
+        x('cd /docs')
+        x('ascii')
+        x('get unix.txt d:')
+        x('get dos.txt d:')
+        x('put d:unix.txt textback')
+        x('binary')
+        x('get empty.bin d:')
+        t = x('put d:mos.bin')
+        check('PUT', 'copied to /docs/mos.bin' in t, t)
+        x('put c:ugly.bin "New Name.bin"')
+        x('put c:rand.bin full.dat', ASK)
+        x('y')
+        t = x('put c:*.com sub')
+        n = t.count('copied to /docs/sub/')
+        check('PUT with a pattern', n > 10 and f'{n} files copied' in t, t)
+        t = x('put 3d:mos.bin')
+        check('other user area', 'No files found' in t, t)
+        for f in '/td/cpmc.dsk', '../TD/./CPMD.DSK':
+            t = x('put c:ugly.bin ' + f)
+            check(f'{f} is refused', 'one of your TurboDOS drives' in t, t)
+        x('put c:ugly.bin /cpmc.dsk')           # only the name is the same
+        x('put c:ugly.bin sub', MOS)
+        a.cmd('quit')
+        a.cmd('mosxfer mos:/docs/rand.bin c:one.bin')
+        a.cmd('mosxfer c:one.bin MOS:/docs/sub/ONE.BIN')
+        a.send('do mx')
+        t = a.wait(rb'(?s)copied to.*copied to.*' + PROMPT)
+        check('in a DO file', t.count('copied to') == 2, t)
+        t = a.cmd('mosxfer mos:/nothing c:')
+        check('file not found', 'File not found' in t, t)
+        if system == 'agbig':
+            screen(2)
+            a.send('do c:busy')
+            time.sleep(2)
+            screen(1)
+            for i in range(4):
+                a.cmd('mosxfer mos:/docs/rand.bin c:two.bin ;n', 120)
+                a.cmd(f'mosxfer c:two.bin mos:/docs/two{i}.bin ;n', 120)
+                a.cmd(f'copy c:two.bin d:two{i}.bin ;n', 120)
+            a.cmd('mosxfer mos:/docs/rand.bin k:net.bin ;n', 120)
+            a.cmd('mosxfer k:net.bin mos:/docs/ ;n', 120)
+            screen(2)
+            time.sleep(1)
+            t = a.cmd('dir d:busy.*', 120)
+            check('the other session', 'BUSY' in t, t)
+        t = a.cmd('dir m:')
+        check('nothing remains of the file that did not fit', 'BIG' not in t and 'MYLETTER' in t, t)
+        t = a.cmd('date')
+        check('clock', '29 Feb 28' in t, t)
+    finally:
+        a.stop()
+        for p in servers:
+            p.kill()
+    log = open(f'{tmp}/console.log', 'rb').read()
+    check("MOS doesn't ask the VDP for the time", b'\x17\0\x87' not in log[log.index(b'TurboDOS'):])
+    if fsck:
+        r = subprocess.run([fsck, '-n', img], capture_output=True, text=True)
+        check('fsck.fat: the card is in order', r.returncode == 0, r.stdout)
+    disk = {}
+    for f, name, d in (('CPMD.DSK', 'MOS.BIN', pad(RAND[:99999])), ('CPMD.DSK', 'MYLETTER.TXT', pad(b'Dear John')),
+                       ('CPMD.DSK', 'FULL.DAT', UGLY[:1280]), ('CPMD.DSK', 'UNIX.TXT', pad(dos)), ('CPMD.DSK', 'DOS.TXT', pad(dos)),
+                       ('CPMD.DSK', 'EMPTY.BIN', b''), ('CPMC.DSK', 'ONE.BIN', pad(RAND[:99999])), ('CPMC.DSK', 'RAND.BIN', RAND)):
+        check(f'{f} {name}: same bytes', from_card(img, f, name) == d)
+    fs = PyFatFS(img)
+    files = {'/docs/mos.bin': pad(RAND[:99999]), '/docs/New Name.bin': UGLY, '/docs/full.dat': RAND, '/docs/textback': dos,
+             '/docs/sub/one.bin': pad(RAND[:99999]), '/docs/fromdo.txt': dos, '/cpmc.dsk': UGLY,
+             '/docs/sub/dir.com': open(f'{comdir}/DIR.COM', 'rb').read(), **{'/docs/' + f: d for f, d in mos.items() if f != 'full.dat'}}
+    if system == 'agbig':
+        files |= {f'/docs/two{i}.bin': pad(RAND[:99999]) for i in range(4)} | {'/docs/net.bin': pad(RAND[:99999]), '/docs/busy.bin': RAND}
+    for f, d in files.items():
+        got = None
+        for g in f, f.upper():
+            try:
+                with fs.open(g, 'rb') as o:
+                    got = o.read()
+                break
+            except Exception:
+                pass
+        check(f'card {f}: same bytes', got is not None and got.rstrip(b'\x1a') == d.rstrip(b'\x1a') and len(got) - len(d) in range(128), None if got is None else len(got))
+    when = fs.getinfo('/docs/New Name.bin', ['details']).modified
+    check("a new file has TurboDOS's date", when and (when.year, when.month) == (2028, 2), when)
+
+
+def bigxfer(check, tmp):
+    xfer(check, tmp, 'agbig')
+
+
 def pkg(check, tmp):
     sys.path.insert(0, f'{os.path.dirname(os.path.abspath(__file__))}/../../package')
     import cpmdisk
@@ -925,4 +1092,4 @@ def run(name):
 
 
 with cf.ThreadPoolExecutor(8) as ex:
-    sys.exit(0 if all(list(ex.map(run, which or ['sgl', 'net', 'card', 'eth', 'ethbad', 'noeth', 'attach', 'ses', 'both', 'bigses', 'bigboth', 'big', 'slow', 'enctest'] + ['pkg'] * ('PACKAGE' in os.environ)))) else 1)
+    sys.exit(0 if all(list(ex.map(run, which or ['sgl', 'net', 'card', 'eth', 'ethbad', 'noeth', 'attach', 'ses', 'both', 'bigses', 'bigboth', 'big', 'slow', 'enctest', 'xfer', 'bigxfer'] + ['pkg'] * ('PACKAGE' in os.environ)))) else 1)

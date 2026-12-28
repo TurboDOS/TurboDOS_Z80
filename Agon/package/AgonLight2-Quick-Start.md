@@ -10,7 +10,7 @@ This package contains TurboDOS 1.44 for the Olimex AgonLight2 and the Agon Light
 
 The package has everything that the system is made of. You can look at the source of the operating system and the drivers on your PC, change it, and rebuild TurboDOS on the Agon itself.
 
-The system was tested on an AgonLight2. This package was built from the same sources, and it was tested in the Agon emulator, and its rebuilding also in a simulator, not yet on a board.
+The system was tested on an AgonLight2, and MOSXFER there with a system for two users. This package was built from the same sources, and it was tested in the Agon emulator, and its rebuilding also in a simulator, not yet on a board.
 
 ## Contents of the Package
 
@@ -19,9 +19,9 @@ Each folder in capital letters is also a user area on drive C.
 | Folder | User | Contents |
 |---|---|---|
 | sdcard | | The folder tdos for the SD card |
-| RUN | 0 | The system AGSGL.SYS, all TurboDOS commands and the editor TE |
+| RUN | 0 | The system AGSGL.SYS, all TurboDOS commands, MOSXFER and the editor TE |
 | OS | 3 | The source of every TurboDOS module, the package lists, the source of DATE and DIR, and the .REL files made from them |
-| AGON | 4 | The Agon drivers, and the .GEN and .PAR files of the system AGSGL and the loader AGLOAD |
+| AGON | 4 | The Agon drivers, MOSXFER, and the .GEN and .PAR files of the system AGSGL and the loader AGLOAD |
 | NETWORK | 5 | Network drivers and example systems. You don't need them for the single-user system |
 | EDITOR | 6 | The source and the license of the editor TE |
 
@@ -68,6 +68,30 @@ The Agon's clock has no battery: set it with DATE, or in MOS before you start Tu
 
 The _TurboDOS 1.4 User's Guide_ describes all commands. FORMAT and BOOT need a disk driver that can format disks and write boot tracks, which the Agon drivers can't. MASTER, RECEIVE, SEND and the printing commands are of use only with a network or a printer.
 
+## Copying Files to and from the SD Card
+
+MOSXFER copies files between the TurboDOS drives and the SD card itself, where MOS and your PC keep theirs. Put a file on the card with your PC, and then:
+
+```
+0C>MOSXFER
+mos> cd /docs
+mos> dir
+mos> get "my letter.txt" c:letter.txt
+mos> put c:*.bas /docs
+mos> quit
+```
+
+HELP lists the commands. Type ASCII first if you copy text: it adjusts the ends of the lines and of the file. MOSXFER asks before it replaces a file, and it never writes over the files that hold your drives, such as "cpmc.dsk".
+
+A single copy also fits on the command line, with MOS: in front of the name on the card:
+
+```
+0C>MOSXFER MOS:/docs/letter.txt M:
+0C>MOSXFER C:*.BAS MOS:/docs
+```
+
+MOSXFER needs MOS 2.2 or later.
+
 ## Rebuilding TurboDOS
 
 Go to user area 4:
@@ -78,7 +102,7 @@ Go to user area 4:
 4C>DO INSTALL C          put AGSGL.SYS into user 0 of drive C
 ```
 
-**REMAKE** runs only GEN. Use it after you change a .GEN or .PAR file. AGSGL.GEN lists the modules of the system, and AGSGL.PAR sets its parameters, such as the prompt (CLPCHR) or which driver serves which drive (DSKAST).
+**REMAKE** runs only GEN, for the loader, MOSXFER.COM and the system. Use it after you change a .GEN or .PAR file. AGSGL.GEN lists the modules of the system, and AGSGL.PAR sets its parameters, such as the prompt (CLPCHR) or which driver serves which drive (DSKAST).
 
 **REBUILD** makes everything from source: it assembles all modules of the operating system in user area 3 and all drivers in user area 4, and then runs REMAKE. Use it after you change a .MAC file. If you changed one driver only, "M80 =AGCON" and "DO REMAKE" are enough.
 
@@ -101,7 +125,7 @@ For example, to change the prompt from ">" to "}":
 
 Press RESET and start TurboDOS again.
 
-**Two files are outside drive C**, where TurboDOS can't write: "agload.com" and "tdos.bin". You need new ones only if you change the loader or TDOS.ASM. To get AGLOAD.COM off the disk image, use cpmdisk.py from the folder package of the TurboDOS_Z80 repository on your PC. TDOS.ASM needs the assembler ez80asm: "ez80asm TDOS.ASM tdos.bin".
+**Two files are outside drive C**: "agload.com" and "tdos.bin". You need new ones only if you change the loader or TDOS.ASM. For the loader, type "MOSXFER AGLOAD.COM MOS:/tdos/agload.com" in user area 4, and keep a copy of the old one on your PC. TDOS.ASM needs the assembler ez80asm: "ez80asm TDOS.ASM tdos.bin".
 
 Only DATE and DIR have source. The other commands are the programs of the original release.
 

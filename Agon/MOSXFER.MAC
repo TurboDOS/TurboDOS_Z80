@@ -1,0 +1,1982 @@
+	TITLE	MOSXFER - copy files between TurboDOS and the SD card of the Agon
+;
+;	MOSXFER.MAC
+;	Copies files between the drives of TurboDOS and the FAT32 file system of
+;	the AgonLight2's SD card, where MOS and the PC keep theirs. It needs the
+;	modules USRSUP and AGMOSF in the system, which make the calls to MOS.
+;
+;	MOSXFER					asks for commands
+;	MOSXFER MOS:/docs/letter.txt C:		one copy, or several with * and ?
+;	MOSXFER C:*.BAS MOS:/basic/ ;N
+;	MOSXFER command				one command, for DO files
+;
+;	The commands and options are in HLPTXT below and in Agon/README.md.
+;
+;	Build: M80 =MOSXFER, GEN MOSXFER.COM
+;
+	.Z80
+	NAME	('MOSXFE')
+;
+BDOS	EQU	5
+TFCN	EQU	50H
+TAIL	EQU	80H
+CR	EQU	0DH
+LF	EQU	0AH
+EOFCHR	EQU	1AH
+PTHLEN	EQU	127			; longest path, without the 0 that ends it
+;
+;	Functions of AGMOSF
+FOPEN	EQU	0
+FREAD	EQU	1
+FWRITE	EQU	2
+FCLOSE	EQU	3
+DOPEN	EQU	4
+DREAD	EQU	5
+CWDIR	EQU	6
+SETTIM	EQU	7
+FEND	EQU	8
+E.NFND	EQU	4			; its errors: file not found
+E.EXIS	EQU	8			; file exists
+;
+	CSEG
+;
+MOSXFR:	JP	START
+	DB	'MOSXFER 1.0 (C) 2026 Lodden Services, LLC '
+;
+START:	LD	SP,STACK
+	LD	DE,ABORT
+	LD	C,8
+	CALL	TFCN			; the file must be closed at an abort
+	LD	DE,MODID
+	CALL	SETDMA
+	LD	HL,0			; look for the module
+	LD	BC,41
+	CALL	TFCN
+	LD	(BASE),A
+	OR	A
+	LD	DE,M.NMOD
+	JP	Z,FATAL
+	LD	DE,CWD
+	CALL	SETDMA
+	LD	E,CWDIR
+	CALL	MOSF
+	JP	NZ,FATERR
+	LD	HL,CWD			; the root is an empty string here
+	INC	HL
+	LD	A,(HL)
+	OR	A
+	JR	NZ,ST.USR
+	DEC	HL
+	LD	(HL),A
+ST.USR:	LD	E,0FFH
+	LD	C,32
+	CALL	BDOS
+	LD	(OLDUSR),A
+	LD	HL,TAIL			; copy the command tail
+	LD	C,(HL)
+	LD	B,0
+	INC	HL
+	LD	DE,LINE
+	LD	A,C
+	OR	A
+	JR	Z,ST.END
+	LDIR
+ST.END:	XOR	A
+	LD	(DE),A
+	LD	HL,LINE
+	CALL	SKIPBL
+	OR	A
+	JR	NZ,ONCE
+;
+;	Ask for commands
+;
+	LD	DE,M.HELO
+	CALL	PRINT
+ASK:	LD	DE,M.PRMT
+	CALL	PRINT
+	LD	DE,LINMAX
+	LD	C,10
+	CALL	BDOS
+	CALL	CRLF
+	LD	HL,LINLEN
+	LD	E,(HL)
+	LD	D,0
+	INC	HL
+	EX	DE,HL
+	ADD	HL,DE
+	LD	(HL),0
+	LD	HL,LINE
+	CALL	SKIPBL
+	OR	A
+	JR	Z,ASK
+	CALL	COMMND
+	JR	ASK
+;
+ONCE:	CALL	COMMND
+;
+;	Leave: close what is open in MOS
+;
+EXIT:	CALL	RSTUSR
+	LD	E,FEND
+	CALL	MOSF
+	JP	0
+ABORT:	LD	SP,STACK
+	JR	EXIT
+FATERR:	CALL	PRTERR
+	JR	EXIT
+FATAL:	CALL	PRINT
+	JP	0
+;
+;------------------------------------------------------------------------------
+;	COMMND: carry out the line at HL
+;------------------------------------------------------------------------------
+;
+COMMND:	LD	A,(DEFASC)		; options of the command begin with the
+	LD	(ASCMOD),A		; setting of ASCII or BINARY
+	XOR	A
+	LD	(CONF),A
+	LD	(FAILED),A
+	LD	HL,0
+	LD	(NFILES),HL
+	LD	HL,LINE
+	LD	DE,ARG1
+	CALL	TOKEN
+	RET	C
+	LD	DE,ARG2
+	CALL	TOKEN
+	RET	C
+	LD	DE,ARG3
+	CALL	TOKEN
+	RET	C
+	CALL	SKIPBL
+	OR	A
+	JR	Z,CM.LEN
+	CP	';'
+	LD	DE,M.MANY
+	JP	NZ,PRINT
+	CALL	OPTION
+	RET	C
+CM.LEN:	CALL	SETCLK
+	LD	HL,CMDTAB
+CM.LP:	LD	A,(HL)
+	OR	A
+	JR	Z,CM.CPY
+	LD	DE,ARG1
+CM.CMP:	LD	A,(DE)
+	CALL	UPPER
+	CP	(HL)
+	JR	NZ,CM.SKP
+	INC	HL
+	INC	DE
+	OR	A
+	JR	NZ,CM.CMP
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	PUSH	DE
+	LD	HL,ARG2			; the arguments move down
+	LD	DE,ARG1
+	LD	BC,2*(PTHLEN+1)
+	LDIR
+	XOR	A
+	LD	(DE),A
+	RET				; go to the command
+CM.SKP:	LD	A,(HL)
+	INC	HL
+	OR	A
+	JR	NZ,CM.SKP
+	INC	HL
+	INC	HL
+	JR	CM.LP
+CM.CPY:	LD	HL,ARG1			; a copy with MOS: on one side?
+	CALL	ISMOS
+	JR	Z,CM.GET
+	LD	HL,ARG2
+	CALL	ISMOS
+	JR	Z,CM.PUT
+	LD	DE,M.WHAT
+	JP	PRINT
+CM.GET:	LD	A,(ARG3)
+	OR	A
+	JP	Z,GET
+	LD	DE,M.MANY
+	JP	PRINT
+CM.PUT:	LD	A,(ARG3)
+	OR	A
+	JP	Z,PUT
+	LD	DE,M.MANY
+	JP	PRINT
+;
+CMDTAB:	DB	'DIR',0
+	DW	DIR
+	DB	'CD',0
+	DW	CHDIR
+	DB	'GET',0
+	DW	GET
+	DB	'PUT',0
+	DW	PUT
+	DB	'ASCII',0
+	DW	ASCII
+	DB	'BINARY',0
+	DW	BINARY
+	DB	'HELP',0
+	DW	HELP
+	DB	'?',0
+	DW	HELP
+	DB	'QUIT',0
+	DW	EXIT
+	DB	'EXIT',0
+	DW	EXIT
+	DB	0
+;
+ASCII:	LD	A,0FFH
+	LD	(DEFASC),A
+	LD	DE,M.ASC
+	JP	PRINT
+BINARY:	XOR	A
+	LD	(DEFASC),A
+	LD	DE,M.BIN
+	JP	PRINT
+HELP:	LD	DE,HLPTXT
+	JP	PRINT
+;
+;	OPTION: letters after the ; at HL. Carry = wrong
+;
+OPTION:	INC	HL
+	LD	A,(HL)
+	CALL	UPPER
+	OR	A
+	RET	Z
+	CP	' '
+	JR	Z,OPTION
+	CP	';'
+	JR	Z,OPTION
+	LD	B,0FFH
+	CP	'A'
+	JR	Z,OP.ASC
+	LD	B,0
+	CP	'B'
+	JR	Z,OP.ASC
+	CP	'N'
+	JR	Z,OP.CNF
+	CP	'Y'
+	JR	Z,OP.CNF
+	LD	DE,M.OPT
+	CALL	PRINT
+	SCF
+	RET
+OP.ASC:	LD	A,B
+	LD	(ASCMOD),A
+	JR	OPTION
+OP.CNF:	LD	(CONF),A
+	JR	OPTION
+;
+;	TOKEN: copy the next word at HL to DE, up to PTHLEN characters. Quotes
+;	allow blanks and semicolons. Carry = too long, or the second quote is
+;	missing
+;
+TOKEN:	CALL	SKIPBL
+	LD	B,PTHLEN+1
+	LD	C,0			; quote that is open
+TK.LP:	LD	A,(HL)
+	OR	A
+	JR	Z,TK.END
+	CP	'"'
+	JR	Z,TK.QUO
+	INC	C
+	DEC	C
+	JR	NZ,TK.PUT
+	CP	' '
+	JR	Z,TK.END
+	CP	9
+	JR	Z,TK.END
+	CP	';'
+	JR	Z,TK.END
+TK.PUT:	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	TK.LP
+	LD	DE,M.LONG
+TK.ERR:	CALL	PRINT
+	SCF
+	RET
+TK.QUO:	XOR	C
+	LD	C,A
+	INC	HL
+	JR	TK.LP
+TK.END:	XOR	A
+	LD	(DE),A
+	CP	C
+	RET	Z
+	LD	DE,M.QUOT
+	JR	TK.ERR
+;
+;	ISMOS: Z = the word at HL begins with MOS:. HL is then behind it
+;
+ISMOS:	LD	DE,MOSPFX
+	LD	B,4
+	PUSH	HL
+IM.LP:	LD	A,(DE)
+	LD	C,A
+	LD	A,(HL)
+	CALL	UPPER
+	CP	C
+	JR	NZ,IM.NO
+	INC	HL
+	INC	DE
+	DJNZ	IM.LP
+	POP	AF
+	XOR	A
+	RET
+IM.NO:	POP	HL
+	RET
+MOSPFX:	DB	'MOS:'
+;
+;------------------------------------------------------------------------------
+;	Paths. CWD and PATH begin with / and don't end with it. The root is an
+;	empty string
+;------------------------------------------------------------------------------
+;
+;	MKPATH: full path of the word at HL, to PATH. Carry = too long
+;
+MKPATH:	CALL	ISMOS
+	PUSH	HL
+	LD	HL,CWD
+	LD	DE,PATH
+	CALL	COPYZ
+	POP	HL
+	LD	A,(HL)
+	CALL	ISSEP
+	JR	NZ,MP.LP
+	XOR	A
+	LD	(PATH),A
+MP.LP:	LD	A,(HL)			; next part
+	OR	A
+	RET	Z
+	CALL	ISSEP
+	JR	NZ,MP.PRT
+	INC	HL
+	JR	MP.LP
+MP.PRT:	LD	DE,PART
+MP.CPY:	LD	A,(HL)
+	OR	A
+	JR	Z,MP.GOT
+	CALL	ISSEP
+	JR	Z,MP.GOT
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	JR	MP.CPY
+MP.GOT:	XOR	A
+	LD	(DE),A
+	PUSH	HL
+	LD	HL,(PART)
+	LD	DE,'.'			; . and 0
+	OR	A
+	SBC	HL,DE
+	JR	Z,MP.NXT
+	LD	HL,(PART)
+	LD	DE,'..'
+	OR	A
+	SBC	HL,DE
+	JR	NZ,MP.ADD
+	LD	A,(PART+2)
+	OR	A
+	JR	NZ,MP.ADD
+	CALL	CUTLST
+	JR	MP.NXT
+MP.ADD:	LD	HL,PART
+	CALL	ADDPRT
+	JR	C,MP.ERR
+MP.NXT:	POP	HL
+	JR	MP.LP
+MP.ERR:	POP	HL
+	LD	DE,M.LONG
+	CALL	PRINT
+	SCF
+	RET
+;
+;	ADDPRT: add / and the name at HL to PATH. Carry = too long
+;
+ADDPRT:	PUSH	HL
+	LD	HL,PATH
+	CALL	LENZ			; HL = end, BC = length
+	EX	DE,HL
+	POP	HL
+	PUSH	HL
+	PUSH	BC
+	CALL	LENZ
+	POP	HL
+	ADD	HL,BC
+	LD	BC,PTHLEN		; with the /
+	OR	A
+	SBC	HL,BC
+	POP	HL
+	CCF
+	RET	C
+	LD	A,'/'
+	LD	(DE),A
+	INC	DE
+	CALL	COPYZ
+	OR	A
+	RET
+;
+;	CUTLST: take the last part off PATH. HL = its place, or the end
+;
+CUTLST:	CALL	LASTSL
+	RET	NZ
+	LD	(HL),0
+	RET
+;
+;	LASTSL: Z and HL = address of the last / of PATH; NZ: there is none
+;
+LASTSL:	LD	HL,PATH
+	CALL	LENZ
+	LD	A,B
+	OR	C
+	JR	Z,LS.NO
+	INC	BC
+	LD	A,'/'
+	CPDR				; begins at the 0
+	INC	HL
+	RET	Z
+LS.NO:	OR	0FFH
+	RET
+;
+ISSEP:	CP	'/'
+	RET	Z
+	CP	'\'
+	RET
+;
+;	SPLIT: PATTRN = last part of PATH, and PATH without it
+;
+SPLIT:	CALL	LASTSL
+	LD	DE,PATTRN
+	JR	NZ,SP.NO
+	PUSH	HL
+	INC	HL
+	CALL	COPYZ
+	POP	HL
+	LD	(HL),0
+	RET
+SP.NO:	XOR	A
+	LD	(DE),A
+	RET
+;
+;	ISWILD: Z = there is a * or ? in the string at HL
+;
+ISWILD:	LD	A,(HL)
+	INC	HL
+	CP	'*'
+	RET	Z
+	CP	'?'
+	RET	Z
+	OR	A
+	JR	NZ,ISWILD
+	INC	A
+	RET
+;
+;	ENDSEP: Z = the string at HL is empty or ends with /, or is only MOS:
+;
+ENDSEP:	CALL	ISMOS
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	CALL	LENZ
+	DEC	HL
+	LD	A,(HL)
+	JR	ISSEP
+;
+;	USPATH: give PATH to a function: DMA address = PATH. The root is /
+;
+USPATH:	LD	HL,PATH
+	LD	A,(HL)
+	OR	A
+	JR	NZ,UP.GO
+	LD	HL,'/'			; and 0
+	LD	(ROOT),HL
+	LD	HL,ROOT
+UP.GO:	LD	DE,RECBUF		; the function may write in the record
+	PUSH	DE
+	CALL	COPYZ
+	POP	DE
+	JP	SETDMA
+;
+;	OPENDR: open the directory PATH. NZ = error in A
+;
+OPENDR:	CALL	USPATH
+	LD	E,DOPEN
+	JP	MOSF
+;
+;------------------------------------------------------------------------------
+;	CD [path]
+;------------------------------------------------------------------------------
+;
+CHDIR:	LD	HL,ARG1
+	LD	A,(HL)
+	OR	A
+	JR	Z,CD.SHO
+	CALL	MKPATH
+	RET	C
+	CALL	OPENDR
+	JP	NZ,PRTERR
+	LD	HL,PATH
+	LD	DE,CWD
+	CALL	COPYZ
+CD.SHO:	LD	HL,CWD
+	CALL	PUTPTH
+	JP	CRLF
+;
+PUTPTH:	LD	A,(HL)			; print a path
+	OR	A
+	JP	NZ,PUTZ
+	LD	A,'/'
+	JP	PUTC
+;
+;------------------------------------------------------------------------------
+;	DIR [path or pattern]
+;------------------------------------------------------------------------------
+;
+DIR:	LD	HL,ARG1
+	CALL	MKPATH
+	RET	C
+	LD	HL,STAR
+	LD	DE,PATTRN
+	CALL	COPYZ
+	LD	HL,ARG1
+	CALL	ISWILD
+	JR	Z,DI.PAT
+	CALL	OPENDR
+	JR	Z,DI.GO			; a directory, else a file
+DI.PAT:	CALL	SPLIT
+	CALL	ALLDOT
+	CALL	OPENDR
+	JP	NZ,PRTERR
+DI.GO:	LD	HL,M.DIR
+	CALL	PUTZ
+	LD	HL,PATH
+	CALL	PUTPTH
+	CALL	CRLF
+DI.LP:	CALL	NEXT
+	JP	NZ,PRTERR
+	JR	C,DI.END
+	LD	HL,(NFILES)
+	INC	HL
+	LD	(NFILES),HL
+	LD	HL,RECBUF+1
+	LD	DE,NUM
+	LD	BC,4
+	LDIR
+	LD	A,(RECBUF)
+	BIT	4,A
+	LD	HL,M.ISD
+	JR	NZ,DI.SIZ
+	CALL	DECNUM
+DI.SIZ:	CALL	PUTZ
+	CALL	PUTDAT
+	LD	HL,RECBUF+9
+	CALL	PUTZ
+	CALL	CRLF
+	JR	DI.LP
+DI.END:	LD	HL,(NFILES)
+	LD	A,H
+	OR	L
+	RET	NZ
+	LD	DE,M.NONE
+	JP	PRINT
+;
+;	NEXT: next entry of the directory that matches PATTRN, to RECBUF. Carry =
+;	no more, NZ = error in A
+;
+NEXT:	LD	DE,RECBUF
+	CALL	SETDMA
+	LD	E,DREAD
+	CALL	MOSF
+	RET	NZ
+	LD	A,(RECBUF+9)
+	OR	A
+	SCF
+	RET	Z
+	LD	HL,PATTRN
+	LD	DE,RECBUF+9
+	CALL	MATCH
+	JR	NZ,NEXT
+	OR	A			; no carry
+	RET
+;
+;	MATCH: Z = name DE matches pattern HL. Upper and lower case are the same.
+;	After a * it tries again one character further when something differs
+;
+MATCH:	LD	BC,0			; BC = pattern after the last *
+MA.LP:	LD	A,(HL)
+	CP	'*'
+	JR	Z,MA.STA
+	LD	A,(DE)
+	OR	A
+	JR	Z,MA.END
+	LD	A,(HL)
+	CP	'?'
+	JR	Z,MA.SAM
+	PUSH	BC
+	CALL	UPPER
+	LD	B,A
+	LD	A,(DE)
+	CALL	UPPER
+	CP	B
+	POP	BC
+	JR	NZ,MA.DIF
+MA.SAM:	INC	HL
+	INC	DE
+	JR	MA.LP
+MA.STA:	INC	HL
+	LD	B,H
+	LD	C,L
+	LD	(MATNAM),DE
+	JR	MA.LP
+MA.DIF:	LD	A,B
+	OR	C
+	JR	Z,MA.NO			; no * before it
+	LD	H,B
+	LD	L,C
+	LD	DE,(MATNAM)
+	INC	DE
+	LD	(MATNAM),DE
+	JR	MA.LP
+MA.NO:	INC	A
+	RET
+MA.END:	LD	A,(HL)			; Z = the pattern ends too
+	OR	A
+	RET
+;
+;	ALLDOT: *.* means all names, also those without a dot
+;
+ALLDOT:	LD	HL,PATTRN
+	LD	DE,STARDS
+AD.LP:	LD	A,(DE)
+	CP	(HL)
+	RET	NZ
+	INC	HL
+	INC	DE
+	OR	A
+	JR	NZ,AD.LP
+	LD	(PATTRN+1),A
+	RET
+STARDS:	DB	'*.'
+STAR:	DB	'*',0
+;
+;	PUTDAT: date of the entry in RECBUF: "  24 Dec 2026  "
+;
+PUTDAT:	LD	HL,M.2SP
+	CALL	PUTZ
+	LD	HL,(RECBUF+7)		; year - 1980 (7 bits), month (4), day (5)
+	LD	A,L
+	AND	1FH
+	JR	Z,PD.NO
+	CALL	DEC2
+	LD	A,' '
+	CALL	PUTC
+	LD	HL,(RECBUF+7)
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	LD	A,H
+	AND	0FH
+	LD	E,A
+	ADD	A,A
+	ADD	A,E
+	LD	E,A
+	LD	D,0
+	LD	HL,MONTHS-3
+	ADD	HL,DE
+	LD	B,3
+PD.LP:	LD	A,(HL)
+	INC	HL
+	PUSH	BC
+	CALL	PUTC
+	POP	BC
+	DJNZ	PD.LP
+	LD	A,' '
+	CALL	PUTC
+	LD	A,(RECBUF+8)
+	SRL	A
+	ADD	A,80
+	LD	C,19
+	CP	100
+	JR	C,PD.CEN
+	SUB	100
+	INC	C
+	CP	100
+	JR	C,PD.CEN
+	SUB	100
+	INC	C
+PD.CEN:	PUSH	AF
+	LD	A,C
+	CALL	DEC2
+	POP	AF
+	CALL	DEC2
+	JR	PD.X
+PD.NO:	LD	HL,M.11SP
+	CALL	PUTZ
+PD.X:	LD	HL,M.2SP
+	JP	PUTZ
+MONTHS:	DB	'JanFebMarAprMayJunJulAugSepOctNovDec'
+	DB	'?????????'		; months 13 to 15 don't exist
+;
+;	DEC2: print A as two digits
+;
+DEC2:	LD	C,'0'-1
+D2.LP:	INC	C
+	SUB	10
+	JR	NC,D2.LP
+	ADD	A,10+'0'
+	PUSH	AF
+	LD	A,C
+	CALL	PUTC
+	POP	AF
+	JP	PUTC
+;
+;	DECNUM: NUM (4 bytes, is lost) as text of 10 characters. HL = the text
+;
+DECNUM:	LD	HL,DIGITS+10
+	LD	(HL),0
+	LD	B,10
+DN.LP:	PUSH	BC
+	PUSH	HL
+	CALL	DIV10
+	POP	HL
+	POP	BC
+	ADD	A,'0'
+	DEC	HL
+	LD	(HL),A
+	DJNZ	DN.LP
+	LD	B,9			; blanks for the zeros in front
+DN.BL:	LD	A,(HL)
+	CP	'0'
+	JR	NZ,DN.X
+	LD	(HL),' '
+	INC	HL
+	DJNZ	DN.BL
+DN.X:	LD	HL,DIGITS
+	RET
+DIV10:	XOR	A			; NUM = NUM / 10, A = the rest
+	LD	C,32
+DV.LP:	LD	HL,NUM
+	SLA	(HL)
+	INC	HL
+	RL	(HL)
+	INC	HL
+	RL	(HL)
+	INC	HL
+	RL	(HL)
+	RLA
+	CP	10
+	JR	C,DV.NXT
+	SUB	10
+	LD	HL,NUM
+	INC	(HL)
+DV.NXT:	DEC	C
+	JR	NZ,DV.LP
+	RET
+;
+;------------------------------------------------------------------------------
+;	GET mosfile [d:][name.typ]: from the card to TurboDOS
+;------------------------------------------------------------------------------
+;
+GET:	LD	A,(ARG1)
+	OR	A
+	JP	Z,NONAME
+	LD	HL,ARG2
+	CALL	PARSE
+	RET	C
+	LD	HL,TABLE
+	LD	(TABEND),HL
+	LD	HL,ARG1
+	CALL	MKPATH
+	RET	C
+	LD	HL,ARG1
+	CALL	ISWILD
+	JR	Z,GE.WLD
+	LD	HL,ARG1
+	CALL	ENDSEP
+	JR	Z,GE.ALL
+	JP	GETONE
+;
+GE.ALL:	LD	HL,STAR			; a directory: all its files
+	LD	DE,PATTRN
+	CALL	COPYZ
+	JR	GE.DIR
+GE.WLD:	CALL	SPLIT
+	CALL	ALLDOT
+GE.DIR:	LD	A,(FCB+1)		; several files, so no name
+	CP	' '
+	LD	DE,M.1NAM
+	JP	NZ,PRINT
+	CALL	OPENDR
+	JP	NZ,PRTERR
+GE.LP:	CALL	NEXT
+	JP	NZ,PRTERR
+	JP	C,SUMMRY
+	LD	A,(RECBUF)
+	AND	18H			; directory or label
+	JR	NZ,GE.LP
+	LD	HL,RECBUF+9
+	CALL	ADDPRT
+	JR	C,GE.LNG
+	CALL	GETONE
+	CALL	CUTLST
+	LD	A,(FCBNEW)		; the name comes from the next file again
+	OR	A
+	JR	Z,GE.LP
+	LD	A,' '
+	LD	(FCB+1),A
+	JR	GE.LP
+GE.LNG:	LD	HL,RECBUF+9
+	CALL	PUTZ
+	LD	DE,M.PLNG
+	CALL	PRINT
+	JR	GE.LP
+;
+;	GETONE: copy the file PATH to FCB, whose name can be blank
+;
+GETONE:	XOR	A
+	LD	(FCBNEW),A
+	LD	A,(FCB+1)
+	CP	' '
+	JR	NZ,GO.NAM
+	LD	A,0FFH
+	LD	(FCBNEW),A
+	CALL	SHORT
+	LD	DE,M.NSHO
+	JP	Z,PRTFIL
+	CALL	SAME			; already in this command?
+	LD	DE,M.SAME
+	JP	Z,PRTFIL
+GO.NAM:	CALL	CNFMOS			; ;Y: copy this one?
+	RET	NZ
+	LD	H,1			; open it first
+	CALL	OPENF
+	JP	NZ,FILERR
+	CALL	SETUSR
+	CALL	CLRFCB
+	LD	DE,DIRREC
+	CALL	SETDMA
+	LD	DE,FCB
+	LD	C,17
+	CALL	BDOS
+	INC	A
+	JR	Z,GO.MAK
+	CALL	PUTFCB
+	CALL	REPLAC
+	JP	NZ,GO.CLS
+	CALL	CLRFCB
+	LD	DE,FCB
+	LD	C,19
+	CALL	BDOS
+	INC	A
+	LD	DE,M.NDEL
+	JP	Z,GO.ERR
+GO.MAK:	CALL	CLRFCB
+	LD	DE,FCB
+	LD	C,22
+	CALL	BDOS
+	INC	A
+	LD	DE,M.NMAK
+	JP	Z,GO.ERR
+	CALL	SETBUF
+	XOR	A
+	LD	(LASTCH),A
+GO.LP:	LD	A,(ASCMOD)
+	OR	A
+	JR	NZ,GO.ASC
+	LD	DE,(BUFPTR)		; binary: straight to the buffer
+	CALL	SETDMA
+	LD	E,FREAD
+	CALL	MOSF
+	JP	NZ,GO.MER
+	LD	A,L
+	CP	128
+	JR	Z,GO.FUL
+	OR	A			; the last record: fill it up
+	JR	Z,GO.EOF
+	LD	C,A
+	LD	B,0
+	LD	HL,(BUFPTR)
+	ADD	HL,BC
+	LD	A,128
+	SUB	C
+	LD	B,A
+GO.PAD:	LD	(HL),EOFCHR
+	INC	HL
+	DJNZ	GO.PAD
+	LD	(BUFPTR),HL
+	JR	GO.EOF
+GO.FUL:	LD	HL,(BUFPTR)
+	LD	DE,128
+	ADD	HL,DE
+	LD	(BUFPTR),HL
+	CALL	FLSFUL
+	JP	NZ,GO.WER
+	JR	GO.LP
+;
+GO.ASC:	LD	DE,RECBUF		; text: a LF alone becomes CR LF
+	CALL	SETDMA
+	LD	E,FREAD
+	CALL	MOSF
+	JR	NZ,GO.MER
+	LD	A,L
+	OR	A
+	JR	Z,GO.AEN
+	LD	B,L
+	LD	HL,RECBUF
+GO.ACH:	LD	A,(HL)
+	CP	EOFCHR			; the text ends here
+	JR	Z,GO.AEN
+	CP	LF
+	JR	NZ,GO.APU
+	LD	A,(LASTCH)
+	CP	CR
+	LD	A,CR
+	CALL	NZ,PUTBUF
+	JR	NZ,GO.WER
+	LD	A,LF
+GO.APU:	LD	(LASTCH),A
+	CALL	PUTBUF
+	JR	NZ,GO.WER
+	INC	HL
+	DJNZ	GO.ACH
+	JR	GO.LP
+GO.AEN:	LD	A,(BUFPTR)		; fill up the record. The buffer begins at
+	AND	7FH			; a multiple of 128
+	JR	Z,GO.EOF
+	LD	A,EOFCHR
+	CALL	PUTBUF
+	JR	NZ,GO.WER
+	JR	GO.AEN
+;
+GO.EOF:	CALL	FLUSH
+	JR	NZ,GO.WER
+	LD	DE,FCB
+	LD	C,16
+	CALL	BDOS
+	INC	A
+	JR	Z,GO.WER
+	LD	E,FCLOSE
+	CALL	MOSF
+	CALL	NOTE			; remember the name
+	LD	HL,PATH
+	CALL	PUTZ
+	LD	HL,M.TO
+	CALL	PUTZ
+	CALL	PUTFCB
+	CALL	CRLF
+	CALL	COUNT
+	JP	RSTUSR
+;
+GO.MER:	PUSH	AF			; error of MOS
+	CALL	GO.DEL
+	POP	AF
+	CALL	FILERR
+	JR	GO.CLS
+GO.WER:	CALL	GO.DEL
+	LD	DE,M.FULL
+GO.ERR:	PUSH	DE
+	CALL	PUTFCB
+	POP	DE
+	CALL	PRINT
+	LD	A,0FFH
+	LD	(FAILED),A
+GO.CLS:	LD	E,FCLOSE
+	CALL	MOSF
+	JP	RSTUSR
+GO.DEL:	LD	DE,FCB			; don't leave half a file
+	LD	C,16
+	CALL	BDOS
+	CALL	CLRFCB
+	LD	DE,FCB
+	LD	C,19
+	JP	BDOS
+;
+;	SETBUF: empty the buffer. It begins behind the table, at a multiple of 128
+;
+SETBUF:	LD	HL,(TABEND)
+	LD	DE,127
+	ADD	HL,DE
+	LD	A,L
+	AND	80H
+	LD	L,A
+	LD	(BUFBEG),HL
+	LD	(BUFPTR),HL
+	LD	HL,(6)
+	LD	A,L
+	AND	80H
+	LD	L,A
+	LD	(BUFEND),HL
+	RET
+;
+;	PUTBUF: A to the buffer. NZ = can't write. Keeps BC and HL
+;
+PUTBUF:	PUSH	BC
+	PUSH	HL
+	LD	HL,(BUFPTR)
+	LD	(HL),A
+	INC	HL
+	LD	(BUFPTR),HL
+	CALL	FLSFUL
+	POP	HL
+	POP	BC
+	RET
+;
+;	FLSFUL: write the buffer if it is full. FLUSH: write it. NZ = can't
+;
+FLSFUL:	LD	HL,(BUFPTR)
+	LD	DE,(BUFEND)
+	OR	A
+	SBC	HL,DE
+	JR	Z,FLUSH
+	XOR	A
+	RET
+FLUSH:	LD	HL,(BUFBEG)
+FL.LP:	LD	DE,(BUFPTR)
+	OR	A
+	SBC	HL,DE
+	ADD	HL,DE
+	JR	NC,FL.END
+	PUSH	HL
+	EX	DE,HL
+	CALL	SETDMA
+	LD	DE,FCB
+	LD	C,21
+	CALL	BDOS
+	POP	HL
+	OR	A
+	RET	NZ
+	LD	DE,128
+	ADD	HL,DE
+	JR	FL.LP
+FL.END:	LD	HL,(BUFBEG)
+	LD	(BUFPTR),HL
+	XOR	A
+	RET
+;
+;	SHORT: name for TurboDOS from the last part of PATH: capitals, no blanks,
+;	8 characters and the first 3 after the last dot. Z = nothing is left
+;
+SHORT:	CALL	LASTSL
+	INC	HL
+	LD	(SHSRC),HL
+	LD	DE,0			; DE = last dot, but not the first character
+	LD	B,D
+SH.DOT:	LD	A,(HL)
+	OR	A
+	JR	Z,SH.GO
+	CP	'.'
+	JR	NZ,SH.DNX
+	LD	A,B
+	OR	A
+	JR	Z,SH.DNX
+	LD	D,H
+	LD	E,L
+SH.DNX:	INC	B
+	INC	HL
+	JR	SH.DOT
+SH.GO:	LD	(SHDOT),DE
+	LD	HL,FCB+1
+	LD	B,11
+SH.BLK:	LD	(HL),' '
+	INC	HL
+	DJNZ	SH.BLK
+	LD	HL,(SHSRC)
+	LD	DE,FCB+1
+	LD	B,8
+	CALL	SHPART
+	LD	HL,(SHDOT)
+	LD	A,H
+	OR	L
+	JR	Z,SH.X
+	INC	HL
+	LD	DE,FCB+9
+	LD	B,3
+	CALL	SHPART
+SH.X:	LD	A,(FCB+1)
+	CP	' '
+	RET
+SHPART:	LD	A,(HL)			; up to B characters, up to SHDOT
+	OR	A
+	RET	Z
+	LD	A,(SHDOT)
+	CP	L
+	JR	NZ,SH.CHR
+	LD	A,(SHDOT+1)
+	CP	H
+	RET	Z
+SH.CHR:	LD	A,(HL)
+	INC	HL
+	CP	'!'
+	JR	C,SHPART
+	CP	7FH
+	JR	NC,SHPART
+	CALL	UPPER
+	PUSH	HL
+	PUSH	BC
+	LD	HL,BADCHR
+	LD	BC,NBAD
+	CPIR
+	POP	BC
+	POP	HL
+	JR	Z,SHPART
+	LD	(DE),A
+	INC	DE
+	DJNZ	SHPART
+	RET
+BADCHR:	DB	'.,;:=?*<>[]|"/\'
+NBAD	EQU	$-BADCHR
+;
+;	SAME: Z = FCB's name is in the table of names. NOTE: add it
+;
+SAME:	LD	HL,TABLE
+SA.LP:	LD	DE,(TABEND)
+	OR	A
+	SBC	HL,DE
+	ADD	HL,DE
+	JR	NC,SA.NO
+	LD	DE,FCB+1
+	LD	B,11
+	PUSH	HL
+SA.CMP:	LD	A,(DE)
+	CP	(HL)
+	JR	NZ,SA.NXT
+	INC	HL
+	INC	DE
+	DJNZ	SA.CMP
+	POP	HL
+	RET
+SA.NXT:	POP	HL
+	LD	DE,11
+	ADD	HL,DE
+	JR	SA.LP
+SA.NO:	OR	0FFH
+	RET
+NOTE:	LD	HL,FCB+1
+	LD	DE,(TABEND)
+	LD	BC,11
+	LDIR
+	LD	(TABEND),DE
+	RET
+;
+;------------------------------------------------------------------------------
+;	PUT [d:]name.typ [mospath]: from TurboDOS to the card
+;------------------------------------------------------------------------------
+;
+PUT:	LD	A,(ARG1)
+	OR	A
+	JP	Z,NONAME
+	LD	HL,ARG1
+	CALL	PARSE
+	RET	C
+	LD	A,(FCB+1)		; only a drive: all files, as in COPY
+	CP	' '
+	JR	NZ,PU.TAB
+	LD	HL,FCB+1
+	LD	B,11
+PU.ALL:	LD	(HL),'?'
+	INC	HL
+	DJNZ	PU.ALL
+PU.TAB:	CALL	SETUSR
+	CALL	LSTDIR			; first all names: copying disturbs a search
+	CALL	RSTUSR
+	LD	HL,(TABEND)
+	LD	DE,TABLE
+	OR	A
+	SBC	HL,DE
+	LD	DE,M.NONE
+	JP	Z,PRINT
+	LD	HL,ARG2
+	CALL	MKPATH
+	RET	C
+	LD	HL,ARG2
+	CALL	ISWILD
+	LD	DE,M.1DIR
+	JP	Z,PRINT
+	CALL	OPENDR
+	LD	A,0FFH			; the name is to be added
+	JR	Z,PU.DIR
+	LD	HL,ARG2
+	CALL	ENDSEP
+	LD	DE,M.NODI
+	JR	Z,PU.ERR
+	LD	HL,FCB+1		; one file, with its new name
+	LD	B,11
+PU.WLD:	LD	A,(HL)
+	INC	HL
+	CP	'?'
+	JR	Z,PU.ERR
+	DJNZ	PU.WLD
+	CALL	LOWLST
+	XOR	A
+PU.DIR:	LD	(FCBNEW),A
+	LD	HL,TABLE
+PU.LP:	LD	(TABPTR),HL
+	LD	DE,(TABEND)
+	OR	A
+	SBC	HL,DE
+	ADD	HL,DE
+	JP	NC,SUMMRY
+	LD	DE,FCB+1
+	LD	BC,11
+	LDIR
+	LD	A,(FCBNEW)
+	OR	A
+	JR	Z,PU.ONE
+	CALL	LONG
+	LD	HL,PART
+	CALL	ADDPRT
+	LD	DE,M.LONG
+	JP	C,PRINT
+	CALL	PUTONE
+	CALL	CUTLST
+	JR	PU.NXT
+PU.ONE:	CALL	PUTONE
+PU.NXT:	LD	HL,(TABPTR)
+	LD	DE,11
+	ADD	HL,DE
+	JR	PU.LP
+PU.ERR:	PUSH	DE
+	LD	HL,PATH
+	CALL	PUTPTH
+	POP	DE
+	JP	PRINT
+;
+;	LSTDIR: put the names that match FCB in the table
+;
+LSTDIR:	LD	HL,TABLE
+	LD	(TABEND),HL
+	CALL	CLRFCB
+	LD	DE,DIRREC
+	CALL	SETDMA
+	LD	C,17
+LD.LP:	LD	DE,FCB
+	CALL	BDOS
+	CP	4
+	RET	NC
+	RRCA
+	RRCA
+	RRCA
+	LD	E,A
+	LD	D,0
+	LD	HL,DIRREC+1
+	ADD	HL,DE
+	BIT	7,(HL)			; a FIFO: reading would empty it
+	JR	NZ,LD.NXT
+	LD	DE,(TABEND)
+	LD	B,11
+LD.CPY:	LD	A,(HL)
+	AND	7FH
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	LD.CPY
+	LD	(TABEND),DE
+	LD	HL,(6)			; 8 KB must remain for the copy
+	LD	BC,2000H
+	OR	A
+	SBC	HL,BC
+	SBC	HL,DE
+	RET	C
+LD.NXT:	LD	C,18
+	JR	LD.LP
+;
+;	LONG: PART = the name in FCB in small letters
+;
+LONG:	LD	HL,FCB+1
+	LD	DE,PART
+	LD	B,8
+	CALL	LO.CPY
+	LD	A,(FCB+9)
+	CP	' '
+	JR	Z,LO.X
+	LD	A,'.'
+	LD	(DE),A
+	INC	DE
+	LD	HL,FCB+9
+	LD	B,3
+	CALL	LO.CPY
+LO.X:	XOR	A
+	LD	(DE),A
+	RET
+LO.CPY:	LD	A,(HL)
+	INC	HL
+	CP	' '
+	RET	Z
+	CALL	LOWER
+	LD	(DE),A
+	INC	DE
+	DJNZ	LO.CPY
+	RET
+;
+;	LOWLST: the last part of PATH in small letters, if it has none: the command
+;	line of TurboDOS may have only capitals
+;
+LOWLST:	CALL	LASTSL
+	RET	NZ
+	PUSH	HL
+LL.TST:	LD	A,(HL)
+	INC	HL
+	OR	A
+	JR	Z,LL.DO
+	CP	'a'
+	JR	C,LL.TST
+	CP	'z'+1
+	JR	NC,LL.TST
+	POP	HL
+	RET
+LL.DO:	POP	HL
+LL.LP:	LD	A,(HL)
+	OR	A
+	RET	Z
+	CALL	LOWER
+	LD	(HL),A
+	INC	HL
+	JR	LL.LP
+;
+;	PUTONE: copy FCB to the file PATH
+;
+PUTONE:	CALL	CNFFCB			; ;Y: copy this one?
+	RET	NZ
+	CALL	SETUSR
+	CALL	CLRFCB
+	LD	HL,FCB+6
+	SET	7,(HL)			; f6: only to read
+	LD	DE,FCB
+	LD	C,15
+	CALL	BDOS
+	INC	A
+	LD	DE,M.NOPN
+	JP	Z,PO.ERR
+	LD	H,2			; a new file
+	CALL	OPENF
+	JR	Z,PO.GO
+	CP	E.EXIS
+	JP	NZ,PO.MER
+	LD	HL,PATH
+	CALL	PUTZ
+	CALL	REPLAC
+	JP	NZ,PO.CLS
+	LD	H,3
+	CALL	OPENF
+	JP	NZ,PO.MER
+PO.GO:	CALL	SETBUF
+	XOR	A
+	LD	(FILEND),A
+PO.LP:	LD	HL,(BUFBEG)		; fill the buffer
+PO.RD:	LD	(BUFPTR),HL
+	EX	DE,HL
+	CALL	SETDMA
+	LD	DE,FCB
+	LD	C,20
+	CALL	BDOS
+	OR	A
+	JR	Z,PO.RNX
+	DEC	A
+	JP	NZ,PO.RER
+	DEC	A
+	LD	(FILEND),A		; end of file
+	JR	PO.WRT
+PO.RNX:	LD	HL,(BUFPTR)
+	LD	DE,128
+	ADD	HL,DE
+	LD	DE,(BUFEND)
+	OR	A
+	SBC	HL,DE
+	ADD	HL,DE
+	JR	C,PO.RD
+	LD	(BUFPTR),HL
+;
+PO.WRT:	LD	HL,(BUFBEG)
+PO.WLP:	LD	DE,(BUFPTR)
+	OR	A
+	SBC	HL,DE
+	ADD	HL,DE
+	JR	NC,PO.WEN
+	LD	C,128
+	LD	A,(ASCMOD)
+	OR	A
+	JR	Z,PO.PUT
+	PUSH	HL			; text: only up to the CTRL-Z
+	LD	BC,128
+	LD	A,EOFCHR
+	CPIR
+	POP	HL
+	LD	A,128
+	JR	NZ,PO.LEN
+	LD	(FILEND),A		; not 0
+	LD	A,127
+	SUB	C
+PO.LEN:	LD	C,A
+	OR	A
+	JR	Z,PO.WEN
+PO.PUT:	PUSH	HL
+	PUSH	BC
+	EX	DE,HL
+	CALL	SETDMA
+	POP	BC
+	PUSH	BC
+	LD	H,C
+	LD	E,FWRITE
+	CALL	MOSF
+	POP	BC
+	POP	HL
+	JR	NZ,PO.MER
+	LD	A,C
+	CP	128
+	JR	NZ,PO.WEN
+	LD	DE,128
+	ADD	HL,DE
+	JR	PO.WLP
+PO.WEN:	LD	A,(FILEND)
+	OR	A
+	JP	Z,PO.LP
+	LD	E,FCLOSE
+	CALL	MOSF
+	JR	NZ,PO.MER
+	LD	DE,FCB
+	LD	C,16
+	CALL	BDOS
+	CALL	PUTFCB
+	LD	HL,M.TO
+	CALL	PUTZ
+	LD	HL,PATH
+	CALL	PUTZ
+	CALL	CRLF
+	CALL	COUNT
+	JP	RSTUSR
+;
+PO.RER:	LD	DE,M.RDER
+PO.ERR:	PUSH	DE
+	CALL	PUTFCB
+	POP	DE
+	CALL	PRINT
+	LD	A,0FFH
+	LD	(FAILED),A
+	JR	PO.CLS
+PO.MER:	CALL	FILERR
+PO.CLS:	LD	E,FCLOSE
+	CALL	MOSF
+	LD	DE,FCB
+	LD	C,16
+	CALL	BDOS
+	JP	RSTUSR
+;
+;------------------------------------------------------------------------------
+;	Subroutines for both
+;------------------------------------------------------------------------------
+;
+NONAME:	LD	DE,M.NAME
+	JP	PRINT
+;
+COUNT:	LD	HL,(NFILES)
+	INC	HL
+	LD	(NFILES),HL
+	RET
+;
+;	SUMMRY: how many files, if it wasn't one, or none after a message
+;
+SUMMRY:	LD	HL,(NFILES)
+	LD	A,H
+	OR	L
+	JR	NZ,SM.CNT
+	LD	A,(FAILED)
+	OR	A
+	RET	NZ
+	LD	DE,M.NONE
+	JP	PRINT
+SM.CNT:	DEC	HL
+	LD	A,H
+	OR	L
+	RET	Z
+	INC	HL
+	LD	(NUM),HL
+	LD	HL,0
+	LD	(NUM+2),HL
+	CALL	DECNUM
+	CALL	SKIPBL
+	CALL	PUTZ
+	LD	DE,M.SUM
+	JP	PRINT
+;
+;	PARSE: TurboDOS name at HL to FCB, and its user area. Carry = wrong
+;
+PARSE:	LD	(PFCB),HL
+	LD	DE,PFCB
+	LD	C,152
+	CALL	BDOS
+	LD	A,H
+	OR	L
+	JR	NZ,PA.BAD		; an error, or there is more
+	LD	A,(FCB+15)
+	INC	A
+	LD	A,0FFH
+	JR	NZ,PA.USR
+	LD	A,(FCB+13)
+PA.USR:	LD	(NEWUSR),A
+	LD	A,(FCB+1)
+	CP	' '
+	JR	NZ,PA.OK
+	LD	A,(FCB+9)
+	CP	' '
+	JR	NZ,PA.BAD
+PA.OK:	OR	A
+	RET
+PA.BAD:	LD	DE,M.BADN
+	CALL	PRINT
+	SCF
+	RET
+;
+;	SETUSR, RSTUSR: the user area of the TurboDOS name, and that of the user
+;
+SETUSR:	LD	A,(NEWUSR)
+	CP	0FFH
+	RET	Z
+	JR	SU.SET
+RSTUSR:	LD	A,(OLDUSR)
+SU.SET:	LD	E,A
+	LD	C,32
+	JP	BDOS
+;
+;	CLRFCB: FCB from its byte 12 on = 0, and no attributes
+;
+CLRFCB:	LD	HL,FCB+1
+	LD	B,11
+CF.ATT:	RES	7,(HL)
+	INC	HL
+	DJNZ	CF.ATT
+	LD	B,24
+CF.LP:	LD	(HL),0
+	INC	HL
+	DJNZ	CF.LP
+	RET
+;
+;	OPENF: open PATH, H = mode. NZ = error in A
+;
+OPENF:	PUSH	HL
+	CALL	USPATH
+	POP	HL
+	LD	E,FOPEN
+;
+;	MOSF: function E of AGMOSF with H. Returns A and Z, HL
+;
+MOSF:	LD	A,(BASE)
+	ADD	A,E
+	LD	L,A
+	LD	BC,41			; B = 0: this machine
+	CALL	TFCN
+	OR	A
+	RET
+;
+;	CNFMOS, CNFFCB: with ;Y ask if the file is to be copied. NZ = no
+;	REPLAC: ask if the file whose name was printed is to be replaced. NZ = no
+;
+CNFMOS:	CALL	CNFTST
+	RET	NZ
+	LD	HL,PATH
+	CALL	PUTZ
+	JR	CNFASK
+CNFFCB:	CALL	CNFTST
+	RET	NZ
+	CALL	PUTFCB
+CNFASK:	LD	DE,M.COPY
+	JR	YESNO
+CNFTST:	LD	A,(CONF)
+	CP	'Y'
+	RET	Z
+	POP	HL			; no question: back to the caller, with Z
+	XOR	A
+	RET
+REPLAC:	LD	A,(CONF)
+	CP	'N'
+	LD	DE,M.REPL
+	JR	NZ,YESNO
+	LD	DE,M.REPD
+	CALL	PRINT
+	XOR	A
+	RET
+YESNO:	CALL	PRINT
+	LD	DE,ANSMAX
+	LD	C,10
+	CALL	BDOS
+	CALL	CRLF
+	LD	A,(ANSLEN)
+	OR	A
+	JR	Z,YN.NO
+	LD	A,(ANSLEN+1)
+	CALL	UPPER
+	CP	'Y'
+	RET	Z
+YN.NO:	LD	A,0FFH
+	LD	(FAILED),A
+	OR	A
+	RET
+;
+;	SETCLK: the time for the files on the card = TurboDOS's
+;
+SETCLK:	LD	C,10
+	CALL	TFCN
+	OR	A
+	RET	NZ
+	LD	(CKMIN),DE
+	LD	A,B
+	LD	(CLOCK+4),A
+	LD	DE,8001H		; no date set
+	OR	A
+	SBC	HL,DE
+	RET	Z
+	ADD	HL,DE			; HL = day, 1 = 1 Jan 1948
+	LD	C,0			; C = years since 1948
+CK.YR:	LD	DE,365
+	LD	A,C
+	AND	3
+	JR	NZ,CK.YL
+	INC	DE			; to 2099 every 4th is a leap year
+CK.YL:	OR	A
+	SBC	HL,DE
+	JR	Z,CK.LST
+	JR	C,CK.LST
+	INC	C
+	JR	CK.YR
+CK.LST:	ADD	HL,DE			; HL = day of the year, from 1
+	LD	A,C
+	SUB	1980-1948
+	RET	C			; the FAT has no dates before 1980
+	LD	(CLOCK+5),A
+	LD	A,E
+	SUB	LOW 337			; 28 or 29
+	LD	(MONLEN+1),A
+	LD	DE,MONLEN
+	LD	C,0			; C = month, from 0
+CK.MO:	LD	A,(DE)
+	INC	DE
+	LD	B,A
+	LD	A,H
+	OR	A
+	JR	NZ,CK.MN
+	LD	A,B
+	CP	L
+	JR	NC,CK.DAY
+CK.MN:	LD	A,L
+	SUB	B
+	LD	L,A
+	JR	NC,CK.MI
+	DEC	H
+CK.MI:	INC	C
+	JR	CK.MO
+CK.DAY:	LD	H,0			; L = day of the month
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	LD	A,L
+	OR	C
+	LD	L,A
+	LD	(CLOCK),HL		; bits 0-3 month, 4-8 day
+	LD	A,(CKHOUR)		; bits 21-25 hour, 26-31 minute
+	LD	L,A
+	LD	A,(CKMIN)
+	ADD	A,A
+	ADD	A,A
+	LD	H,A
+	LD	A,L			; hour: 3 bits in byte 2, 2 in byte 3
+	RRCA
+	RRCA
+	RRCA
+	LD	L,A
+	AND	03H
+	OR	H
+	LD	(CLOCK+3),A
+	LD	A,L
+	AND	0E0H
+	LD	(CLOCK+2),A
+	LD	DE,CLOCK
+	CALL	SETDMA
+	LD	E,SETTIM
+	JP	MOSF
+MONLEN:	DB	31,28,31,30,31,30,31,31,30,31,30,31
+;
+;------------------------------------------------------------------------------
+;	Console and strings
+;------------------------------------------------------------------------------
+;
+;	PRTFIL: PATH and the message at DE. FILERR: PATH and error A
+;
+PRTFIL:	PUSH	DE
+	CALL	PUTNAM
+	POP	DE
+	JP	PRINT
+FILERR:	PUSH	AF
+	CALL	PUTNAM
+	LD	A,':'
+	CALL	PUTC
+	LD	A,' '
+	CALL	PUTC
+	POP	AF
+PRTERR:	LD	HL,ERRTAB		; error A
+	LD	C,A
+	LD	A,0FFH
+	LD	(FAILED),A
+PE.LP:	LD	A,(HL)
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	CP	C
+	JR	Z,PE.PRT
+	INC	A
+	JR	NZ,PE.LP
+	PUSH	BC			; not in the table
+	CALL	PRINT
+	POP	BC
+	LD	A,C
+	CALL	DEC2
+	JP	CRLF
+PE.PRT:	JP	PRINT
+PUTNAM:	LD	A,0FFH
+	LD	(FAILED),A
+	LD	HL,PATH
+	JP	PUTPTH
+;
+ERRTAB:	DB	1
+	DW	M.E1
+	DB	4
+	DW	M.E4
+	DB	5
+	DW	M.E5
+	DB	6
+	DW	M.E6
+	DB	7
+	DW	M.E7
+	DB	8
+	DW	M.E8
+	DB	10
+	DW	M.E10
+	DB	17
+	DW	M.E17
+	DB	23
+	DW	M.E23
+	DB	81H
+	DW	M.E81
+	DB	82H
+	DW	M.E82
+	DB	83H
+	DW	M.E17
+	DB	0FFH
+	DW	M.EXX
+;
+;	PUTFCB: print drive and name of FCB
+;
+PUTFCB:	LD	A,(NEWUSR)
+	CP	0FFH
+	JR	Z,PF.DRV
+	LD	L,A
+	LD	H,0
+	LD	(NUM),HL
+	LD	L,H
+	LD	(NUM+2),HL
+	CALL	DECNUM
+	CALL	SKIPBL
+	CALL	PUTZ
+PF.DRV:	LD	A,(FCB)
+	DEC	A
+	JP	P,PF.LET
+	LD	C,25
+	CALL	BDOS
+PF.LET:	ADD	A,'A'
+	CALL	PUTC
+	LD	A,':'
+	CALL	PUTC
+	LD	HL,FCB+1
+	LD	B,8
+	CALL	PF.PRT
+	LD	A,(FCB+9)
+	AND	7FH
+	CP	' '
+	RET	Z
+	LD	A,'.'
+	CALL	PUTC
+	LD	HL,FCB+9
+	LD	B,3
+PF.PRT:	LD	A,(HL)
+	AND	7FH
+	CP	' '
+	RET	Z
+	INC	HL
+	PUSH	BC
+	CALL	PUTC
+	POP	BC
+	DJNZ	PF.PRT
+	RET
+;
+PUTZ:	LD	A,(HL)			; print the string HL up to its 0
+	INC	HL
+	OR	A
+	RET	Z
+	CALL	PUTC
+	JR	PUTZ
+PUTC:	PUSH	HL			; print A
+	LD	E,A
+	LD	C,2
+	CALL	BDOS
+	POP	HL
+	RET
+CRLF:	LD	DE,M.CRLF
+PRINT:	LD	C,9
+	JP	BDOS
+SETDMA:	LD	C,26
+	JP	BDOS
+;
+SKIPBL:	LD	A,(HL)			; A = first character at HL that is no blank
+	CP	' '
+	JR	Z,SB.NXT
+	CP	9
+	RET	NZ
+SB.NXT:	INC	HL
+	JR	SKIPBL
+;
+COPYZ:	LD	A,(HL)			; copy the string HL to DE
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	OR	A
+	JR	NZ,COPYZ
+	RET
+LENZ:	LD	BC,0			; BC = length of the string HL, HL = its 0
+LE.LP:	LD	A,(HL)
+	OR	A
+	RET	Z
+	INC	HL
+	INC	BC
+	JR	LE.LP
+UPPER:	CP	'a'
+	RET	C
+	CP	'z'+1
+	RET	NC
+	SUB	20H
+	RET
+LOWER:	CP	'A'
+	RET	C
+	CP	'Z'+1
+	RET	NC
+	ADD	A,20H
+	RET
+;
+MODID:	DB	'MOSFILE '
+M.HELO:	DB	'MOSXFER 1.0: files between TurboDOS and the SD card.'
+	DB	' HELP lists the commands.'
+M.CRLF:	DB	CR,LF,'$'
+M.PRMT:	DB	'mos> $'
+HLPTXT:	DB	'DIR [path]            files on the card; * and ? are allowed',CR,LF
+	DB	'CD [path]             change the directory, or show it',CR,LF
+	DB	'GET file [d:][name]   copy from the card to TurboDOS',CR,LF
+	DB	'PUT [d:]file [path]   copy from TurboDOS to the card',CR,LF
+	DB	'ASCII, BINARY         text, or all bytes as they are (at the start)',CR,LF
+	DB	'QUIT',CR,LF
+	DB	'After GET and PUT: ;N replaces files without asking, ;Y asks for'
+	DB	' each file,',CR,LF
+	DB	';A copies as text and ;B as binary. "Quotes" are for names with'
+	DB	' blanks.',CR,LF,'$'
+M.NMOD:	DB	'This system has no access to the card: it needs the modules'
+	DB	' USRSUP and AGMOSF',CR,LF,'$'
+M.WHAT:	DB	'Unknown command, HELP lists them. A copy on the command line'
+	DB	' needs MOS: on one side',CR,LF,'$'
+M.MANY:	DB	'Too many names',CR,LF,'$'
+M.LONG:	DB	'Name too long',CR,LF,'$'
+M.QUOT:	DB	'A quote is missing',CR,LF,'$'
+M.OPT:	DB	'The options are ;A ;B ;N ;Y',CR,LF,'$'
+M.NAME:	DB	'Which file?',CR,LF,'$'
+M.BADN:	DB	'Invalid TurboDOS filename',CR,LF,'$'
+M.ASC:	DB	'Copies text from now on',CR,LF,'$'
+M.BIN:	DB	'Copies all bytes from now on',CR,LF,'$'
+M.NONE:	DB	'No files found',CR,LF,'$'
+M.1NAM:	DB	'Several files need a drive, not a name',CR,LF,'$'
+M.1DIR:	DB	'The destination must be a directory or a name',CR,LF,'$'
+M.NODI:	DB	' is not a directory',CR,LF,'$'
+M.PLNG:	DB	' not copied, the path is too long',CR,LF,'$'
+M.NSHO:	DB	' not copied: give it a TurboDOS name',CR,LF,'$'
+M.SAME:	DB	' not copied: same short name as the file before. Give it'
+	DB	' another',CR,LF,'$'
+M.NDEL:	DB	' can''t be replaced: read-only or in use',CR,LF,'$'
+M.NMAK:	DB	' can''t be created',CR,LF,'$'
+M.NOPN:	DB	' can''t be opened: in use',CR,LF,'$'
+M.FULL:	DB	' not copied: the disk is full',CR,LF,'$'
+M.RDER:	DB	' not complete: read error',CR,LF,'$'
+M.COPY:	DB	' copy (y/n)? $'
+M.REPL:	DB	' exists, replace (y/n)? $'
+M.REPD:	DB	' exists, replaced',CR,LF,'$'
+M.SUM:	DB	' files copied',CR,LF,'$'
+M.TO:	DB	' copied to ',0
+M.DIR:	DB	'Directory of ',0
+M.ISD:	DB	'     <DIR>',0
+M.11SP:	DB	'         '
+M.2SP:	DB	'  ',0
+M.E1:	DB	'Card error',CR,LF,'$'
+M.E4:	DB	'File not found',CR,LF,'$'
+M.E5:	DB	'Directory not found',CR,LF,'$'
+M.E6:	DB	'Invalid name',CR,LF,'$'
+M.E7:	DB	'Access denied: read-only, a directory, or the card is full'
+	DB	CR,LF,'$'
+M.E8:	DB	'File exists',CR,LF,'$'
+M.E10:	DB	'The card is write-protected',CR,LF,'$'
+M.E17:	DB	'Insufficient memory in the system',CR,LF,'$'
+M.E23:	DB	'Needs MOS 2.2 or later',CR,LF,'$'
+M.E81:	DB	'This is one of your TurboDOS drives, not written',CR,LF,'$'
+M.E82:	DB	'The card is full, the file is not complete',CR,LF,'$'
+M.EXX:	DB	'MOS error $'
+;
+PFCB:	DW	0,FCB
+ANSMAX:	DB	8
+ANSLEN:	DB	0
+	DS	8
+DEFASC:	DB	0			; not 0 = ASCII
+LINMAX:	DB	LINSIZ
+LINLEN:	DB	0
+LINE:	DS	254
+LINSIZ	EQU	250
+;
+BASE:	DS	1			; number of the first function of AGMOSF
+OLDUSR:	DS	1
+NEWUSR:	DS	1			; 0FFH = no other user area
+ASCMOD:	DS	1			; not 0 = this copy is text
+CONF:	DS	1			; option N or Y, or 0
+FAILED:	DS	1			; not 0 = an error was shown, or N answered
+NFILES:	DS	2
+FCBNEW:	DS	1			; not 0 = names are made from the source
+FILEND:	DS	1
+LASTCH:	DS	1
+MATNAM:	DS	2
+SHSRC:	DS	2
+SHDOT:	DS	2
+TABEND:	DS	2
+TABPTR:	DS	2
+BUFBEG:	DS	2
+BUFPTR:	DS	2
+BUFEND:	DS	2
+CKMIN:	DS	1
+CKHOUR:	DS	1
+CLOCK:	DS	6
+NUM:	DS	4
+DIGITS:	DS	11
+ROOT:	DS	2
+FCB:	DS	36
+CWD:	DS	PTHLEN+1
+PATH:	DS	PTHLEN+1
+PART:	DS	PTHLEN+1
+PATTRN:	DS	PTHLEN+1
+ARG1:	DS	PTHLEN+1		; ARG1 to ARG3 in this order
+ARG2:	DS	PTHLEN+1
+ARG3:	DS	PTHLEN+1
+	DS	1
+RECBUF:	DS	128
+DIRREC:	DS	128
+	DS	128
+STACK:
+TABLE:					; names, 11 bytes each; then the buffer
+;
+	END	MOSXFR

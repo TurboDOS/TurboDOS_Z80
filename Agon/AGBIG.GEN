@@ -19,7 +19,8 @@ AGCON2		; Two consoles on the screen and keyboard (VDP)
 AGDSKSD		; Disk images on the SD card (driver A)
 AGDSKRAM	; RAM disk (driver B)
 AGCKTENC	; Circuit to tdfsd over Ethernet (ENC28J60)
-USRSUP		; User-defined functions, for ATTACH
+USRSUP		; User-defined functions, for AGMOSF and ATTACH
+AGMOSF		; Files of the SD card for programs (MOSXFER)
 ATTACH		; Remote console: session 2, without a password
 ;
 ;	*** END OF GEN FILE ***

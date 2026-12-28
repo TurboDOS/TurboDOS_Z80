@@ -1,0 +1,547 @@
+	TITLE	TurboDOS Access to the Files of MOS on the AgonLight2
+	SUBTTL	User-defined functions (T-function 41) for MOSXFER
+;
+;	AGMOSF.MAC
+;	Lets a program read and write the files of the SD card's FAT32 file
+;	system. MOSXFER uses it. A program can't call MOS itself: MOS wants
+;	MBASE = 0 and 24-bit addresses, and the clock interrupt and the other
+;	sessions must stay out of the way. So the calls are made here, as
+;	AGDSKSD makes them for the disk images. Only documented functions of MOS
+;	(2.2 or later) are used, and MOS itself is not changed.
+;
+;	.GEN: with USRSUP. No .PAR settings.
+;
+;	T-function 41 with B = 0. L = 0 with "MOSFILE " in the record returns the
+;	base number in A (0: not in this system). Then L = base + n, and A is 0 or
+;	an error: 1 to 19 from FatFs, 23 = not in this MOS, or one of those below.
+;
+;	+0  open the file whose path is in the record, ended by a 0. H = 1: to
+;	    read; 2: to write, a new file (error 8 if it exists); 3: to write,
+;	    and replace the file if it exists
+;	+1  read up to 128 bytes into the record. HL = how many; 0 = end of file
+;	+2  write H bytes, 1 to 128, of the record. Error 82H = card full
+;	+3  close the file. Only then is it complete on the card
+;	+4  open the directory whose path is in the record
+;	+5  next entry of it: the record gets attributes (1 byte, bit 4 = a
+;	    directory), size (4), time (2), date (2), as in the FAT, and the name
+;	    with a 0. No name = no more entries. A name over 118 characters
+;	    is given in its short form
+;	+6  the directory that TurboDOS was started from, to the record
+;	+7  the date and time for the files written from now on: 6 bytes in
+;	    MOS's format (see GETDAT in AGRTC)
+;	+8  end: close the file if one is open, and free the memory
+;
+;	Paths begin with /, because nothing here changes MOS's directory:
+;	AGDSKSD opens its images in it.
+;
+;	Each process has one open file and one open directory. Their memory is
+;	allocated at the first call and freed by function 8. The files are not in
+;	MOS's table of 8 open files, so the disk images can have all of that.
+;
+;	Refused are
+;	* a call from another machine (error 80H): with NETSVC in the system,
+;	  everybody on the network could write on the card
+;	* writing to a file that is one of our disk images (error 81H). They
+;	  are recognised by their place on the card, not by their name, so
+;	  that no other way to write the path helps. If MOS shows no place for
+;	  a file that isn't empty, it is refused as well
+;
+;	When a file is created, extended or closed, MOS wants the time from the VDP.
+;	In the terminal mode the VDP doesn't answer, and shows the question on
+;	the screen. So the cold start clears MOS's system variable "RTC enable".
+;	Then MOS takes the time from the system variable that function 7 sets.
+;
+	.Z80
+	INCLUDE	AGON.INC
+;
+	NAME	('AGMOSF')
+;
+NCTX	EQU	4			; processes that can use it at a time
+NFUNC	EQU	9
+;
+E.NET	EQU	80H			; errors
+E.IMG	EQU	81H
+E.FULL	EQU	82H
+E.MEM	EQU	83H
+E.NFIL	EQU	9			; no file open (FatFs: invalid object)
+;
+;	MOS functions with FatFs objects of our own
+F.OPEN	EQU	80H			; HL = FIL, DE = path, C = mode
+F.CLOS	EQU	81H			; HL = FIL
+F.READ	EQU	82H			; HL = FIL, DE = address, BC = bytes
+F.WRIT	EQU	83H			; the same. Both return the bytes in BC
+F.DOPN	EQU	91H			; HL = DIR, DE = path
+F.DREA	EQU	93H			; HL = DIR, DE = FILINFO
+F.CWD	EQU	9EH			; HL = buffer, BC = its length
+M.SYSV	EQU	08H			; IX = system variables
+;
+SV.RTC	EQU	1AH			; system variables: time, 6 bytes
+SV.RTE	EQU	28H			; RTC enable
+;
+FA.RD	EQU	01H			; modes
+FA.WR	EQU	02H
+FA.NEW	EQU	04H
+FA.REP	EQU	08H
+;
+;	What a process gets. In every MOS from 2.0 to 3.0 a FIL has 36 bytes and a
+;	DIR 49.
+CXFIL	EQU	0
+FILLEN	EQU	64
+CXDIR	EQU	CXFIL+FILLEN
+DIRLEN	EQU	64
+CXINF	EQU	CXDIR+DIRLEN		; FILINFO, and a FIL for CKIMG
+INFLEN	EQU	288
+CXOPN	EQU	CXINF+INFLEN		; not 0 = file open
+CXDOP	EQU	CXOPN+1			; not 0 = directory open
+CXLEN	EQU	CXDOP+1
+;
+FILCLU	EQU	7			; FIL: first cluster (4 bytes), size (4)
+;	FILINFO
+FI.SIZ	EQU	0			; size (4), date (2), time (2)
+FI.ATR	EQU	8
+FI.ALT	EQU	9			; short name (13)
+FI.NAM	EQU	22			; name (256)
+RCNAM	EQU	9			; place of the name in the record
+MAXNAM	EQU	118			; its longest, without the 0
+;
+	DSEG
+;
+MODID:	DB	'MOSFILE '		; name for USRSUP
+CTXTAB:	DS	NCTX*4			; process (0 = free) and its memory
+CTX:	DW	0			; memory of this process
+REC:	DW	0			; the record
+MODE:	DB	0
+SYSV:	DB	0,0,0			; address of MOS's system variables
+IMGNAM:	DB	'cpmx.dsk',0
+CLUST:	DS	4
+;
+;	Registers for MOS. HL and DE are addresses in bank 0. The kernel doesn't
+;	dispatch here, so no other process can use them at the same time.
+MHL:	DB	0,0,EXT_RAM
+MDE:	DB	0,0,EXT_RAM
+MBC:	DB	0,0,0
+MFUN:	DB	0			; function; then its result
+;
+	COMMON	/?INIT?/
+;
+;	USRIN@: called by USRNIT at cold start
+;
+USRIN@::JP_LIL	UI.ADL
+UI.ADL:	PUSH	IX
+	PUSH	IY
+	XOR	A
+	LD_MB_A
+	LD	A,M.SYSV
+	RSTMOS
+	DB	0DDH,22H		; LD (SYSV),IX, 24 bits
+	DW	SYSV
+	DB	EXT_RAM
+	LD	(IX+SV.RTE),0
+	LD	A,EXT_RAM
+	LD_MB_A
+	POP	IY
+	POP	IX
+	JP_SIS	UI.Z80
+UI.Z80:	LD	A,NFUNC
+	LD	HL,MODID
+	RET
+;
+	CSEG
+;
+;	USRFC@: L = function, H = parameter, BC = record. Returns A, HL.
+;	Keeps IX, the process.
+;
+USRFC@::BIT	0,(IX+92)		; the local user?
+	LD	A,E.NET
+	RET	Z
+	LD	A,L
+	CP	NFUNC
+	RET	NC
+	LD	(REC),BC
+	LD	A,H
+	LD	(MODE),A
+	LD	H,0
+	ADD	HL,HL
+	LD	DE,FCNTAB
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	PUSH	DE			; go there from GETCTX
+;
+;	GETCTX: find or allocate the memory of this process
+;
+GETCTX:	PUSH	IX
+	POP	DE
+	CALL	FNDCTX
+	JR	Z,GC.GOT
+	LD	DE,0
+	CALL	FNDCTX
+	JR	NZ,GC.ERR
+	PUSH	HL
+	LD	HL,CXLEN
+	CALL	ALLOC##
+	EX	DE,HL
+	POP	HL
+	OR	A
+	JR	NZ,GC.ERR
+	PUSH	IX
+	POP	BC
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	INC	HL
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	LD	(CTX),DE
+	XOR	A
+	LD	HL,CXOPN
+	ADD	HL,DE
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	RET				; to the function
+GC.GOT:	INC	HL
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	(CTX),DE
+	RET
+GC.ERR:	POP	HL			; not to the function
+	LD	A,E.MEM
+	RET
+;
+;	FNDCTX: HL = entry of process DE in CTXTAB, NZ = none
+;
+FNDCTX:	LD	HL,CTXTAB
+	LD	B,NCTX
+FC.LP:	LD	A,(HL)
+	INC	HL
+	CP	E
+	JR	NZ,FC.NXT
+	LD	A,(HL)
+	CP	D
+	JR	NZ,FC.NXT
+	DEC	HL
+	RET
+FC.NXT:	INC	HL
+	INC	HL
+	INC	HL
+	DJNZ	FC.LP
+	OR	0FFH
+	RET
+;
+FCNTAB:	DW	FOPEN
+	DW	FREAD
+	DW	FWRITE
+	DW	FCLOSE
+	DW	DOPEN
+	DW	DREAD
+	DW	CWD
+	DW	SETTIM
+	DW	FEND
+;
+;	CXADR: HL = address of field DE of this process
+;
+CXADR:	LD	HL,(CTX)
+	ADD	HL,DE
+	RET
+;
+;	0: open
+;
+FOPEN:	CALL	FCLOSE			; one that a program left open
+	LD	A,(MODE)
+	DEC	A
+	LD	C,FA.RD
+	JR	Z,FO.GO
+	CALL	CKIMG
+	RET	NZ
+	LD	A,(MODE)
+	CP	3
+	LD	C,FA.WR+FA.NEW
+	JR	NZ,FO.GO
+	LD	C,FA.WR+FA.REP
+FO.GO:	LD	DE,(REC)
+	LD	HL,(CTX)
+	LD	B,0
+	LD	A,F.OPEN
+	CALL	MOS
+	RET	NZ
+	LD	DE,CXOPN
+	CALL	CXADR
+	LD	(HL),0FFH
+	RET
+;
+;	1: read
+;
+FREAD:	CALL	ISOPEN
+	RET	Z
+	LD	BC,128
+	LD	A,F.READ
+	CALL	FILREC
+	LD	L,C
+	LD	H,B
+	RET
+;
+;	2: write
+;
+FWRITE:	CALL	ISOPEN
+	RET	Z
+	LD	A,(MODE)
+	LD	C,A
+	LD	B,0
+	LD	A,F.WRIT
+	CALL	FILREC
+	RET	NZ
+	LD	A,(MODE)
+	SUB	C			; all of it?
+	RET	Z
+	LD	A,E.FULL
+	RET
+;
+;	FILREC: function A with the file and the record
+;
+FILREC:	LD	HL,(CTX)
+	LD	DE,(REC)
+	JP	MOS
+;
+;	ISOPEN: Z and A = error if no file is open
+;
+ISOPEN:	LD	DE,CXOPN
+	CALL	CXADR
+	LD	A,(HL)
+	OR	A
+	LD	A,E.NFIL
+	LD	HL,0
+	RET
+;
+;	3: close. No error if no file is open
+;
+FCLOSE:	LD	DE,CXOPN
+	CALL	CXADR
+	LD	A,(HL)
+	OR	A
+	RET	Z
+	LD	(HL),0
+	LD	HL,(CTX)
+	LD	A,F.CLOS
+	JP	MOS
+;
+;	4: open a directory
+;
+DOPEN:	LD	DE,CXDIR
+	CALL	CXADR
+	LD	DE,(REC)
+	LD	A,F.DOPN
+	CALL	MOS
+	LD	DE,CXDOP
+	CALL	CXADR
+	LD	(HL),0
+	RET	NZ
+	LD	(HL),0FFH
+	RET
+;
+;	5: next entry
+;
+DREAD:	LD	DE,CXDOP
+	CALL	CXADR
+	LD	A,(HL)
+	OR	A
+	LD	A,E.NFIL
+	RET	Z
+	LD	DE,CXINF
+	CALL	CXADR
+	PUSH	HL
+	LD	DE,CXDIR
+	CALL	CXADR
+	POP	DE
+	PUSH	DE
+	LD	A,F.DREA
+	CALL	MOS
+	POP	HL
+	RET	NZ
+	PUSH	HL
+	LD	DE,FI.ATR
+	ADD	HL,DE
+	LD	DE,(REC)
+	LD	A,(HL)
+	LD	(DE),A
+	INC	DE
+	POP	HL
+	PUSH	HL
+	LD	BC,4			; size
+	LDIR
+	INC	HL			; the time first
+	INC	HL
+	LDI
+	LDI
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	DEC	HL
+	LDI
+	LDI
+	POP	HL
+	PUSH	HL
+	LD	BC,FI.NAM
+	ADD	HL,BC
+	LD	B,MAXNAM+1
+DR.LEN:	LD	A,(HL)			; does the name fit?
+	OR	A
+	JR	Z,DR.FIT
+	INC	HL
+	DJNZ	DR.LEN
+	POP	HL
+	LD	BC,FI.ALT
+	JR	DR.CPY
+DR.FIT:	POP	HL
+	LD	BC,FI.NAM
+DR.CPY:	ADD	HL,BC
+DR.LP:	LD	A,(HL)
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	OR	A
+	JR	NZ,DR.LP
+	RET
+;
+;	6: directory of the images
+;
+CWD:	LD	HL,(REC)
+	LD	BC,128
+	LD	A,F.CWD
+	JP	MOS
+;
+;	7: date and time
+;
+SETTIM:	LD	HL,(REC)
+	LD	(MHL),HL
+	JP_LIL	ST.ADL
+ST.ADL:	LHL_M	SYSV
+	LD24BC	SV.RTC,0
+	ADD	HL,BC
+	EX	DE,HL
+	LHL_M	MHL
+	LD24BC	6,0
+	LDIR_L
+	JP_SIS	ST.Z80
+ST.Z80:	XOR	A
+	RET
+;
+;	8: end
+;
+FEND:	CALL	FCLOSE
+	PUSH	AF
+	PUSH	IX
+	POP	DE
+	CALL	FNDCTX
+	XOR	A
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+	LD	HL,(CTX)
+	CALL	DEALOC##
+	POP	AF
+	RET
+;
+;	CKIMG: NZ and A = error if the file in the record is one of the disk
+;	images. Two files that begin in the same cluster are the same file. A file
+;	that doesn't exist is none; other errors are left to the function itself.
+;
+CKIMG:	LD	DE,(REC)
+	CALL	GETCLU
+	JR	NZ,CI.OK
+	LD	DE,CLUST
+	LD	BC,4
+	LDIR
+	CALL	ISZERO			; Z = size 0
+	LD	HL,CLUST
+	JR	Z,CI.OK			; an empty file has no cluster
+	CALL	ISZERO
+	JR	Z,CI.REF		; but others have: we can't tell, so no
+	LD	A,'c'
+CI.IMG:	LD	(IMGNAM+3),A
+	LD	DE,IMGNAM
+	CALL	GETCLU
+	JR	NZ,CI.NXT
+	LD	DE,CLUST
+	LD	B,4
+CI.CMP:	LD	A,(DE)
+	CP	(HL)
+	JR	NZ,CI.NXT
+	INC	HL
+	INC	DE
+	DJNZ	CI.CMP
+CI.REF:	LD	A,E.IMG
+	OR	A
+	RET
+CI.NXT:	LD	A,(IMGNAM+3)
+	INC	A
+	CP	'j'+1
+	JR	NZ,CI.IMG
+CI.OK:	XOR	A
+	RET
+;
+;	ISZERO: Z = the 4 bytes at HL are 0
+;
+ISZERO:	LD	A,(HL)
+	INC	HL
+	OR	(HL)
+	INC	HL
+	OR	(HL)
+	INC	HL
+	OR	(HL)
+	RET
+;
+;	GETCLU: HL = address of the first cluster of the file with the name at DE.
+;	NZ = it can't be opened. A file that was only read needs no close.
+;
+GETCLU:	PUSH	DE
+	LD	DE,CXINF
+	CALL	CXADR
+	POP	DE
+	PUSH	HL
+	LD	BC,FA.RD
+	LD	A,F.OPEN
+	CALL	MOS
+	POP	HL
+	LD	DE,FILCLU
+	ADD	HL,DE			; keeps Z
+	RET
+;
+;	MOS: function A with HL, DE and BC. Returns A and Z, and BC.
+;	The clock interrupt knows from MBASE = 0 that it may not run TurboDOS code.
+;
+MOS:	LD	(MFUN),A
+	LD	(MHL),HL
+	LD	(MDE),DE
+	LD	(MBC),BC
+	JP_LIL	MO.ADL
+MO.ADL:	PUSH	IX
+	PUSH	IY
+	XOR	A
+	LD_MB_A
+	LHL_M	MHL
+	LDE_M	MDE
+	DB	0EDH,4BH		; LD BC,(MBC)
+	DW	MBC
+	DB	EXT_RAM
+	LDA_M	MFUN
+	RSTMOS
+	STA_M	MFUN
+	DB	0EDH,43H		; LD (MBC),BC
+	DW	MBC
+	DB	EXT_RAM
+	LD	A,EXT_RAM
+	LD_MB_A
+	POP	IY
+	POP	IX
+	JP_SIS	MO.Z80
+MO.Z80:	LD	BC,(MBC)
+	LD	A,(MFUN)
+	OR	A
+	RET
+;
+	END

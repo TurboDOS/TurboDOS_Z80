@@ -5,8 +5,8 @@
 #
 # DIST      output of build/build-dist.sh (TurboDOS modules and packages)
 # OUTDIR    gets tdos.bin, enctest.bin, agload.com, agsgl.sys, agnet.sys,
-#           ageth.sys, agatt.sys, agmul.sys, agall.sys, agbig.sys, burn.com and
-#           tstses.com (for the test) and the listings
+#           ageth.sys, agatt.sys, agmul.sys, agall.sys, agbig.sys, mosxfer.com, burn.com
+#           and tstses.com (for the test) and the listings
 # TOOLSZ80  folder with M80.COM and GEN.COM
 # EMU       the emu2 emulator (TurboDOS/emu2-cpm86-TurboDOS)
 # TZ80      TZ80.CMD, the Z80 emulator of 8086 TurboDOS
@@ -48,7 +48,7 @@ gen AGNET.SYS '\;KE000\;UF8D0'
 gen AGETH.SYS '\;KE000\;UF8D0'
 # AGATT is AGETH with the remote console ATTACH: the console can be used from
 # the network, without a password.
-{ grep -v 'END OF GEN' AGETH.GEN; printf 'USRSUP\r\nATTACH\r\n'; } > AGATT.GEN
+{ grep -v 'END OF GEN' AGETH.GEN; printf 'ATTACH\r\n'; } > AGATT.GEN
 { grep -v 'END OF PAR' AGETH.PAR; printf 'CONAST = 0,(ATTACH)\r\nATTYLD = 0FF\r\n'; } > AGATT.PAR
 gen AGATT.SYS '\;KE000\;UF8D0'
 # Two sessions: the common segment begins at E000h, so that programs, which end
@@ -56,7 +56,7 @@ gen AGATT.SYS '\;KE000\;UF8D0'
 gen AGMUL.SYS '\;KE000\;UE41B'
 # AGALL is AGMUL with ATTACH on session 2. AGTSL gives the others their turn, so
 # ATTYLD stays 0.
-{ grep -v 'END OF GEN' AGMUL.GEN; printf 'USRSUP\r\nATTACH\r\n'; } > AGALL.GEN
+{ grep -v 'END OF GEN' AGMUL.GEN; printf 'ATTACH\r\n'; } > AGALL.GEN
 { grep -v 'END OF PAR' AGMUL.PAR; printf 'CONAST+3 = 1,(ATTACH)\r\n'; } > AGALL.PAR
 gen AGALL.SYS '\;KE000\;UE41B'
 # AGBIG has the bank manager of the Min-eZ's TDMUL: nothing is common to the
@@ -64,6 +64,7 @@ gen AGALL.SYS '\;KE000\;UE41B'
 gen AGBIG.SYS ''
 gen AGLOAD.COM ''
 gen TSTSES.COM ''
+gen MOSXFER.COM ''
 for f in TDOS ENCTEST; do
     "$EZ80ASM" "$here/$f.ASM" "$out/${f,,}.bin" > "$out/${f,,}.log" || { cat "$out/${f,,}.log"; exit 1; }
 done
