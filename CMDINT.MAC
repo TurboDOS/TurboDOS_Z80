@@ -11,7 +11,7 @@
 ;   CLSCHR  command separator character
 ;   CLPCHR  command prefix character
 ;   SRHDRV  command search drive
-;   CLBPTR  address of the command line buffer (1.44, for FANLED)
+;   CLBPTR  address of the command line buffer (1.45, for FANLED)
 ;   CLBNIT
 ;   CMDINT
 ;   PFNFCN  C-function 152: Parse Filename
@@ -65,7 +65,7 @@ CLSCHR::	DB	5CH
 CLPCHR::	DB	7DH
 ; SRHDRV - command search drive
 SRHDRV::	DB	00H
-; CLBPTR - address of the command line buffer (public since 1.44)
+; CLBPTR - address of the command line buffer (public since 1.45)
 CLBPTR::
 LD0004:	DB	00H,00H
 LD0006:	DB	00H,00H

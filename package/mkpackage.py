@@ -16,7 +16,7 @@ DOCTOOLS  folder with build_pdfs.py of the TurboDOS manuals, for the PDF and Wor
           files of the guide (needs pandoc and weasyprint); without it only the
           Markdown file goes in
 """
-import configparser, fnmatch, os, re, shlex, shutil, subprocess, sys, tempfile, zipfile
+import configparser, fnmatch, glob, os, re, shlex, shutil, subprocess, sys, tempfile, zipfile
 from concurrent.futures import ThreadPoolExecutor
 import cpmdisk
 
@@ -129,10 +129,15 @@ def os_folder(folder):
     open(f'{folder}/BUILDOS.DO', 'w', newline='\r\n').write('\n'.join(do) + '\n')
 
 
+def release_image():
+    """The SIMH image of the latest release in this repository."""
+    return max(glob.glob(f'{ROOT}/images/turbodos-*-z80-simh.zip'))
+
+
 def release_commands(folder):
     """The 1986 commands, from the release image in this repository."""
     with tempfile.TemporaryDirectory() as t:
-        with zipfile.ZipFile(f'{ROOT}/images/turbodos-1.44-z80-simh.zip') as z:
+        with zipfile.ZipFile(release_image()) as z:
             img = z.extract(next(n for n in z.namelist() if n.endswith('.img')), t)
         for n, d in cpmdisk.read('hd1k', img, 0).items():
             if n.endswith('.COM'):

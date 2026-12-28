@@ -1,4 +1,4 @@
-# TurboDOS 1.44 for the AgonLight2
+# TurboDOS 1.45 for the AgonLight2
 
 _Standalone Single-User System: Quick Start_
 
@@ -6,7 +6,7 @@ _First Edition, December 2026, by Lodden Services, LLC_
 
 ## Introduction
 
-This package contains TurboDOS 1.44 for the Olimex AgonLight2 and the Agon Light, single-board computers with an eZ80F92 processor. It is a simple system for one user. It needs no network and no other computer, and it starts from MOS, the Agon's own system. Press RESET to go back to MOS.
+This package contains TurboDOS 1.45 for the Olimex AgonLight2 and the Agon Light, single-board computers with an eZ80F92 processor. It is a simple system for one user. It needs no network and no other computer, and it starts from MOS, the Agon's own system. Press RESET to go back to MOS.
 
 The package has everything that the system is made of. You can look at the source of the operating system and the drivers on your PC, change it, and rebuild TurboDOS on the Agon itself.
 

@@ -1,4 +1,4 @@
-# TurboDOS 1.44 for Min-eZ V1.1M (eZ80F91)
+# TurboDOS 1.45 for Min-eZ V1.1M (eZ80F91)
 
 Z80-mode TurboDOS drivers, system generation files (`.GEN`), and parameter files (`.PAR`) for the **Min-eZ V1.1M** eZ80F91 AcclaimPlus! SBC (50 MHz).
 

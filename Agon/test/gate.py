@@ -155,7 +155,7 @@ def sgl(check, tmp):
     try:
         t0 = time.time() + 4                    # start() waits that long before 'tdos'
         t = a.start('tdos')
-        check('boots to C>', 'TurboDOS 1.44' in t)
+        check('boots to C>', 'TurboDOS 1.45' in t)
         t1 = a.cmd('date')
         late = (seconds(t1) + 1 - (time.time() - t0) + 43200) % 86400 - 43200
         check('time of the VDP', abs(late) < 2, f'{late:+.1f} s')
@@ -234,7 +234,7 @@ def net(check, tmp):
     time.sleep(1)
     a = Agon(f'{tmp}/sd', f'{tmp}/console.log', env={'UART1_TCP': f'127.0.0.1:{port}', 'AGON_RTC': '2028,12,31,9,5,0'}.items())
     try:
-        check('boots AGNET', 'TurboDOS 1.44' in a.start('tdos c:agnet'))
+        check('boots AGNET', 'TurboDOS 1.45' in a.start('tdos c:agnet'))
         check('last day of a leap year', '31 Dec 28' in a.cmd('date'))
         check('DIR of the controller', 'DOWN' in a.cmd('dir k:'))
         check('DIR of the member', 'DOWN' in a.cmd('dir o:'))
@@ -306,7 +306,7 @@ def card(check, tmp):
     img = card_image(tmp)
     a = Agon(None, f'{tmp}/console.log', ['--sdcard-img', img])
     try:
-        check('boots', 'TurboDOS 1.44' in a.start('tdos'))
+        check('boots', 'TurboDOS 1.45' in a.start('tdos'))
         a.not_ready('dir e:')
         check('drive without an image is not ready', True)
         # Then a reset. RAND.BIN ends with half a sector, so nothing may follow
@@ -338,7 +338,7 @@ def eth(check, tmp, env={}, files=('DOWN.BIN', 'RAND.BIN', 'UGLY.BIN'), slow=1):
     a = Agon(None, f'{tmp}/console.log', ['--sdcard-img', img], env={'ENC28J60': f'mcast:230.0.0.1:{uport}', **env}.items())
     ctrl = lambda: open(f'{tmp}/ctrl.log').read()
     try:
-        check('boots AGETH', 'TurboDOS 1.44' in a.start('tdos c:ageth'))
+        check('boots AGETH', 'TurboDOS 1.45' in a.start('tdos c:ageth'))
         check('DIR of the controller', 'DOWN' in a.cmd('dir k:', 30 * slow))
         check('DIR of the member', 'DOWN' in a.cmd('dir o:', 30 * slow))
         for x, to in (('k', 'c'), ('o', 'd')):
@@ -392,7 +392,7 @@ def noeth(check, tmp):
     images(f'{tmp}/sd/td')
     a = Agon(f'{tmp}/sd', f'{tmp}/console.log')
     try:
-        check('boots AGETH', 'TurboDOS 1.44' in a.start('tdos c:ageth'))
+        check('boots AGETH', 'TurboDOS 1.45' in a.start('tdos c:ageth'))
         a.send('dir k:')
         check('network drive gives an error', 'rror' in a.wait(rb'rror', 20))
         a.p.stdin.write(b'A')
@@ -428,7 +428,7 @@ def attach(check, tmp):
     a = Agon(None, f'{tmp}/console.log', ['--sdcard-img', img], env={'ENC28J60': f'mcast:230.0.0.1:{uport}'}.items())
 
     try:
-        check('boots AGATT', 'TurboDOS 1.44' in a.start('tdos c:agatt'))
+        check('boots AGATT', 'TurboDOS 1.45' in a.start('tdos c:agatt'))
         node = int(re.search(r'is node (0x01[2-9A-F][0-9A-F])', open(f'{tmp}/ctrl.log').read())[1], 16)
         s = td.Session(td.Link('127.0.0.1', port), node)
         check('attached, version 2', s.on and s.version == 2)
@@ -507,8 +507,8 @@ def ses(check, tmp, system='agmul'):
         return a.wait(rb'(?s)\x1b\[\?47' + b'lh'[n - 1:n] + b'.*' + end, seconds)
 
     try:
-        check(f'boots {system.upper()}', 'TurboDOS 1.44' in a.start(f'tdos c:{system}'))
-        check('second session signs on', 'TurboDOS 1.44' in screen(2))
+        check(f'boots {system.upper()}', 'TurboDOS 1.45' in a.start(f'tdos c:{system}'))
+        check('second session signs on', 'TurboDOS 1.45' in screen(2))
         check('command in session 2', 'RAND' in a.cmd('dir c:'))
         a.cmd('d:')
         screen(1, b'')
@@ -609,7 +609,7 @@ def both(check, tmp, system='agall'):
         return a.wait(rb'(?s)\x1b\[\?47' + b'lh'[n - 1:n] + b'.*' + end)
 
     try:
-        check(f'boots {system.upper()}', 'TurboDOS 1.44' in a.start(f'tdos c:{system}'))
+        check(f'boots {system.upper()}', 'TurboDOS 1.45' in a.start(f'tdos c:{system}'))
         node = int(re.search(r'is node (0x01[2-9A-F][0-9A-F])', open(f'{tmp}/ctrl.log').read())[1], 16)
         s = td.Session(td.Link('127.0.0.1', port), node)
         check('attached', s.on)
@@ -715,7 +715,7 @@ def big(check, tmp):
         return True
 
     try:
-        check('boots AGBIG', 'TurboDOS 1.44' in a.start('tdos c:agbig'))
+        check('boots AGBIG', 'TurboDOS 1.45' in a.start('tdos c:agbig'))
         t = a.cmd('dir m:')
         check('RAM disk', '160K' in t, t)
         functions(check, 'session 1', a)
@@ -812,7 +812,7 @@ def slow(check, tmp):
         return gather(s, rb'(?s)\n.*' + PROMPT, 120)
 
     try:
-        check('boots AGBIG', 'TurboDOS 1.44' in a.start('tdos c:agbig'))
+        check('boots AGBIG', 'TurboDOS 1.45' in a.start('tdos c:agbig'))
         node = int(re.search(r'is node (0x01[2-9A-F][0-9A-F])', open(f'{tmp}/ctrl.log').read())[1], 16)
         a.cmd('copy k:down.bin m: ;n')
         on = lambda c: a.cmd(c, 120)
@@ -1043,7 +1043,7 @@ def pkg(check, tmp):
     built = {u: cpmdisk.read('agon', disk, u) for u in (0, 4)}
     a = Agon(f'{tmp}/sd', f'{tmp}/console.log')
     try:
-        check('boots', 'TurboDOS 1.44' in a.start('tdos'))
+        check('boots', 'TurboDOS 1.45' in a.start('tdos'))
         check('commands work in user area 4', 'AGSGL' in a.cmd('4:') + a.cmd('dir agsgl.*'))
         for f in ('agcon.rel', 'agload.com', 'agsgl.sys'):
             a.cmd(f'delete {f} ;n')
@@ -1063,7 +1063,7 @@ def pkg(check, tmp):
     check('installed, old system kept', now['AGSGL.SYS'] == now['AGSGLOLD.SYS'] == built[0]['AGSGL.SYS'])
     a = Agon(f'{tmp}/sd', f'{tmp}/console2.log')
     try:
-        check('the old system starts', 'TurboDOS 1.44' in a.start('tdos c:agsglold'))
+        check('the old system starts', 'TurboDOS 1.45' in a.start('tdos c:agsglold'))
         a.buf = b''
         a.cmd('4:')
         a.buf = b''
