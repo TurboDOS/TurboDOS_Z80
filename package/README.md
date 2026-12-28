@@ -16,9 +16,16 @@ the same files.
 export EMU=.../emu2 TZ80=.../TZ80.CMD      # the emulators, as for build/build-dist.sh
 export TE=.../te MESCC=.../mescc           # clones of github.com/MiguelVis/te and .../mescc
 export EZ80ASM=.../ez80asm                 # for the AgonLight2
-export DOCTOOLS=.../tools                  # build_pdfs.py of the manuals, for PDF and Word
+export DOCTOOLS=.../TurboDOS86/docs/tools  # for the PDF and Word files of the guide
 package/mkpackage.py Min-Ez OUTDIR         # OUTDIR must be new
 package/simtest.py Min-Ez OUTDIR/turbodos-1.45-minez .../altairz80
+```
+
+After a change to a guide, make its PDF again and commit both. This needs only
+`DOCTOOLS`:
+
+```sh
+package/mkpackage.py --guide Min-Ez        # Min-Ez/package/Min-eZ-Quick-Start.pdf
 ```
 
 `mkpackage.py` runs the board's DO files with `M80`, `GEN` and `PACKAGE` from

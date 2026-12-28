@@ -3,6 +3,7 @@
 to run, every source, DO files that rebuild it, a guide and a card image.
 
   package/mkpackage.py BOARD OUTDIR       BOARD: a directory with package/board.ini
+  package/mkpackage.py --guide BOARD      only the PDF of the guide, beside its Markdown file
 
 Everything is built by running the board's own DO files, as TurboDOS would, with
 M80, GEN and PACKAGE under emu2. So what is in the zip is what the DO files make.
@@ -12,9 +13,8 @@ TZ80      TZ80.CMD, the Z80 emulator of 8086 TurboDOS
 TE, MESCC clones of github.com/MiguelVis/te and github.com/MiguelVis/mescc, for the
           editor and its source; needed if board.ini has the folder EDITOR
 EZ80ASM   the assembler ez80asm (AgonPlatform/agon-ez80asm), if board.ini has [ez80asm]
-DOCTOOLS  folder with build_pdfs.py of the TurboDOS manuals, for the PDF and Word
-          files of the guide (needs pandoc and weasyprint); without it only the
-          Markdown file goes in
+DOCTOOLS  docs/tools of TurboDOS86, for the PDF and Word files of the guide (its
+          README has the requirements); without it only the Markdown file goes in
 """
 import configparser, fnmatch, glob, os, re, shlex, shutil, subprocess, sys, tempfile, zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -199,16 +199,15 @@ def beside_card(ini, top, folder):
         shutil.copy(f'{top}/{source}', f'{folder}/{name}')
 
 
-def guide(src, out, name):
-    shutil.copy(src, f'{out}/{name}.md')
+def guide(src, out, name, kinds=('weasyprint', 'docx')):
     tools = os.environ.get('DOCTOOLS')
     if not tools:
         print('DOCTOOLS is not set: no PDF and Word file of the guide')
-        return
+        return False
     md = open(src, encoding='utf-8').read()
     title, subtitle, edition = re.match(r'# (.*)\n\n_(.*)_\n\n_(.*)_\n', md).groups()
     code = open(f'{tools}/build_pdfs.py').read().split('\nfor folder,title')[0]     # its functions only
-    for kind in ('weasyprint', 'docx'):
+    for kind in kinds:
         argv, sys.argv = sys.argv, ['', '', out, kind]
         g = {'__file__': f'{tools}/build_pdfs.py', '__name__': 'build_pdfs'}
         exec(compile(code, 'build_pdfs.py', 'exec'), g)
@@ -217,6 +216,8 @@ def guide(src, out, name):
         # a short guide: no table of contents and no new page for each section
         g['CSS'] += 'h1 { page-break-before: auto; margin-top: 1.4em }'
         g['build'](name, title, None, [re.sub(r'(?m)^##', '#', body)], subtitle=subtitle, toc=False, edition=edition)
+    if 'docx' not in kinds:
+        return True
     # the same in Word: chapters don't start a new page
     docx = f'{out}/{name}.docx'
     with zipfile.ZipFile(docx) as z:
@@ -225,9 +226,17 @@ def guide(src, out, name):
     with zipfile.ZipFile(docx, 'w', zipfile.ZIP_DEFLATED) as z:
         for n, d in parts.items():
             z.writestr(n, d)
+    return True
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == '--guide':
+        folder = os.path.abspath(sys.argv[2]) + '/package'
+        ini = configparser.ConfigParser(interpolation=None)
+        if not ini.read(f'{folder}/board.ini'):
+            sys.exit(f'{folder}/board.ini is missing')
+        name = ini['package']['guide']
+        sys.exit(0 if guide(f'{folder}/{name}.md', folder, name, ('weasyprint',)) else 1)
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     board, out = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
@@ -268,6 +277,7 @@ def main():
         editor(f'{top}/EDITOR', f'{top}/RUN/')
     text(f'{board}/package/{p["readme"]}', f'{top}/README.TXT')
     shutil.copy(f'{top}/README.TXT', f'{top}/RUN/')
+    shutil.copy(f'{board}/package/{p["guide"]}.md', top)
     guide(f'{board}/package/{p["guide"]}.md', top, p['guide'])
     if 'card' in p:
         os.makedirs(os.path.dirname(f'{top}/{p["card"]}'), exist_ok=True)
