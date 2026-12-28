@@ -13,7 +13,7 @@ with a USB serial cable to `tdfsd`, `AGETH` with a MOD-ENC28J60 rev B, and
 `AGMUL`, `AGALL` and `AGBIG` with it, and `MOSXFER` in `AGBIG` (2026-12-28).
 
 A zip with a standalone single-user system, all sources and a folder for the SD
-card is in [`turbodos-1.44-agonlight2.zip`](turbodos-1.44-agonlight2.zip).
+card is in [`turbodos-1.45-agonlight2.zip`](turbodos-1.45-agonlight2.zip).
 `package/` here has its settings, DO files and guide;
 [`package/README.md`](../package/README.md) says how it is made.
 

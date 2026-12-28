@@ -180,7 +180,7 @@ disagree, tell John before you pick one.
 | `Min-Ez/` | Min-eZ drivers (`.MAC`, CRLF), `.GEN`/`.PAR` for TDSGL, TDBPI, TDMUL (two sessions, no common memory), TDATT (sessions to attach to) and the loader TDLOAD; its README has the memory map, the drives and the differences from the guide |
 | `Agon/` | AgonLight2 (eZ80F92, MOS) drivers (`.MAC`, CRLF), `.GEN`/`.PAR` for AGSGL, AGNET (serial), AGETH (Ethernet; AGATT is the same with ATTACH), AGMUL (AGETH with two sessions), AGALL (AGMUL with ATTACH), AGBIG (two sessions of 63 KB; uses `EZBKMGR` and `EZSES` from `Min-Ez/`), the loader AGLOAD and the command MOSXFER (needs `USRSUP` and `AGMOSF` in the system), `build.sh`, `test/gate.py`; see its README |
 | `package/` | `mkpackage.py BOARD OUTDIR` makes the standalone zip of a board (settings in `BOARD/package/`), `simtest.py` rebuilds it under TurboDOS in SIMH and compares; see its README and the skill `turbodos-package` |
-| `images/` | the bootable 1.44 SIMH release image (zip). The standalone package of a board is in the board's directory: `Min-Ez/turbodos-1.44-minez.zip`, `Agon/turbodos-1.44-agonlight2.zip` |
+| `images/` | the bootable SIMH release image (zip). The standalone package of a board is in the board's directory: `Min-Ez/turbodos-1.45-minez.zip`, `Agon/turbodos-1.45-agonlight2.zip` |
 
 ## Build and test
 
