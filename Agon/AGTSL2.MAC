@@ -13,13 +13,33 @@
 ;	touched. A program that turns interrupts off, or runs in ADL mode, is not
 ;	stopped.
 ;
+;	That is 60 times a second, and each step of a file function on the network
+;	would wait for it while a program calculates in the other session: the
+;	ENC28J60 has no interrupt here. So the circuit driver calls TSFAST for each
+;	frame. For the next 50 ms PRT 2 then stops the program every ms. The rest
+;	of the time PRT 2 is off.
+;
 ;	TSBEG to TSEND belongs to the program. With several sessions EZSES swaps it.
 ;	Needs AGBNK2. AGTSL is the one for AGBNK and its common memory.
 ;
 	.Z80
 	INCLUDE	AGON.INC
 ;
+; CALL_A addr16 -- call within ADL mode
+CALL_A	MACRO	ADDR16
+	DB	0CDH
+	DW	ADDR16
+	DB	EXT_RAM
+	ENDM
+;
 	NAME	('AGTSL2')
+;
+T2CTL	EQU	86H			; PRT 2: control
+T2RRL	EQU	87H			; reload value
+T2RRH	EQU	88H
+T2LOAD	EQU	1152			; 18.432 MHz / 16 / 1152 = 1 ms
+T2ON	EQU	57H			; interrupt, continuous, / 16, reload, on
+FASTMS	EQU	50
 ;
 	DSEG
 ;
@@ -28,6 +48,8 @@ TSTOP:					; to dispatch
 TSSP:	DW	0			; the program's SP
 TSPC:	DW	0			; where it goes on
 TSEND::
+;
+T2LEFT:	DB	0			; ms that PRT 2 still runs
 ;
 	CSEG
 ;
@@ -40,8 +62,17 @@ TSISR:	PUSH	AF
 	JR	Z,TI.X
 	OR	A			; MOS?
 	JR	Z,TI.X
-	PUSH	HL
-	LD24HL	6,0
+	CALL_A	TSSTOP
+TI.X:	POP	AF
+	DB	0C3H			; JP in ADL=1 to the routine of AGRTC
+	DW	PRTISR##
+	DB	EXT_RAM
+;
+;	TSSTOP (ADL mode): let the interrupt return to TSLICE. On the stack are our
+;	return address, AF, and what the interrupt has saved
+;
+TSSTOP:	PUSH	HL
+	LD24HL	9,0
 	ADD	HL,SP
 	LD	A,(HL)
 	CP	2
@@ -64,10 +95,40 @@ TSISR:	PUSH	AF
 	LD	A,EXT_RAM
 	LD_MB_A
 TI.NO:	POP	HL
-TI.X:	POP	AF
-	DB	0C3H			; JP in ADL=1 to the routine of AGRTC
-	DW	PRTISR##
-	DB	EXT_RAM
+	RET
+;
+;	T2ISR: PRT 2 interrupt, entered in ADL mode
+;
+T2ISR:	PUSH	AF
+	IN0	A,(T2CTL)		; reset the interrupt
+	LDA_M	T2LEFT
+	DEC	A
+	STA_M	T2LEFT
+	JR	NZ,T2.SLC
+	OUT0	(T2CTL),A		; off
+T2.SLC:	LD_A_MB
+	CP	EXT_RAM
+	JR	Z,T2.DOS
+	OR	A
+	JR	Z,T2.X
+	CALL_A	TSSTOP
+T2.X:	POP	AF
+	EI
+	RETI_L
+T2.DOS:	LDA_M	TICCNT##		; in TurboDOS: let the next function dispatch
+	CPL				; (SETDR1 in EZSES)
+	STA_M	LASTTK##
+	JR	T2.X
+;
+;	TSFAST: something is under way on the network. Keeps all registers
+;
+TSFAST::PUSH	AF
+	LD	A,FASTMS
+	LD	(T2LEFT),A
+	LD	A,T2ON
+	OUT0	(T2CTL),A
+	POP	AF
+	RET
 ;
 ;	TSLICE: the program goes on here, in bank 0, with all of its registers
 ;
@@ -111,6 +172,15 @@ TS.JP:	JP_SIS	0
 ;
 TSNIT::	LD	L,V.PRT1
 	LD	DE,TSISR
+	CALL	SETVEC##
+	XOR	A
+	OUT0	(T2CTL),A
+	LD	A,LOW T2LOAD
+	OUT0	(T2RRL),A
+	LD	A,HIGH T2LOAD
+	OUT0	(T2RRH),A
+	LD	L,V.PRT2
+	LD	DE,T2ISR
 	JP	SETVEC##
 ;
 	END

@@ -43,6 +43,7 @@ M.VECT  EQU     14H             ; mos_setintvector: E = vector, HL = routine
 ;
 ;  Interrupt vectors of the eZ80F92
 V.PRT1  EQU     0CH
+V.PRT2  EQU     0EH
 V.UAR0  EQU     18H
 V.UAR1  EQU     1AH
 ;

@@ -755,7 +755,8 @@ FC.L:	LD	A,(DE)
 ;
 ;	FRAMIN: a frame of RLEN bytes (type, seq, payload) is in RBUF
 ;
-FRAMIN:	CALL	GETTIK			; any good frame means the peer lives
+FRAMIN:	CALL	TSFAST##		; short time slices (AGTSL2, optional)
+	CALL	GETTIK			; any good frame means the peer lives
 	LD	(PINGT),HL
 	XOR	A
 	LD	(PINGS),A
@@ -1075,6 +1076,7 @@ SC.3:	LD	A,(HELLOP)
 TXFRM:	LD	A,(ENUP)
 	OR	A
 	RET	Z
+	CALL	TSFAST##
 	PUSH	HL
 	PUSH	BC
 	PUSH	DE
