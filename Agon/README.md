@@ -10,7 +10,7 @@ Linux.
 
 **State:** all run on an AgonLight2 (John, 2026-12-26 and 27): `AGSGL`, `AGNET`
 with a USB serial cable to `tdfsd`, `AGETH` with a MOD-ENC28J60 rev B, and
-`AGMUL`, `AGALL` and `AGBIG` with it.
+`AGMUL`, `AGALL` and `AGBIG` with it, and `MOSXFER` in `AGBIG` (2026-12-28).
 
 A zip with a standalone single-user system, all sources and a folder for the SD
 card is in [`turbodos-1.44-agonlight2.zip`](turbodos-1.44-agonlight2.zip).

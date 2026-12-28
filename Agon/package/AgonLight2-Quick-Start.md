@@ -10,7 +10,7 @@ This package contains TurboDOS 1.44 for the Olimex AgonLight2 and the Agon Light
 
 The package has everything that the system is made of. You can look at the source of the operating system and the drivers on your PC, change it, and rebuild TurboDOS on the Agon itself.
 
-The system was tested on an AgonLight2, but not yet with MOSXFER. This package was built from the same sources, and it was tested in the Agon emulator, and its rebuilding also in a simulator, not yet on a board.
+The system was tested on an AgonLight2, and MOSXFER there with a system for two users. This package was built from the same sources, and it was tested in the Agon emulator, and its rebuilding also in a simulator, not yet on a board.
 
 ## Contents of the Package
 
