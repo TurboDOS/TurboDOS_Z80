@@ -1,0 +1,834 @@
+	TITLE	Sessions to Attach to over the Network
+	SUBTTL	Console driver without a terminal, and T-function 41
+;
+;	EZATT.MAC
+;	Console driver for the sessions of EZSES that have no terminal on the
+;	board. A user of another machine attaches to one with T-function 41, for
+;	example with tdattach (TurboDOS/tdfsd, docs/attach.md). From ATTACH, the
+;	remote console of J. R. Lodden (1985), version 3 of its functions.
+;
+;	The sessions exist from the start. An attach gives the first free one, and
+;	the session goes on when its user detaches or the connection is lost. Then
+;	the last 255 characters of output are kept for the user to come back to.
+;	There is no password here: set SESUSR = 0FF (EZSES), so that the sessions
+;	begin with LOGON.
+;
+;	.GEN: USRSUP and EZATT, and NETSVC, which serves calls of other machines.
+;	Not together with ATTACH: both have its name.
+;	.PAR: CONAST has the console driver of each session: session 1 on the
+;	board, all others here with the session number as unit, for example
+;	  CONAST = 0,CONDRA,2,CONDRB,3,CONDRB
+;	NMBSES = 3, RAMBKS = 3
+;
+;	A session is
+;	  free		nobody is attached, and nobody has attached since the start
+;			or the user has logged off (user area 31)
+;	  attached
+;	  left		its user has detached without a log-off
+;
+;	T-function 41 (B = -2, DE = node). L = 0 with "ATTACH",0,0 in the record
+;	returns the base number in A (0: not here). The record can begin with
+;	  0  "FROM"	4  word: node of the caller
+;	  6  session: 0 = choose one, or the one of this node
+;	  7  1 = only a free one, 2 = also one that somebody else has
+;	  8  name of the user, 8 characters. Only to find one's session again
+;	and comes back from functions 0 and 5 with
+;	  0  "ATTACH"	6  version (3)	7  number of functions
+;	  8  word: node that is attached	10  word: node of this machine
+;	  12 word: timeout in ticks	14  session
+;	  15 1 = this user had left it, 2 = older output was dropped
+;	  16 number of sessions here	17  number of the first one
+;	  18 name of the user, 8 characters	26  user area
+;
+;	base+0	H = FF: attach. With session 0: the one that a user with this name
+;		has left, else the first free one. A = FB done, FE all are in use,
+;		or somebody else is attached to the one asked for, FC somebody
+;		else has left it, FD there is no such session.
+;		Any other H: detach. A = FF done, FE it is not yours
+;	base+1	H = character to type, FF = none, or all that the record has: at 16
+;		their number, up to 63, and then the characters. A = 0: done, 1:
+;		no room in the input buffer for all of them, and none was taken:
+;		send them again. The record returns a count byte
+;		and that many characters of output, 127 at most. A = FF: you are
+;		not attached (any more)
+;	base+2	nothing: there is no local console. A = 0
+;	base+3	the same
+;	base+4	attention: drops what was typed ahead and types ATNCHR. A as
+;		base+1, 1 when the machine has none
+;	base+5	H = session: A = 0 free, 1 attached, 2 left, FF no such session
+;
+;	A client of version 1 or 2, which only knows its node, or not even that,
+;	gets the first free session and can use one at a time.
+;
+;	A program waits when its user does not fetch the output. After ATTTMO
+;	ticks without a call the user is detached, and the program goes on.
+;
+;	Patch point: ATTTMO.
+;
+;	12/27/26 jrl	Created, from ATTACH V2
+;
+	.Z80
+;
+	NAME	('EZATT')
+;
+VERSN	EQU	3
+NFUNC	EQU	6			; number of T-function 41 functions
+MAXATT	EQU	7			; most sessions: those of EZSES without one
+FIRST	EQU	2			; number of the first session here
+IBMASK	EQU	63			; input buffer: 64 characters
+TYPED	EQU	16			; characters to type in the record of base+1
+RECMAX	EQU	127			; output in one record
+;
+F.NEW	EQU	0			; bits of the request
+F.FORC	EQU	1
+;
+;	Control block of a session. INFO gives its first bytes to the client
+;
+CBNODE	EQU	0			; node that is attached (word)
+CBSESN	EQU	2			; session number
+CBNAME	EQU	3			; name of the user (8)
+CBATT	EQU	11			; 1 = somebody is attached
+CBUSED	EQU	12			; 1 = somebody has been
+CBTICK	EQU	13			; TICCNT at the last call (word)
+CBLOST	EQU	15			; 1 = output was dropped
+CBOWT	EQU	16			; processes waiting for OSPH
+CBIWT	EQU	17			; processes waiting for ISPH
+CBOSPH	EQU	18			; semaphore: room in the output buffer
+CBISPH	EQU	24			; semaphore: input available
+CBIHD	EQU	30			; input buffer: next free place
+CBITL	EQU	31			;   next character; equal = empty
+CBOHD	EQU	32			; the same for the output buffer
+CBOTL	EQU	33
+CBIBUF	EQU	34
+CBOBUF	EQU	CBIBUF+IBMASK+1		; 256 characters
+CBLEN	EQU	CBOBUF+256
+;
+	DSEG
+;
+ATTTMO::DW	600			; detach after this many ticks without a call
+					; (0 = never)
+MODID:	DB	'ATTACH',0,0		; module name for USRSUP
+FROMID:	DB	'FROM'
+NATT:	DB	0			; number of sessions here
+CBTAB:	DW	0,0,0,0,0,0,0		; their control blocks
+TMOPOL:	DW	0,0			; poll routine
+	JP	TMOCHK
+;
+;	The request, and the reply. No process is dispatched while they are used
+;
+RQNODE:	DW	0
+RQSESN:	DB	0
+RQFLAG:	DB	0
+RQNAME:	DB	0,0,0,0,0,0,0,0
+RQLEN	EQU	$-RQNODE
+;
+RPLY:	DB	'ATTACH',VERSN,NFUNC
+RPNODE:	DW	0
+RPMYND:	DW	0
+RPTMO:	DW	0
+RPSESN:	DB	0
+RPFLAG:	DB	0
+RPNUM:	DB	0,FIRST
+RPNAME:	DB	0,0,0,0,0,0,0,0
+RPUSER:	DB	0
+RPLEN	EQU	$-RPLY
+;
+	COMMON	/?INIT?/
+;
+;	USRIN@: called by USRNIT at cold start
+;
+USRIN@::LD	A,(NMBSES##)
+	SUB	FIRST-1
+	JR	Z,UI.NO
+	LD	B,A
+	LD	C,FIRST
+	LD	HL,CBTAB
+UI.LP:	PUSH	BC
+	PUSH	HL
+	LD	HL,CBLEN
+	CALL	ALLOC##
+	POP	DE
+	POP	BC
+	OR	A
+	JR	NZ,UI.END		; no memory: that is all
+	PUSH	BC
+	EX	DE,HL			; DE = block
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	PUSH	HL
+	LD	L,E
+	LD	H,D
+	PUSH	HL
+	INC	DE
+	LD	(HL),0
+	LD	BC,CBLEN-1
+	LDIR
+	POP	DE
+	LD	HL,CBOSPH+2		; list heads of the semaphores
+	CALL	UI.LST
+	LD	HL,CBISPH+2
+	CALL	UI.LST
+	LD	HL,CBSESN
+	ADD	HL,DE
+	POP	DE
+	POP	BC
+	LD	(HL),C
+	EX	DE,HL
+	LD	A,(NATT)
+	INC	A
+	LD	(NATT),A
+	LD	(RPNUM),A
+	INC	C
+	DJNZ	UI.LP
+UI.END:	LD	DE,TMOPOL
+	CALL	LNKPOL##
+UI.NO:	LD	A,NFUNC
+	LD	HL,MODID
+	RET
+;
+UI.LST:	ADD	HL,DE
+	LD	C,L
+	LD	B,H
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	INC	HL
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	RET
+;
+	CSEG
+;
+;	CONDR@: the console driver. B = session, E = operation, C = character
+;
+CONDR@::PUSH	IX
+	CALL	CONDRV
+	POP	IX
+	RET
+CONDRV:	LD	A,B
+	CALL	GETCB
+	JR	C,CN.NO			; no such session
+	LD	A,E
+	CP	10
+	JP	Z,CONOPT
+	OR	A
+	JR	Z,CONST
+	DEC	A
+	JR	Z,CONIN
+	DEC	A
+	JR	Z,CONOUT
+	CP	8-2
+	JR	Z,CONERR
+	CP	9-2
+	JR	Z,CONERR
+CN.NO:	XOR	A
+	RET
+;
+;	Status: A = 0FFH and C = character, or A = 0. The character stays
+;
+CONST:	LD	A,(IX+CBITL)
+	CP	(IX+CBIHD)
+	JR	Z,CN.NO
+	CALL	INPCHR
+	LD	C,(HL)
+	LD	A,0FFH
+	RET
+;
+;	Input
+;
+CONIN:	LD	A,(IX+CBITL)
+	CP	(IX+CBIHD)
+	JR	NZ,CI.GOT
+	INC	(IX+CBIWT)		; RIO signals, once for each of us
+	LD	DE,CBISPH
+	CALL	CBADR
+	CALL	WAIT##
+	JR	CONIN
+CI.GOT:	CALL	INPCHR
+	INC	A
+	AND	IBMASK
+	LD	(IX+CBITL),A
+	LD	A,(HL)
+	RET
+;
+;	Output. The error-message modes are CR LF
+;
+CONERR:	LD	C,0DH
+	CALL	CONOUT
+	LD	C,0AH
+CONOUT:	CALL	CONOPT
+	OR	A
+	RET	NZ
+	INC	(IX+CBOWT)		; full: wait until the user fetches it, or
+	PUSH	BC			; is detached
+	LD	DE,CBOSPH
+	CALL	CBADR
+	CALL	WAIT##
+	POP	BC
+	JR	CONOUT
+;
+;	Conditional output: A = 0 if the buffer is full. If nobody is attached
+;	the oldest character is dropped
+;
+CONOPT:	LD	E,(IX+CBOHD)
+	LD	A,E
+	INC	A
+	CP	(IX+CBOTL)
+	JR	NZ,CO.PUT
+	LD	A,(IX+CBATT)
+	OR	A
+	JR	NZ,CN.NO
+	INC	(IX+CBOTL)
+	LD	(IX+CBLOST),1
+CO.PUT:	CALL	OUTCHR
+	LD	(HL),C
+	INC	(IX+CBOHD)
+	LD	A,0FFH
+	RET
+;
+;	HL = character A of the input buffer, E of the output buffer. Keep A, BC
+;
+INPCHR:	LD	E,A
+	LD	D,0
+	LD	HL,CBIBUF
+	JR	CB.ADD
+OUTCHR:	LD	D,0
+	LD	HL,CBOBUF
+CB.ADD:	ADD	HL,DE
+	EX	DE,HL
+;
+;	CBADR: HL = control block + DE
+;
+CBADR:	PUSH	IX
+	POP	HL
+	ADD	HL,DE
+	RET
+;
+;	GETCB: IX = control block of session A. Carry: there is none. Keeps BC, DE
+;
+GETCB:	SUB	FIRST
+	RET	C
+	LD	HL,NATT
+	CP	(HL)
+	CCF
+	RET	C
+	PUSH	DE
+	ADD	A,A
+	LD	E,A
+	LD	D,0
+	LD	HL,CBTAB
+	ADD	HL,DE
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+	EX	(SP),HL
+	POP	IX
+	EX	DE,HL
+	OR	A
+	RET
+;
+;	SIGOUT: let the processes that wait for the output buffer go on
+;	DETACH: the user of IX has gone
+;
+DETACH:	LD	(IX+CBATT),0
+	LD	(IX+CBNODE),0
+	LD	(IX+CBNODE+1),0
+SIGOUT:	LD	A,(IX+CBOWT)
+	OR	A
+	RET	Z
+	DEC	(IX+CBOWT)
+	LD	DE,CBOSPH
+	CALL	CBADR
+	CALL	SIGNAL##
+	JR	SIGOUT
+;
+;	SIGINP: the same for one process that waits for input
+;
+SIGINP:	LD	A,(IX+CBIWT)
+	OR	A
+	RET	Z
+	DEC	(IX+CBIWT)
+	LD	DE,CBISPH
+	CALL	CBADR
+	JP	SIGNAL##
+;
+;	Poll routine: detach users that have not called for ATTTMO ticks
+;
+TMOCHK:	LD	DE,(ATTTMO)
+	LD	A,D
+	OR	E
+	RET	Z
+	PUSH	IX
+	LD	A,(NATT)
+	LD	B,A
+	LD	C,FIRST
+TC.LP:	LD	A,C
+	CALL	GETCB
+	LD	A,(IX+CBATT)
+	OR	A
+	JR	Z,TC.NXT
+	PUSH	DE
+	LD	E,(IX+CBTICK)
+	LD	D,(IX+CBTICK+1)
+	LD	HL,(TICCNT##)
+	OR	A
+	SBC	HL,DE			; ticks since the last call
+	POP	DE
+	OR	A
+	SBC	HL,DE
+	JR	C,TC.NXT
+	PUSH	BC
+	PUSH	DE
+	CALL	DETACH
+	POP	DE
+	POP	BC
+TC.NXT:	INC	C
+	DJNZ	TC.LP
+	POP	IX
+	RET
+;
+;	USRFC@: T-function 41 through USRSUP. L = function, H = argument, BC =
+;	record. Returns A.
+;
+USRFC@::PUSH	IX
+	CALL	USRFN
+	POP	IX
+	RET
+USRFN:	PUSH	HL
+	CALL	GETREQ
+	POP	HL
+	LD	A,L
+	OR	A
+	JR	Z,ATTDET
+	DEC	A
+	JP	Z,RIO
+	CP	4-1
+	JP	Z,ATTN
+	CP	5-1
+	JR	Z,LSTSES
+	XOR	A
+	RET
+;
+;	List a session
+;
+LSTSES:LD	A,H
+	CALL	GETCB
+	LD	A,0FFH
+	RET	C
+	PUSH	BC
+	CALL	STATE
+	POP	BC
+	LD	H,0			; flags
+	JP	REPLY
+;
+;	Attach and detach
+;
+ATTDET:	INC	H
+	JR	Z,ATTREQ
+	PUSH	BC
+	CALL	OWNER
+	POP	BC
+	JR	C,DT.NO
+	CALL	DETACH
+	LD	A,0FFH
+	RET
+DT.NO:	LD	HL,(RQNODE)		; a client that does not say who it is
+	LD	A,H			; may ask to end "any" session, when there
+	OR	L			; is none
+	LD	A,0FEH
+	RET	NZ
+	INC	A
+	RET
+;
+ATTREQ:	PUSH	BC
+	CALL	SELECT
+	POP	BC
+	JR	NC,AT.GOT
+	JR	Z,REPLY			; IX = the one that is in use
+	JR	REPNO			; none
+AT.GOT:	PUSH	BC			; H = flags for the reply
+	PUSH	HL
+	LD	HL,(RQNODE)
+	LD	(IX+CBNODE),L
+	LD	(IX+CBNODE+1),H
+	LD	DE,CBNAME
+	CALL	CBADR
+	EX	DE,HL
+	LD	HL,RQNAME
+	LD	BC,8
+	LDIR
+	LD	A,1
+	LD	(IX+CBATT),A
+	LD	(IX+CBUSED),A
+	CALL	TOUCH
+	POP	HL
+	LD	A,(IX+CBLOST)
+	LD	(IX+CBLOST),0
+	ADD	A,A
+	OR	H
+	LD	H,A
+	POP	BC
+	LD	A,0FBH
+;
+;	REPLY: describe session IX in the record at BC, if the caller has said who
+;	it is. H = flags. Keeps A
+;	REPNO: the same without a session
+;
+REPLY:	PUSH	AF
+	PUSH	BC
+	LD	A,H
+	LD	(RPFLAG),A
+	PUSH	IX
+	POP	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	LD	(RPNODE),DE
+	LD	A,(HL)
+	INC	HL
+	LD	(RPSESN),A
+	LD	DE,RPNAME
+	LD	BC,8
+	LDIR
+	CALL	SESUNO##
+	LD	(RPUSER),A
+	JR	RP.GO
+REPNO:	PUSH	AF
+	PUSH	BC
+	LD	HL,RPNODE
+	LD	(HL),0
+	INC	HL
+	LD	(HL),0
+	LD	HL,0
+	LD	(RPSESN),HL		; and RPFLAG
+RP.GO:	LD	HL,(CKTAST##)		; our node: circuit 1
+	LD	(RPMYND),HL
+	LD	HL,(ATTTMO)
+	LD	(RPTMO),HL
+	POP	DE
+	LD	HL,(RQNODE)
+	LD	A,H
+	OR	L
+	JR	Z,RP.X
+	LD	HL,RPLY
+	LD	BC,RPLEN
+	LDIR
+RP.X:	POP	AF
+	RET
+;
+;	SELECT: IX = session to attach to, H = flags for the reply. Else carry and
+;	A = result, and Z if IX is the session that is in use
+;
+SELECT:	LD	A,(RQSESN)
+	OR	A
+	JR	Z,SL.ANY
+	CALL	GETCB
+	LD	A,0FDH
+	JR	C,SL.NO
+	CALL	STATE
+	LD	L,A
+	LD	A,(RQFLAG)
+	BIT	F.FORC,A
+	JR	NZ,SL.TAK
+	DEC	L
+	JR	Z,SL.ATT
+	DEC	L
+	JR	NZ,SL.NEW		; free
+	CALL	SAMNAM			; left: by this user?
+	JR	Z,SL.OLD
+	LD	A,0FCH
+	JR	SL.USE
+SL.ATT:	CALL	SAMNOD			; attached: by this client? Then it has
+	JR	Z,SL.TAK		; missed our answer
+	LD	A,0FEH
+SL.USE:	LD	H,0
+	CP	A			; Z
+	SCF
+	RET
+SL.NO:	OR	A			; NZ
+	SCF
+	RET
+SL.TAK:	LD	A,(IX+CBUSED)		; output that the last user has not seen
+	OR	A			; stays, and what is typed ahead goes
+	JR	Z,SL.NEW
+	LD	H,0
+	JR	SL.INP
+SL.OLD:	LD	H,1
+	OR	A
+	RET
+SL.NEW:	LD	H,0
+SL.INP:	LD	A,(IX+CBIHD)
+	LD	(IX+CBITL),A
+	OR	A
+	RET
+;
+SL.ANY:	LD	A,(RQNAME)
+	OR	A
+	JR	NZ,SL.NAM
+	CALL	OWNER			; a client that only knows its node can
+	LD	A,0FEH			; have one session
+	JR	NC,SL.USE
+	JR	SL.FRE
+SL.NAM:	LD	A,(RQFLAG)
+	BIT	F.NEW,A
+	JR	NZ,SL.FRE
+	LD	C,2			; one that this user has left
+	CALL	SCAN
+	JR	NC,SL.OLD
+SL.FRE:	LD	C,0			; a free one
+	CALL	SCAN
+	JR	NC,SL.NEW
+	LD	A,0FEH
+	JR	SL.NO
+;
+;	SCAN: IX = first session with state C, and with the user's name if that is
+;	2. Carry: none
+;
+SCAN:	LD	A,(NATT)
+	LD	B,A
+	LD	E,FIRST
+SC.LP:	LD	A,E
+	CALL	GETCB
+	PUSH	DE
+	PUSH	BC
+	CALL	STATE
+	POP	BC
+	CP	C
+	JR	NZ,SC.NXT
+	OR	A
+	JR	Z,SC.GOT
+	PUSH	BC
+	CALL	SAMNAM
+	POP	BC
+	JR	NZ,SC.NXT
+SC.GOT:	POP	DE
+	OR	A
+	RET
+SC.NXT:	POP	DE
+	INC	E
+	DJNZ	SC.LP
+	SCF
+	RET
+;
+;	STATE: A = 0 free, 1 attached, 2 left
+;
+STATE:	LD	A,(IX+CBATT)
+	OR	A
+	RET	NZ
+	LD	A,(IX+CBUSED)
+	OR	A
+	RET	Z
+	LD	A,(IX+CBSESN)
+	CALL	SESUNO##
+	XOR	1FH			; logged off?
+	RET	Z
+	LD	A,2
+	RET
+;
+;	SAMNAM: Z if the user of IX has the caller's name. SAMNOD: ... node and
+;	name
+;
+SAMNOD:	LD	HL,(RQNODE)
+	LD	A,L
+	CP	(IX+CBNODE)
+	RET	NZ
+	LD	A,H
+	CP	(IX+CBNODE+1)
+	RET	NZ
+	OR	L
+	JR	NZ,SAMNAM
+	INC	A			; does not say who it is
+	RET
+SAMNAM:	LD	DE,CBNAME
+	CALL	CBADR
+	LD	DE,RQNAME
+	LD	B,8
+SM.LP:	LD	A,(DE)
+	CP	(HL)
+	RET	NZ
+	INC	DE
+	INC	HL
+	DJNZ	SM.LP
+	RET
+;
+;	OWNER: IX = session that the caller is attached to: the one it names, or
+;	the first one of its node. Carry: none
+;
+OWNER:	LD	A,(NATT)
+	LD	B,A
+	LD	C,FIRST
+OW.LP:	LD	A,C
+	CALL	GETCB
+	LD	A,(IX+CBATT)
+	OR	A
+	JR	Z,OW.NXT
+	LD	HL,(RQNODE)
+	LD	A,L
+	CP	(IX+CBNODE)
+	JR	NZ,OW.NXT
+	LD	A,H
+	CP	(IX+CBNODE+1)
+	JR	NZ,OW.NXT
+	LD	A,(RQSESN)
+	OR	A
+	RET	Z
+	CP	C
+	RET	Z
+OW.NXT:	INC	C
+	DJNZ	OW.LP
+	SCF
+	RET
+;
+;	TOUCH: the user of IX is there. Start the timeout again
+;
+TOUCH:	LD	HL,(TICCNT##)
+	LD	(IX+CBTICK),L
+	LD	(IX+CBTICK+1),H
+	RET
+;
+;	GETREQ: take the request from the record at BC. Without "FROM" everything
+;	is 0. Keeps BC
+;
+GETREQ:	PUSH	BC
+	LD	L,C
+	LD	H,B
+	LD	BC,FROMID
+	LD	E,4
+GR.CMP:	LD	A,(BC)
+	CP	(HL)
+	JR	NZ,GR.NO
+	INC	BC
+	INC	HL
+	DEC	E
+	JR	NZ,GR.CMP
+	LD	DE,RQNODE
+	LD	BC,RQLEN
+	LDIR
+	POP	BC
+	RET
+GR.NO:	LD	HL,RQNODE
+	LD	DE,RQNODE+1
+	LD	BC,RQLEN-1
+	LD	(HL),0
+	LDIR
+	POP	BC
+	RET
+;
+;	Remote I/O: type the character in H, return the output
+;
+RIO:	PUSH	BC
+	PUSH	HL
+	CALL	OWNER
+	POP	HL
+	POP	BC
+	JR	NC,RI.OK
+	XOR	A
+	LD	(BC),A			; no output
+	DEC	A
+	RET
+RI.OK:	PUSH	BC
+	PUSH	HL
+	CALL	TOUCH
+	POP	HL
+	LD	A,H
+	INC	A
+	JR	Z,RI.TXT
+	LD	C,H
+	CALL	PUTINP
+	JR	RI.OUT
+RI.TXT:	POP	HL			; text in the record?
+	PUSH	HL
+	LD	DE,(RQNODE)
+	LD	A,D
+	OR	E
+	JR	Z,RI.OUT		; only from a client that says who it is
+	LD	DE,TYPED
+	ADD	HL,DE
+	LD	B,(HL)
+	LD	A,(IX+CBITL)
+	SUB	(IX+CBIHD)
+	DEC	A
+	AND	IBMASK			; free places
+	CP	B
+	LD	A,1
+	JR	C,RI.OUT		; not enough
+	INC	B
+	JR	RI.TNX
+RI.TLP:	INC	HL
+	LD	C,(HL)
+	PUSH	BC
+	PUSH	HL
+	CALL	PUTINP
+	POP	HL
+	POP	BC
+RI.TNX:	DJNZ	RI.TLP
+	XOR	A
+RI.OUT:	POP	DE			; record
+	PUSH	AF
+	PUSH	DE
+	INC	DE
+	LD	A,(IX+CBOHD)
+	LD	C,(IX+CBOTL)
+	SUB	C			; characters in the buffer
+	CP	RECMAX
+	JR	C,RI.N
+	LD	A,RECMAX
+RI.N:	PUSH	AF
+	OR	A
+	JR	Z,RI.END
+	LD	B,A
+RI.LP:	PUSH	DE			; C = index
+	LD	E,C
+	CALL	OUTCHR
+	LD	A,(HL)
+	POP	DE
+	LD	(DE),A
+	INC	DE
+	INC	C
+	DJNZ	RI.LP
+	LD	(IX+CBOTL),C
+RI.END:	POP	AF
+	POP	HL
+	LD	(HL),A
+	OR	A
+	CALL	NZ,SIGOUT
+	POP	AF
+	RET
+;
+;	PUTINP: put character C into the input buffer. A = 0, or 1 if it is full
+;
+PUTINP:LD	A,(IX+CBIHD)
+	CALL	INPCHR
+	INC	A
+	AND	IBMASK
+	CP	(IX+CBITL)
+	LD	B,A
+	LD	A,1
+	RET	Z
+	LD	(HL),C
+	LD	(IX+CBIHD),B
+	CALL	SIGINP
+	XOR	A
+	RET
+;
+;	Attention: the console manager only looks at the next character
+;
+ATTN:	CALL	OWNER
+	LD	A,0FFH
+	RET	C
+	CALL	TOUCH
+	LD	A,(ATNCHR##)
+	OR	A
+	LD	C,A
+	LD	A,1
+	RET	Z
+	LD	A,(IX+CBIHD)
+	LD	(IX+CBITL),A
+	JR	PUTINP
+;
+	END

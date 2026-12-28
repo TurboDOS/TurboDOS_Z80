@@ -8,6 +8,8 @@
 ;	TSTSES E d:	disk error routine (T-function 7), d: = a drive that is not ready
 ;	TSTSES W	abort address (T-function 8): waits for the attention key
 ;	TSTSES C	calculates without calling TurboDOS, and checks all registers
+;	TSTSES S	calculates, and asks for a key now and then, as MBASIC does,
+;			until one is typed
 ;	TSTSES L	locks a record of LOCK.DAT, as told on the keyboard
 ;	TSTSES N name	prints the command tail and the second file name
 ;
@@ -30,6 +32,8 @@ START:	LD	HL,(6)			; keep the stack away from the buffers
 	JP	Z,ABRT
 	CP	'C'
 	JP	Z,CALC
+	CP	'S'
+	JP	Z,SPIN
 	CP	'L'
 	JP	Z,LOCKS
 	CP	'N'
@@ -637,6 +641,21 @@ ABTRTN:	LD	HL,ABTCNT
 ;	C: loops with fixed values in all registers, 20 * 65536 times, without a
 ;	function call. The clock must not change any of them.
 ;------------------------------------------------------------------------------
+;
+SPIN:	LD	HL,WAITM
+	CALL	TEXT
+SP.LP:	LD	B,0			; about 0.1 ms
+SP.1:	DJNZ	SP.1
+	LD	HL,(1)			; CONST in the BIOS table
+	LD	L,6
+	LD	DE,SP.RET
+	PUSH	DE
+	JP	(HL)
+SP.RET:	OR	A
+	JR	Z,SP.LP
+	LD	C,1
+	CALL	BDOS
+	JP	DONE
 ;
 CALC:	LD	HL,WAITM
 	CALL	TEXT

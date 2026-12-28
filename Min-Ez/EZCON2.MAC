@@ -13,10 +13,18 @@
 ;	* A process that waits for input waits for a semaphore. A poll routine
 ;	  signals it, because the interrupt routine runs in ADL mode.
 ;
+;	Output goes into a ring buffer too, and a transmit interrupt fills the
+;	FIFO of the UART from it. With DELAY# for each character, as in EZCON, a
+;	program that calculates in another session would have the processor for a
+;	tick each time, and the output would be 120 characters a second. The poll
+;	routine starts the output again after CTS was off.
+;
 ;	Without a terminal program on its port CTS is off, and output to that
-;	unit waits, a tick at a time, so the other unit is not slowed down.
+;	unit waits when its buffer is full, a tick at a time, so the other unit is
+;	not slowed down.
 ;
 ;	CONBRG	patch point: baud rate divisors of the units, 27 = 115200
+;	NMBCON	patch point: 1 = only unit 0; UART1 is left to EZCKTU1
 ;
 ;	CONDR@: B = unit, E = 0 status, 1 input, 2 output, 8/9 error message mode,
 ;	10 conditional output. CONIN@ must be called after RTCNIT.
@@ -46,6 +54,8 @@ RXOFF	EQU	192			; drop RTS at this many characters
 RXON	EQU	64			; raise RTS again below this many
 LSR_BD	EQU	1CH			; LSR errors of the character itself (PE FE BI)
 IER_RX	EQU	01H			; IER receive interrupt enable (bit 0)
+IER_TX	EQU	02H			;   transmit interrupt enable (bit 1)
+NFIFO	EQU	16			; the UART takes this many when it is empty
 ;
 ;	Control block of a unit
 ;
@@ -55,8 +65,12 @@ UPORT	EQU	2			; base port
 UMXSPH	EQU	3			; semaphore: one process at a time
 UCISPH	EQU	9			; semaphore: input available
 UPOLL	EQU	15			; poll routine (4 bytes linkage, then code)
-URING	EQU	25			; ring buffer
-UCBLEN	EQU	URING+256
+TXHEAD	EQU	25			; the same for output
+TXTAIL	EQU	26
+TXCNT	EQU	27
+URING	EQU	28			; ring buffers
+TXRING	EQU	URING+256
+UCBLEN	EQU	TXRING+256
 ;
 UCBDEF	MACRO	LBL,PORT
 	LOCAL	MX,CI
@@ -68,26 +82,34 @@ CI:	DW	0
 	DW	0,0			; poll routine
 	LD	DE,LBL
 	JP	CIPRTN
+	DB	0,0,0
+	DS	256
 	DS	256
 	ENDM
 ;
 	DSEG
 ;
 CONBRG::DB	BRG115,BRG115
+NMBCON::DB	NUNIT
 	UCBDEF	UCB0,0C0H
 	UCBDEF	UCB1,0D0H
 ;
 	COMMON	/?INIT?/
 ;
-CONIN@::LD	L,U0VEC
+CONIN@::LD	DE,TXPOLL
+	CALL	LNKPOL##
+	LD	L,U0VEC
 	LD	DE,CR0ISR
-	CALL	SETVEC##
-	LD	L,U1VEC
-	LD	DE,CR1ISR
 	CALL	SETVEC##
 	LD	A,(CONBRG)
 	LD	C,0C0H
 	CALL	CI.UNI
+	LD	A,(NMBCON)
+	DEC	A
+	RET	Z
+	LD	L,U1VEC
+	LD	DE,CR1ISR
+	CALL	SETVEC##
 	LD	A,(CONBRG+1)
 	LD	C,0D0H
 CI.UNI:	LD	E,A			; set up the UART at port C
@@ -246,40 +268,109 @@ CIPRTN:	LD	L,E
 CONERR:	LD	C,0DH
 	CALL	CONOUT
 	LD	C,0AH
-CONOUT:	CALL	OUTRDY
-	JR	NZ,OUTCHR
+CONOUT:	CALL	CONOPT
+	OR	A
+	RET	NZ
 	PUSH	BC
-	CALL	DELAY##			; HL = 0 or 1
+	LD	D,MSR
+	CALL	PORT
+	IN	A,(C)
+	LD	HL,0			; buffer full: one dispatch, or a tick if
+	AND	MSR_CT			; CTS is off
+	JR	NZ,CO.WT
+	INC	HL
+CO.WT:	CALL	DELAY##
 	POP	BC
 	JR	CONOUT
-CONOPT:	CALL	OUTRDY			; without waiting: A = 0 if not sent
-	RET	Z
-OUTCHR:	LD	E,C
-	LD	D,THR
-	CALL	PORT
-	OUT	(C),E
+;
+CONOPT:	DI				; without waiting: A = 0 if there is no
+	LD	A,(IX+TXHEAD)		; room
+	LD	E,A
+	INC	A
+	CP	(IX+TXTAIL)
+	JR	Z,CO.FUL
+	LD	B,A			; B = new head
+	LD	D,0
+	LD	HL,TXRING
+	ADD	HL,DE
+	EX	DE,HL
+	CALL	UCBADR
+	LD	(HL),C
+	LD	(IX+TXHEAD),B
+	CALL	TXPUMP
+	EI
 	LD	A,0FFH
 	RET
+CO.FUL:	CALL	TXPUMP
+	EI
+	XOR	A
+	RET
 ;
-;	OUTRDY: Z and A = 0 if the unit can't take a character now, and HL = time
-;	to wait: 1 tick if CTS is off, else 0 (one dispatch). Keeps C.
+;	TXPUMP: with interrupts off, give the UART what it takes. The interrupt
+;	routine sends the rest. Keeps BC
 ;
-OUTRDY:	PUSH	BC
-	LD	HL,1
+TXPUMP:	PUSH	BC
 	LD	D,MSR
 	CALL	PORT
 	IN	A,(C)
 	AND	MSR_CT
-	JR	Z,OR.X
-	DEC	HL
+	JR	Z,TP.X
 	DEC	C			; LSR
 	IN	A,(C)
 	AND	LSR_TH
-OR.X:	POP	BC
+	JR	Z,TP.IE
+	LD	D,THR
+	CALL	PORT
+	LD	DE,TXRING
+	CALL	UCBADR
+	LD	D,0
+	LD	E,(IX+TXTAIL)
+	LD	(IX+TXCNT),NFIFO
+TP.LP:	LD	A,E
+	CP	(IX+TXHEAD)
+	JR	Z,TP.UPD
+	PUSH	HL
+	ADD	HL,DE
+	LD	A,(HL)
+	POP	HL
+	OUT	(C),A
+	INC	E
+	DEC	(IX+TXCNT)
+	JR	NZ,TP.LP
+TP.UPD:	LD	(IX+TXTAIL),E
+TP.IE:	LD	A,(IX+TXTAIL)
+	CP	(IX+TXHEAD)
+	JR	Z,TP.X			; (the interrupt routine turns itself off)
+	LD	D,IER
+	CALL	PORT
+	LD	A,IER_RX OR IER_TX
+	OUT	(C),A
+TP.X:	POP	BC
+	RET
+;
+;	Poll routine: output that waits for CTS
+;
+	DSEG
+TXPOLL:	DW	0,0
+	JP	TXPRTN
+	CSEG
+TXPRTN:	PUSH	IX
+	LD	IX,UCB0
+	CALL	TXPUNI
+	LD	IX,UCB1
+	CALL	TXPUNI
+	POP	IX
+	RET
+TXPUNI:	LD	A,(IX+TXTAIL)
+	CP	(IX+TXHEAD)
+	RET	Z
+	DI
+	CALL	TXPUMP
+	EI
 	RET
 ;
 ;------------------------------------------------------------------------------
-;  Receive interrupts, entered in ADL mode through the vector table of EZRTC.
+;  Interrupts, entered in ADL mode through the vector table of EZRTC.
 ;  They use 24-bit addresses, whichever bank is selected, and leave MBASE alone.
 ;------------------------------------------------------------------------------
 ;
@@ -294,8 +385,8 @@ STAADL	MACRO	ADR			; LD (ADR),A in ADL=1
 	DB	EXT_RAM
 	ENDM
 ;
-RXISR	MACRO	LBL,UCB,BASE
-	LOCAL	NEXT,STORE,DONE
+UISR	MACRO	LBL,UCB,BASE
+	LOCAL	NEXT,STORE,DONE,TXLP,TXEND,TXOFF,EXIT
 LBL:	PUSH	AF
 	PUSH	BC
 	PUSH	DE
@@ -335,7 +426,36 @@ STORE:	LD24DE	0,0
 	LD	A,MCTL_D		; nearly full: drop RTS
 	OUT0	(BASE+MCTL),A
 	JR	NEXT
-DONE:	POP	HL
+DONE:	LDAADL	UCB+TXHEAD		; anything to send?
+	LD	C,A
+	LDAADL	UCB+TXTAIL
+	CP	C
+	JR	Z,TXOFF
+	LD	E,A			; E = tail
+	IN0	A,(BASE+MSR)
+	AND	MSR_CT
+	JR	Z,TXOFF			; TXPOLL goes on when CTS is there again
+	IN0	A,(BASE+LSR)
+	AND	LSR_TH
+	JR	Z,EXIT
+	LD	A,E
+	LD	B,NFIFO
+TXLP:	LD24DE	0,0
+	LD	E,A
+	LD24HL	UCB+TXRING,EXT_RAM
+	ADD	HL,DE
+	LD	A,(HL)
+	OUT0	(BASE+THR),A
+	INC	E
+	LD	A,E
+	CP	C
+	JR	Z,TXEND
+	DJNZ	TXLP
+TXEND:	STAADL	UCB+TXTAIL
+	JR	EXIT
+TXOFF:	LD	A,IER_RX
+	OUT0	(BASE+IER),A
+EXIT:	POP	HL
 	POP	DE
 	POP	BC
 	POP	AF
@@ -343,7 +463,7 @@ DONE:	POP	HL
 	RETI_L
 	ENDM
 ;
-	RXISR	CR0ISR,UCB0,0C0H
-	RXISR	CR1ISR,UCB1,0D0H
+	UISR	CR0ISR,UCB0,0C0H
+	UISR	CR1ISR,UCB1,0D0H
 ;
 	END
