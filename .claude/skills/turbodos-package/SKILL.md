@@ -46,8 +46,8 @@ there too, extend the script in that repository; don't copy it.
 
 1. Set the variables that `package/README.md` lists (EMU, TZ80, TE, MESCC,
    DOCTOOLS, and EZ80ASM for the AgonLight2). In cloud sessions of John's project
-   the tools are in `/mnt/project-files/agonlight2/build-kit/tools` and
-   `/mnt/project-files/tools`; copy the first to a local folder. TE and MESCC are
+   the tools are in `/mnt/project-files/agonlight2/build-kit/tools`; copy them to
+   a local folder. DOCTOOLS is `docs/tools` of a TurboDOS86 clone. TE and MESCC are
    clones of github.com/MiguelVis/te and github.com/MiguelVis/mescc.
 2. `package/mkpackage.py BOARD OUTDIR`: about a minute; it stops at the first error.
 3. `package/simtest.py BOARD OUTDIR/NAME ALTAIRZ80`: rebuilds everything under
@@ -56,6 +56,7 @@ there too, extend the script in that repository; don't copy it.
    emulator: `Agon/test/gate.py ... pkg` (needs an emulator built with the
    repository's current `emulator.patch`), `Min-Ez/sim/`.
 5. Look at every page of the PDF, and at the Word file.
+   Commit the PDF beside the guide's Markdown file too (`mkpackage.py --guide BOARD`).
 6. Put the zip into the directory of the board (`Min-Ez/`, `Agon/`), not into
    `images/`, update the README files, open the pull request.
    Say what has not run on a real board.
