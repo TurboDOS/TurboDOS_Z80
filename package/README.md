@@ -7,8 +7,8 @@ the same files.
 
 | Board | Settings | Zip |
 |---|---|---|
-| Min-eZ V1.1M | `Min-Ez/package/` | `Min-Ez/turbodos-1.44-minez.zip` |
-| AgonLight2 | `Agon/package/` | `Agon/turbodos-1.44-agonlight2.zip` |
+| Min-eZ V1.1M | `Min-Ez/package/` | `Min-Ez/turbodos-1.45-minez.zip` |
+| AgonLight2 | `Agon/package/` | `Agon/turbodos-1.45-agonlight2.zip` |
 
 ## Making a package
 
@@ -18,7 +18,7 @@ export TE=.../te MESCC=.../mescc           # clones of github.com/MiguelVis/te a
 export EZ80ASM=.../ez80asm                 # for the AgonLight2
 export DOCTOOLS=.../tools                  # build_pdfs.py of the manuals, for PDF and Word
 package/mkpackage.py Min-Ez OUTDIR         # OUTDIR must be new
-package/simtest.py Min-Ez OUTDIR/turbodos-1.44-minez .../altairz80
+package/simtest.py Min-Ez OUTDIR/turbodos-1.45-minez .../altairz80
 ```
 
 `mkpackage.py` runs the board's DO files with `M80`, `GEN` and `PACKAGE` from
@@ -26,7 +26,7 @@ the release disk, so the programs in the zip are what the DO files make. It
 stops at the first error. `simtest.py` rebuilds the package under a running
 TurboDOS in SIMH and compares every file. It tests the sources, the DO files and
 the tools, not the drivers: those need the board, or its simulator. For the
-AgonLight2, `PACKAGE=OUTDIR/turbodos-1.44-agonlight2 Agon/test/gate.py ... pkg`
+AgonLight2, `PACKAGE=OUTDIR/turbodos-1.45-agonlight2 Agon/test/gate.py ... pkg`
 starts the package in the Agon emulator, and assembles, links and installs there.
 
 | File | What it is |

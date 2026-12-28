@@ -1,4 +1,4 @@
-TurboDOS 1.44 for the Min-eZ, standalone, single user
+TurboDOS 1.45 for the Min-eZ, standalone, single user
 =====================================================
 
 START

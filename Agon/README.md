@@ -1,4 +1,4 @@
-# TurboDOS 1.44 for the AgonLight2 (eZ80F92)
+# TurboDOS 1.45 for the AgonLight2 (eZ80F92)
 
 Banked TurboDOS for the Olimex AgonLight2 and the Agon Light: 56 KB for
 programs, the CP/M disk images on the SD card, a RAM disk, and the drives of a

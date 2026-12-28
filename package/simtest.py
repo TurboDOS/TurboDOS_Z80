@@ -10,7 +10,7 @@ files and the tools, not the drivers. The package goes on drive C: without what
 the DO files make, they run, and every file must come out as in the package.
 Takes about a minute. Needs pexpect.
 """
-import configparser, os, re, shutil, sys, tempfile, time, zipfile
+import configparser, glob, os, re, shutil, sys, tempfile, time, zipfile
 import pexpect
 import cpmdisk
 
@@ -29,7 +29,7 @@ steps = [s.split(':') for s in ini['package']['rebuild'].split()]
 BUILT = ('.REL', '.SYS', '.COM')
 
 tmp = tempfile.mkdtemp(prefix='simtest-')
-with zipfile.ZipFile(f'{ROOT}/images/turbodos-1.44-z80-simh.zip') as z:
+with zipfile.ZipFile(max(glob.glob(f'{ROOT}/images/turbodos-*-z80-simh.zip'))) as z:
     z.extractall(tmp)
 run = f'{tmp}/turbodos-z80'
 image = f'{run}/turbodos-z80.img'
