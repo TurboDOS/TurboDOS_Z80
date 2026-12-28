@@ -14,7 +14,7 @@ with a USB serial cable to `tdfsd`, `AGETH` with a MOD-ENC28J60 rev B, and
 
 A zip with a standalone single-user system, all sources and a folder for the SD
 card is in [`turbodos-1.44-agonlight2.zip`](turbodos-1.44-agonlight2.zip).
-`package/` here has its settings, DO files and guide;
+`package/` here has its settings, DO files and guide ([PDF](package/AgonLight2-Quick-Start.pdf));
 [`package/README.md`](../package/README.md) says how it is made.
 
 ## Install and start
