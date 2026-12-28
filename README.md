@@ -3,9 +3,9 @@
 The TurboDOS Z80 1.45 operating-system modules as M80 source (`*.MAC`). They
 were disassembled from the shipped `.REL` files of release 1.43, and every
 module of that release has source here: 61 files, which assemble with Microsoft
-M80. 56 of them match the shipped objects in code and data, relocation,
-external references, public symbols and start address. The other five are the
-changes since 1.43, which also has two new modules, `FANLED` and `ATTACH`.
+M80. 50 of them match the shipped objects in code and data, relocation,
+external references, public symbols and start address. The other 11 were
+changed since 1.43, and there are two new modules, `FANLED` and `ATTACH`.
 
 ## Release 1.44: ready to run
 
