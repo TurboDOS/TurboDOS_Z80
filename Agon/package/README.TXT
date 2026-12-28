@@ -10,6 +10,10 @@ START
 
   RESET goes back to MOS.
 
+FILES ON THE SD CARD
+  MOSXFER copies between the TurboDOS drives and the card, where MOS and
+  your PC keep their files. Type MOSXFER, then HELP.
+
 WHAT IS WHERE (folder of the zip file = user area on drive C)
   RUN      0   system, all commands, editor TE
   OS       3   source of TurboDOS
