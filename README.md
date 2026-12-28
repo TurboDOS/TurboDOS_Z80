@@ -118,7 +118,8 @@ CONAST = 0,(ATTACH)     in the .PAR file
 
 A program waits when the output of an attached console is not fetched; after
 500 ticks (`ATTTMO`) such a session ends by itself. The first system with it is
-`AGATT` for the AgonLight2.
+`AGATT` for the AgonLight2. `TDATT` for the Min-eZ has a driver of its own for this,
+`Min-Ez/EZATT.MAC`, with several sessions to attach to.
 
 ## Build the distribution
 

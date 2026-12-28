@@ -57,16 +57,33 @@ def files(d, bls, blocks, entries, user=0):
     return {n: b''.join(p[k] for k in sorted(p)) for n, p in parts.items()}
 
 
+def connect(port):
+    for _ in range(100):
+        try:
+            s = socket.create_connection(('127.0.0.1', port))
+            break
+        except OSError:
+            time.sleep(.05)
+    s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    return s
+
+
+def bridge(*ports):
+    a, b = map(connect, ports)
+
+    def copy(x, y):
+        try:
+            while d := x.recv(4096):
+                y.sendall(d)
+        except OSError:
+            pass
+    for x, y in ((a, b), (b, a)):
+        threading.Thread(target=copy, args=(x, y), daemon=True).start()
+
+
 class Terminal:
     def __init__(self, port, log):
-        self.buf, self.all, self.log = b'', b'', open(log, 'wb')
-        for _ in range(100):
-            try:
-                self.s = socket.create_connection(('127.0.0.1', port))
-                break
-            except OSError:
-                time.sleep(.05)
-        self.s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.buf, self.all, self.log, self.s = b'', b'', open(log, 'wb'), connect(port)
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self):
@@ -97,7 +114,7 @@ class Terminal:
 
 
 class Board:
-    def __init__(self, exe, loader, tmp, port, tail='', ram=4, mram=None, ramd=None, card=None, strict=False, extra=()):
+    def __init__(self, exe, loader, tmp, port, tail='', ram=4, mram=None, ramd=None, card=None, strict=False, extra=(), tdfsd=None):
         self.ram, self.tmp = ram, tmp
         bsh, dsm, drm, base = self.dpb = ramdisk(ram)
         args = [exe, '--loader', loader, '--tail', tail, '--ram', str(ram), '--dpb', f'{bsh},{dsm},{drm}',
@@ -111,7 +128,11 @@ class Board:
             args += ['--sd', card]
         self.err = open(os.path.join(tmp, 'board.log'), 'wb')
         self.p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err, text=True)
-        self.t = [Terminal(port + i, os.path.join(tmp, f'console{i}.log')) for i in (0, 1)]
+        self.t = [Terminal(port, os.path.join(tmp, 'console0.log'))]
+        if tdfsd:                       # port of a tdfsd: UART1 is the line to it
+            bridge(port + 1, tdfsd)
+        else:
+            self.t.append(Terminal(port + 1, os.path.join(tmp, 'console1.log')))
 
     def cmd(self, text):
         self.p.stdin.write(text + '\n')

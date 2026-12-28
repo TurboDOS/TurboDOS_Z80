@@ -12,6 +12,10 @@
 ;	Only programs are stopped, never TurboDOS. Their own stack is not touched.
 ;	A program that turns interrupts off, or runs in ADL mode, is not stopped.
 ;
+;	TSEVT does the same when something has happened that another process waits
+;	for: EZCKTU1 calls it at the end of a message. Else each step of a file
+;	function on the network would take a tick while a program calculates.
+;
 ;	TSBEG to TSEND belongs to the program. With several sessions EZSES swaps it.
 ;	Needs EZBNK2.
 ;
@@ -64,6 +68,47 @@ TI.NO:	POP	HL
 TI.X:	POP	AF
 	DB	0C3H			; JP in ADL=1 to the routine of EZRTC
 TI.OLD:	DB	0,0,0			; TSNIT stores its address
+;
+;	TSEVT: end of an interrupt routine that has pushed AF, BC, DE and HL in ADL
+;	mode, and has not changed MBASE. Jump here in ADL mode
+;
+TSEVT::	LD_A_MB
+	CP	EXT_RAM
+	JR	Z,TE.DOS
+	LD24HL	12,0
+	ADD	HL,SP
+	LD	A,(HL)
+	CP	2			; Z80 mode?
+	JR	NZ,TE.X
+	LD24DE	TSLICE,0
+	INC	HL
+	LD	A,(HL)
+	LD	(HL),E
+	DB	32H			; LD (TSPC),A in ADL=1
+	DW	TSPC
+	DB	EXT_RAM
+	INC	HL
+	LD	A,(HL)
+	LD	(HL),D
+	DB	32H			; LD (TSPC+1),A in ADL=1
+	DW	TSPC+1
+	DB	EXT_RAM
+	LD	A,EXT_RAM
+	LD_MB_A
+	JR	TE.X
+TE.DOS:	DB	3AH			; in TurboDOS: let the next function dispatch
+	DW	TICCNT##		; (SETDR1 in EZSES). LD A,(TICCNT) in ADL=1
+	DB	EXT_RAM
+	CPL
+	DB	32H			; LD (LASTTK),A in ADL=1
+	DW	LASTTK##
+	DB	EXT_RAM
+TE.X:	POP	HL
+	POP	DE
+	POP	BC
+	POP	AF
+	EI
+	RETI_L
 ;
 ;	TSLICE: the program goes on here, in bank 0, with all of its registers
 ;
