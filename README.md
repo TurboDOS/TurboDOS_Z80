@@ -3,8 +3,8 @@
 The TurboDOS Z80 1.45 operating-system modules as M80 source (`*.MAC`). They
 were disassembled from the shipped `.REL` files of release 1.43, and every
 module of that release has source here: 61 files, which assemble with Microsoft
-M80. 48 of them match the shipped objects in code and data, relocation,
-external references, public symbols and start address. The other 13 were
+M80. 47 of them match the shipped objects in code and data, relocation,
+external references, public symbols and start address. The other 14 were
 changed since 1.43, and there are three new modules, `FANLED`, `ATTACH` and
 `FATMGR`.
 
@@ -61,6 +61,7 @@ The disk for PCs (8086) is in
 | `LCLUSR` | New sign-on line, `TurboDOS 1.45, (c) 1986 Software 2000, Inc., 2026 Lodden Services, LLC`, without the serial number |
 | `CONTBL`, `DSPCHR`, `LCLUSR` | Room for several user sessions: `CONAST` has four entries, the dispatcher calls the optional `SESSWP`, and `CONNUM` is the user's entry in `CONAST`. Without a module like `Agon/AGSES.MAC` nothing changes |
 | `AUTLOD`, `BNKMGR`, `CMDINT`, `CONMGR`, `DOMGR`, `FANLED` | Public labels around the state of the local user, for the same. The code is unchanged |
+| `NETREQ` | T-function 41 routed by a drive, printer or queue passes its number on the other processor in B, as the 8086 version does. It passed the local number, so `CD D:` and `DIR` of a path failed if tdfsd has the drive under another letter |
 | `NONFIL` | T-function 12 returns 0 for the origin and the unit number. The version byte stays 14H |
 | `OSLOAD` | The copyright line of the loader no longer ends with the serial number |
 | all | `?ORIG?` and `?UNIT?` are gone. GEN accepts modules without a serial number, also together with the modules of a serialized 1.43 set |
@@ -145,7 +146,8 @@ how at its top. `TDSGL`, `TDBPI` and `TDMUL` for the Min-eZ have FATMGR.
 * **Files** belong to user 0. Names are 8.3; long names of Windows are not shown.
   A file keeps its exact length until a program writes to it, and then grows by
   records of 128 bytes.
-* **Free space.** T-function 19 can't say more than 1 GB. `DIR` gets the rest from
+* **Free space.** T-function 19 can't say more than 1 GB, and 128 MB on a drive of
+  [tdfsd](https://github.com/TurboDOS/tdfsd). `DIR` gets the rest, up to 4 TB, from
   function 2 of the module `FATDIR` with D = 1, which returns the free space and the
   size of the disk in K.
 * **Directories.** `CD`, `MKDIR`, `RMDIR` and `DIR` take paths, such as
