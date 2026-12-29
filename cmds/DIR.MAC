@@ -14,6 +14,11 @@
 ;           <DIR>, and a line that names the directory if it is not the root.
 ;           On these drives, in user area 0, the files come from the module
 ;           FATDIR of T-function 41; elsewhere from C-functions 17 and 18.
+; 12/29/26  Free space of 1,000,000K and more; it was shown as ":48,544K".
+;           T-function 19 can't say more than 1 GB. If it returns the most
+;           it can, the free space comes from function 2 of FATDIR with D = 1.
+;           If the system of the drive doesn't have that yet, a FAT disk
+;           shows ">1,048,544K".
 	.Z80
 	TITLE	DIR
 	NAME	('DIR')
@@ -496,20 +501,56 @@ FINDF1:	LD	DE,SAVCWD
 	CALL	GETREC
 	LD	DE,PATH
 	CALL	GETREC
+	CALL	SPACE
 	CALL	CHOOSE
 FINDF9:	JP	RSTUSR
 GETREC:	LD	HL,80H			; path in the record to DE
 	LD	BC,64
 	LDIR
 	RET
+; SPACE - free space of a disk with more than T-function 19 can say
+SPACE:	LD	HL,(L0970)
+	LD	DE,0FFFEH
+	OR	A
+	SBC	HL,DE
+	RET	NZ
+	LD	(84H),HL		; an older system leaves the record alone
+	LD	(86H),HL
+	LD	A,(FATBAS)
+	ADD	A,2
+	LD	L,A
+	LD	D,1
+	CALL	USRFN1
+	OR	A
+	RET	NZ
+	LD	HL,(84H)		; the size
+	LD	DE,(86H)
+	LD	A,H
+	OR	L
+	OR	D
+	OR	E
+	RET	Z
+	LD	HL,(80H)
+	LD	DE,(82H)
+	LD	A,D
+	OR	A
+	JR	NZ,SPACE1		; 8 digits or more: go on with ">"
+	LD	A,E
+	CP	98H
+	JR	NC,SPACE1
+	LD	(FREEK),HL
+	LD	(FREEK+2),A
+	LD	A,1
+	LD	(FREEOK),A
+SPACE1:	RET
 FATFN:	LD	HL,FATBAS		; function A of FATDIR
 	ADD	A,(HL)
 	LD	L,A
-USRFN:	LD	A,(5CH)
+USRFN:	LD	D,0
+USRFN1:	LD	H,0
+	LD	A,(5CH)
 	DEC	A
 	LD	E,A
-	LD	D,0
-	LD	H,D
 	OR	10H
 	LD	B,A
 	LD	C,29H
@@ -957,13 +998,16 @@ L0556:	CALL	PRMSG
 	DB	'          ',' '+80H
 L0564:	CALL	PRTIME
 	CALL	PRMSG
-	DB	'         ',' '+80H
+	DB	'      ',' '+80H
 	LD	HL,(L0970)
 	LD	A,H
 	AND	L
 	INC	A
 	JR	Z,L0584
-	CALL	KBYTES
+	LD	A,(FREEOK)
+	OR	A
+	CALL	NZ,KFREE
+	CALL	Z,KBYTES
 	CALL	MSGREM
 	JR	L0587
 L0584:	CALL	MSGRDO
@@ -1004,7 +1048,7 @@ L05DA:	ADD	A,41H
 	LD	HL,5DH
 	CALL	PRNAME
 	CALL	PRMSG
-	DB	'       ',' '+80H
+	DB	'    ',' '+80H
 	LD	HL,(TOTAL)
 	CALL	KBYTES
 	CALL	L08CC
@@ -1100,9 +1144,31 @@ PRDIR1:	CALL	PRMSG
 	LD	A,1			; one place wider than a size
 	LD	(OVER),A
 	RET
+; KFREE - the free space that SPACE got, in the same way. Returns NZ
+KFREE:	CALL	PRMSG
+	DB	' '+80H
+	XOR	A
+	LD	(NZERO),A
+	LD	HL,(FREEK)
+	LD	A,(FREEK+2)
+	CALL	KBYTE3
+	OR	0FFH
+	RET
+; KBYTES - HL blocks as K, ten places and "K "
 KBYTES:	EX	DE,HL
 	LD	A,(L0975)
 	LD	B,A
+	CP	16			; FFFEH blocks of 16K: that or more
+	JR	NZ,KBYTE1
+	LD	HL,0FFFEH
+	SBC	HL,DE			; (no carry)
+	JR	NZ,KBYTE1
+	CALL	PRMSG
+	DB	'>'+80H
+	JR	KBYTE2
+KBYTE1:	CALL	PRMSG
+	DB	' '+80H
+KBYTE2:	LD	B,A
 	LD	HL,00H
 	XOR	A
 	LD	(NZERO),A
@@ -1110,7 +1176,7 @@ L0610:	ADD	HL,DE
 	JR	NC,L0614
 	INC	A
 L0614:	DJNZ	L0610
-	CALL	DEC6
+KBYTE3:	CALL	DEC7
 	CALL	MSGKRE
 	CALL	PRMSG
 	DB	' '+80H
@@ -1276,10 +1342,7 @@ L0734:	CALL	PRMSG
 	DB	' '+80H
 	DJNZ	L0734
 	RET
-	LD	C,98H			; not called
-	LD	DE,09680H
-	CALL	DIGIT
-	LD	C,0FH
+DEC7:	LD	C,0FH
 	LD	DE,04240H
 	CALL	DIGIT
 	CALL	COMMA
@@ -1478,7 +1541,7 @@ MSGREM:	CALL	PRMSG
 	DB	'REMAININ','G'+80H
 	RET
 MSGRDO:	CALL	PRMSG
-	DB	'    DISK READ ONL','Y'+80H
+	DB	'       DISK READ ONL','Y'+80H
 	RET
 L08BE:	CALL	PRMSG
 	DB	' FIL','E'+80H
@@ -1511,6 +1574,8 @@ L0967:	DB	00H,00H,00H,0FFH
 FLAGS:	DB	00H			; bit 0: K over 999, bit 1: printer
 CURUSR:	DB	00H
 DIRUSR:	DB	00H
+FREEOK:	DB	0			; 1: FREEK is the free space
+FREEK:	DB	0,0,0
 L096E:	DB	00H,00H
 L0970:	DB	00H,00H
 DSKSEC:	DB	00H

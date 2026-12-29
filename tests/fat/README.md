@@ -16,7 +16,7 @@ python3 tests/fat/test_z80.py DIR
 | `build.sh` | assembles both versions with their stand-ins for the rest of TurboDOS (see its head for the variables) |
 | `HARN.A`, `HARN.MAC` | the stand-ins: process descriptor, disk calls, clock |
 | `machines.py` | the two simulated machines, with the same calls for the test |
-| `fatdiff.py` | random operations on six disk layouts. The disks of even seeds are also checked with `fsck.fat`; odd seeds include calls and names that are wrong |
+| `fatdiff.py` | random operations on six disk layouts. A seventh, `max` (2 GB, takes much memory), only if it is named. The disks of even seeds are also checked with `fsck.fat`; odd seeds include calls and names that are wrong |
 | `test_z80.py` | what only the Z80 version does: sessions, a change of disk, a drive that is not ready, bad sectors |
 
 A seed takes seconds. After a change to either version, run seeds 1 to 10, and
