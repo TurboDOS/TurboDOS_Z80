@@ -8,6 +8,10 @@
 ;
 ;  Reconstructed from NETREQ.REL; descriptions are drawn from the TurboDOS 1.4
 ;  Implementor's/Programmer's Guides and from code reading (inferred where noted).
+;
+; 12/29/26  T-function 41 routed by drive, printer or queue: B gets the number
+;           that it has on the other processor, as in the 8086 NETREQ. It kept
+;           the local number, so FATDIR of tdfsd looked for the wrong drive.
 ;======================================================================
 
 	.Z80
@@ -707,8 +711,16 @@ LC0546:	LD	(IX+48),0
 	RET
 LC054D:	LD	A,(IX+48)
 	CALL	LC05B7
-	RET	NC
-	LD	(IX+46),0FFH
+	JR	C,LC0554
+	OR	A
+	RET	Z		; local
+	LD	A,(IX+48)	; the drive, printer or queue has the number
+	AND	0F0H		; C on that processor, as in the 8086 NETREQ
+	OR	C
+	LD	(IX+48),A
+	LD	A,0FFH
+	RET
+LC0554:	LD	(IX+46),0FFH
 	LD	A,1
 	RET
 LC055B:	LD	DE,RTCSEC

@@ -476,6 +476,17 @@ def net(port):
         speed = len(RAND) / 1000 * 60 / (int(b.stat()['ticks']) - at)
         assert 'copied to' in t.run(f'COPY A:DOWN.BIN {x}:UP.BIN ;N')
         assert n.file(s, 'UP.BIN') == RAND, s
+        # directories, on a drive that has another letter on the server
+        t.run(f'MKDIR {x}:SUB')
+        assert [d for d in os.listdir(f'{n.tmp}/{s}') if d.upper() == 'SUB'], s
+        assert 'SUB' in t.run(f'DIR {x}:') and f'{x}:' in t.run(f'CD {x}:SUB')
+        t.run(f'CD {x}:/')
+        for user in ('0', '1'):         # free space: more than T-function 19 can say
+            v = os.statvfs(f'{n.tmp}/{s}')
+            free = v.f_bavail * v.f_frsize // 1024
+            line = t.run(f'DIR {user}{x}:')
+            shown = int(re.search(r'([\d,]+)K REMAINING', line)[1].replace(',', ''))
+            assert free <= 131068 or abs(shown - min(free, 0xFFFFFFFF)) < 1 << 20, (free, line)
     b.flush()
     assert b.ramd()['DOWN.BIN'] == RAND
     end(b)

@@ -19,6 +19,8 @@
 ;           it can, the free space comes from function 2 of FATDIR with D = 1.
 ;           If the system of the drive doesn't have that yet, a FAT disk
 ;           shows ">1,048,544K".
+; 12/29/26  Free space up to 4,294,967,295K, for the drives of tdfsd, and in
+;           the user areas 1 to 31 too.
 	.Z80
 	TITLE	DIR
 	NAME	('DIR')
@@ -473,10 +475,7 @@ PREFI3:	DEC	D
 ; FINDFD - look for the module FATDIR of the drive. FATBAS stays 0 if there is
 ; none, or if the user area or the drive has no directories
 ; ----------------------------------------------------------------------
-FINDFD:	LD	A,(DIRUSR)
-	OR	A
-	RET	NZ
-	CALL	SETUSR
+FINDFD:	CALL	SETUSR
 	LD	HL,FATNAM
 	LD	DE,80H
 	LD	BC,8
@@ -486,15 +485,20 @@ FINDFD:	LD	A,(DIRUSR)
 	OR	A
 	JR	Z,FINDF9
 	LD	(FATBAS),A
-	LD	A,1			; current directory
+	LD	A,(DIRUSR)
+	OR	A
+	JR	Z,FINDF0
+	CALL	SPACE			; no directories in this user area
+	JR	FINDF8
+FINDF0:	LD	A,1			; current directory
 	CALL	FATFN
 	PUSH	AF
 	LD	A,D
 	LD	(HOST),A		; 0FAH = FATMGR, else tdfsd
 	POP	AF
 	OR	A
-	JR	Z,FINDF1
-	XOR	A			; a CP/M drive
+	JR	Z,FINDF1		; else a CP/M drive
+FINDF8:	XOR	A
 	LD	(FATBAS),A
 	JR	FINDF9
 FINDF1:	LD	DE,SAVCWD
@@ -532,17 +536,11 @@ SPACE:	LD	HL,(L0970)
 	RET	Z
 	LD	HL,(80H)
 	LD	DE,(82H)
-	LD	A,D
-	OR	A
-	JR	NZ,SPACE1		; 8 digits or more: go on with ">"
-	LD	A,E
-	CP	98H
-	JR	NC,SPACE1
 	LD	(FREEK),HL
-	LD	(FREEK+2),A
+	LD	(FREEK+2),DE
 	LD	A,1
 	LD	(FREEOK),A
-SPACE1:	RET
+	RET
 FATFN:	LD	HL,FATBAS		; function A of FATDIR
 	ADD	A,(HL)
 	LD	L,A
@@ -997,18 +995,20 @@ HEADER:	CALL	MARGIN
 L0556:	CALL	PRMSG
 	DB	'          ',' '+80H
 L0564:	CALL	PRTIME
-	CALL	PRMSG
+	LD	A,(FREEOK)
+	OR	A
+	JR	Z,L0565
+	CALL	KFREE
+	JR	L0566
+L0565:	CALL	PRMSG
 	DB	'      ',' '+80H
 	LD	HL,(L0970)
 	LD	A,H
 	AND	L
 	INC	A
 	JR	Z,L0584
-	LD	A,(FREEOK)
-	OR	A
-	CALL	NZ,KFREE
-	CALL	Z,KBYTES
-	CALL	MSGREM
+	CALL	KBYTES
+L0566:	CALL	MSGREM
 	JR	L0587
 L0584:	CALL	MSGRDO
 L0587:	CALL	PRMSG
@@ -1144,15 +1144,66 @@ PRDIR1:	CALL	PRMSG
 	LD	A,1			; one place wider than a size
 	LD	(OVER),A
 	RET
-; KFREE - the free space that SPACE got, in the same way. Returns NZ
-KFREE:	CALL	PRMSG
+; KFREE - the free space that SPACE got: 17 places, as the 7 blanks and the 10
+; places of KBYTES, and "K ". The digits go to KBUF from the right
+KFREE:	LD	HL,FREEK		; DIR can need it for another screen
+	LD	DE,KQUOT
+	LD	BC,4
+	LDIR
+	LD	HL,KBUFE
+	LD	BC,1103H		; 17 places, 3 digits to the comma
+KFREE1:	PUSH	HL
+	PUSH	BC
+	CALL	KDIV10
+	POP	BC
+	POP	HL
+	DEC	HL
+	ADD	A,'0'
+	LD	(HL),A
+	DEC	B
+	CALL	KZERO
+	JR	Z,KFREE2
+	DEC	C
+	JR	NZ,KFREE1
+	LD	C,3
+	DEC	HL
+	LD	(HL),','
+	DEC	B
+	JR	KFREE1
+KFREE2:	LD	A,' '
+	CALL	PUTC
+	DJNZ	KFREE2
+	CALL	PUTZ
+	CALL	MSGKRE
+	CALL	PRMSG
 	DB	' '+80H
+	RET
+; KDIV10 - KQUOT / 10, remainder to A
+KDIV10:	LD	HL,KQUOT+3
+	LD	B,4
 	XOR	A
-	LD	(NZERO),A
-	LD	HL,(FREEK)
-	LD	A,(FREEK+2)
-	CALL	KBYTE3
-	OR	0FFH
+KDIV1:	LD	C,8			; a byte, from the highest
+KDIV2:	SLA	(HL)
+	RLA
+	SUB	10
+	JR	NC,KDIV3
+	ADD	A,10
+	JR	KDIV4
+KDIV3:	INC	(HL)
+KDIV4:	DEC	C
+	JR	NZ,KDIV2
+	DEC	HL
+	DJNZ	KDIV1
+	RET
+; KZERO - Z if KQUOT is 0. Keeps BC and HL
+KZERO:	PUSH	HL
+	LD	HL,(KQUOT)
+	LD	A,H
+	OR	L
+	LD	HL,(KQUOT+2)
+	OR	H
+	OR	L
+	POP	HL
 	RET
 ; KBYTES - HL blocks as K, ten places and "K "
 KBYTES:	EX	DE,HL
@@ -1176,7 +1227,7 @@ L0610:	ADD	HL,DE
 	JR	NC,L0614
 	INC	A
 L0614:	DJNZ	L0610
-KBYTE3:	CALL	DEC7
+	CALL	DEC7
 	CALL	MSGKRE
 	CALL	PRMSG
 	DB	' '+80H
@@ -1575,7 +1626,10 @@ FLAGS:	DB	00H			; bit 0: K over 999, bit 1: printer
 CURUSR:	DB	00H
 DIRUSR:	DB	00H
 FREEOK:	DB	0			; 1: FREEK is the free space
-FREEK:	DB	0,0,0
+FREEK:	DB	0,0,0,0			; in K
+KQUOT:	DB	0,0,0,0			; what is left of it to print
+KBUF:	DS	13			; 4,294,967,295
+KBUFE:	DB	0
 L096E:	DB	00H,00H
 L0970:	DB	00H,00H
 DSKSEC:	DB	00H

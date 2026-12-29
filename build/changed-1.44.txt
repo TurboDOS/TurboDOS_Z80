@@ -11,6 +11,7 @@ FANLED  new: the line editor with recall, in the packages in the place of INPLN
 FATMGR  new, optional: FAT12 and FAT16 disks, in no package
 FILMGR  opening $.DIR or $.DSK with CR = 0FFH returns S1 = 0 (Software 2000 patch 1.43-01); its functions call FATMGR first, optional
 LCLUSR  new sign-on line (1.45), and the serial number after it is gone; the console number is in CONNUM, and labels for several sessions
+NETREQ  T-function 41 routed by drive, printer or queue passes the number on the other processor, as on the 8086
 NONFIL  T-function 12 returns 0 for the origin and the unit number
 OSLOAD  the serial number after the copyright line is gone
 TPCSUP  its functions call FATMGR first, optional
