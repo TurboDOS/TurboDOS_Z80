@@ -19,7 +19,7 @@ Each folder of the zip file is also a user area on the card image.
 | Folder | User | Contents |
 |---|---|---|
 | RUN | 0 | The loader TDLOAD.COM, the system TDSGL.SYS, all TurboDOS commands and the editor TE |
-| OS | 3 | The source of every TurboDOS module, the package lists, the source of DATE and DIR, and the .REL files made from them |
+| OS | 3 | The source of every TurboDOS module, the package lists, the source of DATE, DIR, CD, MKDIR and RMDIR, and the .REL files made from them |
 | MINEZ | 4 | The Min-eZ drivers, and the .GEN and .PAR files of TDSGL and TDLOAD |
 | NETWORK | 5 | Network drivers and example systems. You don't need them for the single-user system |
 | EDITOR | 6 | The source and the license of the editor TE |
@@ -62,8 +62,11 @@ If you have no card, send the files of the folder RUN to a CP/M drive with your 
 | C | microSD card, CP/M partition |
 | J, K, L, N | microSD card, RomWBW hd1k slices, if the card has them |
 | M | MRAM, 2 MB |
+| O | microSD card, first FAT12 or FAT16 partition, if the card has one: files of DOS, Windows and Linux. Not FAT32 |
 
 Use the CHANGE command before you take out the card.
+
+Drive O can have directories: CD, MKDIR and RMDIR work with them, and DIR shows them. Write "/" in paths, as in "CD O:/LETTERS".
 
 ## Trying It
 
@@ -114,7 +117,7 @@ For example, to change the prompt from ">" to "}":
 
 Press RESET and start TurboDOS again.
 
-Only DATE and DIR have source. The other commands are the programs of the original release.
+Only DATE, DIR, CD, MKDIR and RMDIR have source. The other commands are the programs of the original release.
 
 ## The Editor TE
 
