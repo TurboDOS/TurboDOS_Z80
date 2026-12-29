@@ -1,0 +1,3883 @@
+;======================================================================
+;  FATMGR - FAT12/FAT16 file system manager (optional)
+;======================================================================
+;  Port of pcsmp/FATMGR.A of TurboDOS86 (8086). FILMGR, TPCSUP and BUFMGR
+;  call it at the start of their file functions. If the drive is a local
+;  one whose sector 0 holds the parameter block of a FAT12 or FAT16 disk,
+;  FATMGR carries out the function; if not, FILMGR goes on as before.
+;
+;  As in Concurrent DOS:
+;    - user 0 owns all FAT files; other users find those with the SYS
+;      attribute only
+;    - names are 8.3 in upper case; read-only -> F1', hidden or system ->
+;      F2', archive -> F3' (of the type: T1', T2', T3')
+;    - a file has its exact length in bytes. The last record is filled up
+;      with ^Z when it is read; writing makes a file longer in records
+;    - date and time of a file as in DOS, left alone while the system
+;      date is not set
+;    - one current directory for each processor and drive (T-function 41,
+;      module "FATDIR  ")
+;
+;  KEEP IN STEP: the routines have the names and the order of FATMGR.A,
+;  and the tables its layout. A change to one goes into the other.
+;  tests/fat/ runs the same operations on both and compares the disks.
+;
+;  What differs from FATMGR.A, on purpose:
+;    - The hooks return A = 0 for "not a FAT drive", else 0FFH: an
+;      undefined external returns 0, so FILMGR works without FATMGR.
+;    - No segments: the FCB and the record are in bank 0 or in common
+;      memory, as for FILMGR. BNKMGR and NETSVC use the same address for
+;      the FCBs of all programs, so a file is never found by the address
+;      of its FCB, but by the handle in it, or by its name.
+;    - Several local sessions (EZSES) have a current directory each.
+;    - Disks can be changed. A drive that is not ready is looked at again
+;      the next time. FATFFB (T-function 26, which CHANGE uses) writes
+;      everything and forgets the disk. When the drive is used again, the
+;      current directories that are not there any more become the root.
+;    - A sector that can't be written makes the function fail, and is
+;      dropped: it must not get to another disk later.
+;    - T-functions 11 and 42 don't get to FILMGR for a FAT drive: it
+;      would treat the disk as a CP/M one (42 would write to it).
+;    - An error while the FAT is read is an error, not an end of file.
+;    - T-function 19 can show 1 GB at most, and shows that for more.
+;    - The disk driver must have 512-byte sectors, and gets its disk
+;      specification table in the packet, as the guide says.
+;    - CLRCWD, FATHLD and FATREL (for the drivers of the PC) are left out.
+;
+;  Needs USRSUP for the directories. Room: see the README.
+;======================================================================
+
+	.Z80
+	TITLE	FATMGR
+	NAME	('FATMGR')
+	EXTRN	DSKAST,EXITA,EXITL,GETDMA,GET78F,JDATE,MINS
+	EXTRN	NMBSES,SECS,SIGNAL,TSTUND,UPRCAS,WAIT
+
+MAXOF	EQU	24		; open file table slots
+MAXND	EQU	16		; current directory slots (processors)
+
+; Drive table entry (for each drive A to P)
+DSTATE	EQU	0		; 0 = not looked at, 1 = FAT, 2 = not FAT
+DIS16	EQU	1		; 1 = FAT16, 0 = FAT12
+DSPC	EQU	2		; sectors per cluster
+DNFATS	EQU	3		; number of FATs
+DUNIT	EQU	4		; unit (from DSKAST)
+DRVENT	EQU	6		; disk driver
+DSECTK	EQU	8		; sectors per track
+DFATST	EQU	10		; first sector of the first FAT
+DFATSZ	EQU	12		; sectors per FAT
+DROOTS	EQU	14		; first sector of the root directory
+DROOTZ	EQU	16		; its sectors
+DDATST	EQU	18		; first sector of cluster 2
+DMAXCL	EQU	20		; highest cluster number
+DROOTN	EQU	22		; entries of the root directory
+DLOFRE	EQU	24		; no cluster below this one is free
+DDST	EQU	26		; disk specification table of the driver
+DRVSZ	EQU	32
+
+; Open file table entry
+OUSED	EQU	0		; not 0 = in use
+ODRV	EQU	1		; drive
+OATTR	EQU	2		; attributes
+ODIRTY	EQU	3		; bit 0: length or first cluster changed,
+				; bit 1: written to
+ODIRCL	EQU	8		; its directory (cluster, 0 = root)
+ODIRIX	EQU	10		; its entry there
+OFSTCL	EQU	12		; first cluster, 0 = empty
+OCURCL	EQU	14		; a cluster of the file,
+OCURIX	EQU	16		;   and which one it is, from 0
+OSIZE	EQU	18		; length in bytes (32 bits)
+OSER	EQU	22		; serial, see CREENT
+OFSZ	EQU	24
+;
+; An opened FCB holds its file as FCB+16 = 71H, FAH, +18 directory, +20
+; entry, +22 serial. The serial tells a file from a later one that has the
+; same directory entry.
+HNDLO	EQU	71H
+HNDHI	EQU	0FAH
+
+; Entry of the current directory table: node, 16 clusters
+CWDSZ	EQU	34
+
+; Disk directory entry
+EATTR	EQU	11
+ESER	EQU	14		; creation time of later systems: serial
+ETIME	EQU	22
+EFSTCL	EQU	26		; first cluster, then the length
+
+; Process descriptor
+PDPID	EQU	45		; process number
+PDCURD	EQU	61		; current drive
+PDDMA	EQU	62		; DMA address
+PDUSER	EQU	64		; user number
+PDSRIX	EQU	79		; search: directory entry (word)
+PDSREX	EQU	81		; search: CP/M entry of that file (word)
+PDFLG	EQU	92		; flags, bit 0 = local user
+PDMSC	EQU	94		; multi-sector count - 1
+PDCTX	EQU	103		; NETSVC: state of the client, +4 = its node
+
+	DSEG
+
+FATSEM:	DW	1		; one user of FATMGR at a time
+	DW	FATSEM+2
+	DW	FATSEM+2
+MODNAM:	DB	'FATDIR  '	; T-function 41 module name
+MONLEN:	DB	31,28,31,30,31,30,31,31,30,31,30,31	; for STAMP
+CDRV:	DB	0FFH		; drive of the sector in SECBUF, FFH = none
+CDIRTY:	DB	0		; not 0 = SECBUF must be written
+DRVTAB:	REPT	16*DRVSZ/16	; zeros
+	DW	0,0,0,0,0,0,0,0
+	ENDM
+OFTAB:	REPT	MAXOF*OFSZ/16
+	DW	0,0,0,0,0,0,0,0
+	ENDM
+CWDTAB:	REPT	MAXND*CWDSZ/16
+	DW	0,0,0,0,0,0,0,0
+	ENDM
+OFRR:	DB	0		; last slot that was taken away
+SFONE:	DB	0		; SETFAT: 1 = write the first FAT only
+
+CLBALO:	DS	2		; number of the sector in SECBUF
+CLBAHI:	DS	2
+PDR:	DS	26		; disk driver packet
+SECBUF:	DS	512
+
+; Working variables (FATSEM protects them)
+WDRV:	DS	1		; drive 0-15
+WFCBO:	DS	2		; FCB
+WCWD:	DS	2		; directory for this function, 0 = root
+WDIRCL:	DS	2		; entry found: directory
+WDIRIX:	DS	2		;   number of the entry
+WATTR:	DS	1		;   attributes
+WFSTCL:	DS	2		;   first cluster (these three as on disk)
+WSIZLO:	DS	2		;   length
+WSIZHI:	DS	2
+WSER:	DS	2		;   serial
+WNAM:	DS	11		; name to look for
+WNAM2:	DS	11		; new name
+WOFF:	DS	2		; byte offset of the entry in SECBUF
+WLBLO:	DS	2
+WLBHI:	DS	2
+WCL:	DS	2		; SEEKCL: cluster
+WSUB:	DS	1		;   sector in it
+WIDX:	DS	2		;   number of the cluster in the file
+WEXT:	DS	1		;   not 0 = make the file longer
+WRECL:	DS	2		; record number
+WRECH:	DS	2
+WRES:	DS	1
+WSAV:	DS	2
+WCNT:	DS	2
+WZRO:	DS	1		; read: nothing there yet, give zeros
+GFCLS:	DS	2		; GETFAT: cluster
+GFOFS:	DS	2		;   offset of its entry in the sector
+SFCLS:	DS	2		; SETFAT: cluster
+SFVAL:	DS	2		;   value, shifted to its place
+SFKEEP:	DS	2		;   bits that belong to a neighbour
+SFBAS:	DS	2		;   first sector of this FAT
+SFOFS:	DS	2
+SFLBA:	DS	2
+SFNFC:	DS	1		;   FATs left
+SFLO:	DS	2		; first and last FAT sector written since
+SFHI:	DS	2		;   BEGBAT
+EBDIF:	DS	2		; ENDBAT
+EBSEC:	DS	2
+DRSEC:	DS	1		; DIRAT: sector in the cluster
+STYEAR:	DS	1		; STAMP
+WPATH:	DS	64		; path (GETCWD), entry (rename)
+WPATHE:
+
+	CSEG
+
+;------------------------------------------------------------
+;  T-function 41, module "FATDIR  ". In: L = function, E = drive 0-15,
+;  D = argument of function 6, BC = 128-byte record.
+;    0 CHDIR   path in the record. A = 0, or FFH = error
+;    1 GETCWD  path to the record. D = FAH: a FAT drive, where all
+;	       files belong to user 0
+;    2 test, 3 MKDIR, 4 RMDIR, 5 search, 6 attributes, 7 rename or move
+;  See the Programmer's Guide of TurboDOS 86, chapter 5.
+;------------------------------------------------------------
+USRIN@::
+	LD	A,8
+	LD	HL,MODNAM
+	RET
+
+USRFC@::
+	PUSH	IY
+	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	LD	A,L
+	CP	8
+	JR	NC,US.BAD
+	CALL	LOCKF
+	LD	A,E
+	AND	0FH
+	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	CALL	PRBDRV
+	POP	BC
+	POP	DE
+	POP	HL
+	JR	NZ,US.ERR
+	LD	A,D		; argument of function 6
+	LD	H,0
+	ADD	HL,HL
+	LD	DE,USTAB
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	EX	DE,HL
+	CALL	JPHL		; A = argument, BC = record
+	CALL	FLSRES
+	CALL	UNLKF
+	POP	BC
+	POP	DE
+	POP	HL
+	POP	IY
+	PUSH	AF
+	LD	A,L
+	DEC	A
+	JR	NZ,US.X
+	LD	D,0FAH		; GETCWD: no user areas here
+US.X:	POP	AF
+	RET
+US.ERR:	CALL	UNLKF
+US.BAD:	POP	BC
+	POP	DE
+	POP	HL
+	POP	IY
+	LD	A,0FFH
+	RET
+
+USTAB:	DW	DOCHDR,DOGTWD,DONUL,DOMKD,DORMD,DOFIND,DOATTR,DOMVRN
+
+DONUL:	XOR	A
+	RET
+
+JPHL:	JP	(HL)
+
+;------------------------------------------------------------
+;  Hooks of FILMGR. All return A = 0 if this is not a FAT drive, and else
+;  A = 0FFH, with the result in the process descriptor.
+;------------------------------------------------------------
+FATOPN::
+	LD	HL,DOOPNC
+	JR	HOOKL
+FATMAK::
+	LD	HL,DOMAK
+	JR	HOOKL
+FATCLS::
+	LD	HL,DOCLS
+	JR	HOOKL
+FATDEL::
+	LD	HL,DODEL
+	JR	HOOKL
+FATREN::
+	LD	HL,DOREN
+	JR	HOOKL
+FATSFA::
+	LD	HL,DOSFA
+	JR	HOOKL
+FATCFS::
+	LD	HL,DOCFS
+HOOKL:	PUSH	IY		; C-function: result in L
+	PUSH	HL
+	CALL	CHKFCB
+HK.L:	POP	HL
+	JR	NZ,HK.NF
+	CALL	JPHL
+	CALL	FLSRES
+	CALL	EXITL
+HK.OK:	CALL	UNLKF
+	POP	IY
+	LD	A,0FFH
+	RET
+HK.NF:	POP	IY
+	XOR	A
+	RET
+
+FATSFF::
+	PUSH	IY
+	LD	HL,DOSFF
+	PUSH	HL
+	CALL	CHKFCB
+	JR	HK.L
+
+DOSFF:	LD	HL,(WFCBO)
+	LD	(IX+77),L	; FCB, for Search for Next (SET78F)
+	LD	(IX+78),H
+	XOR	A
+	LD	(IX+PDSRIX),A
+	LD	(IX+PDSRIX+1),A
+	CALL	ZEREX
+	JP	DOSRCH
+
+FATSNF::
+	PUSH	IY
+	LD	HL,DOSNF
+	PUSH	HL
+	CALL	LOCKF
+	CALL	GET78F
+	CALL	CHKFBX
+	JR	HK.L
+
+DOSNF:	LD	HL,(WFCBO)
+	LD	(IX+49),L
+	LD	(IX+50),H
+	JP	DOSRCH
+
+FATRSF::
+	XOR	A
+	JR	FATMUL
+FATWSF::
+	LD	A,1
+	JR	FATMUL
+FATRRF::
+	LD	A,2
+	JR	FATMUL
+FATWRF::
+	LD	A,3
+FATMUL:	LD	HL,DOMUL
+	PUSH	IY
+	PUSH	HL
+	PUSH	AF
+	CALL	CHKFCB
+	POP	BC
+	JR	NZ,HK.L		; not ours: WRES may belong to another process
+	LD	A,B
+	LD	(WRES),A
+	CP	A
+	JR	HK.L
+
+;  Records of a multi-sector count. Keeps the DMA address, and the random
+;  record number of the FCB.
+DOMUL:	CALL	GETDMA
+	PUSH	HL
+	LD	A,33
+	CALL	FCB
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	PUSH	BC
+	INC	HL
+	LD	C,(HL)
+	PUSH	BC
+	LD	B,(IX+PDMSC)
+	INC	B
+MU.LP:	PUSH	BC
+	LD	A,(WRES)
+	PUSH	AF
+	CALL	DORW
+	POP	BC
+	LD	C,A
+	LD	A,B
+	LD	(WRES),A
+	LD	A,C
+	POP	BC
+	OR	A
+	JR	NZ,MU.DN
+	CALL	GETDMA
+	LD	DE,128
+	ADD	HL,DE
+	CALL	PUTDMA
+	LD	A,(WRES)
+	AND	2
+	JR	Z,MU.NX
+	LD	A,33
+	CALL	FCB
+	INC	(HL)
+	JR	NZ,MU.NX
+	INC	HL
+	INC	(HL)
+	JR	NZ,MU.NX
+	INC	HL
+	INC	(HL)
+MU.NX:	XOR	A
+	DJNZ	MU.LP
+MU.DN:	POP	BC
+	POP	DE
+	LD	B,A
+	LD	A,(WRES)
+	AND	2
+	JR	Z,MU.X
+	LD	A,33
+	CALL	FCB
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	LD	(HL),C
+MU.X:	POP	HL
+	LD	A,B
+PUTDMA:	LD	(IX+PDDMA),L
+	LD	(IX+PDDMA+1),H
+	RET
+
+;  T-function 19
+FATRAV::
+	PUSH	IY
+	CALL	LOCKE
+	JR	NZ,RA.NF
+	CALL	DORAV
+	JP	HK.OK
+
+;  T-function 11: look at the disk again. There is no allocation map.
+FATRDM::
+	PUSH	IY
+	CALL	LOCKE
+	JR	NZ,RA.NF
+	CALL	FLUSHAL
+	LD	A,(WDRV)
+	CALL	FREDRV
+	JP	HK.OK
+
+;  T-function 42: only for CP/M directories
+FATRDD::
+	PUSH	IY
+	CALL	LOCKE
+	JR	NZ,RA.NF
+	LD	A,0FFH
+	CALL	EXITA
+	JP	HK.OK
+
+RA.NF:	CALL	UNLKF
+	JP	HK.NF
+
+;  LOCKE - LOCKF, and look at the drive in register E of the caller
+LOCKE:	CALL	LOCKF
+	LD	A,(IX+49)
+	AND	0FH
+	JP	PRBDRV
+
+;  Hook of BUFMGR, T-function 26 (flush or free buffers): write everything
+;  to the disk, and forget what is known about it. BUFMGR goes on.
+FATFFB::
+	PUSH	IY
+	CALL	LOCKF
+	CALL	FLUSHAL
+	CALL	CFLUSH
+	LD	B,16
+	LD	A,(IX+49)
+	INC	A		; FFH = all drives?
+	JR	Z,FF.LP
+	DEC	A
+	AND	0FH
+	LD	B,1
+	JR	FF.ONE
+FF.LP:	LD	A,B
+	DEC	A
+FF.ONE:	PUSH	BC
+	CALL	FREDRV
+	POP	BC
+	DJNZ	FF.LP
+	CALL	UNLKF
+	POP	IY
+	RET
+
+;  FREDRV - forget the open files (their FCBs find them again, REOPENF)
+;  and the disk in drive A
+FREDRV:	LD	C,A
+	LD	IY,OFTAB
+	LD	DE,OFSZ
+	LD	B,MAXOF
+FE.LP:	LD	A,(IY+ODRV)
+	CP	C
+	JR	NZ,FE.NX
+	LD	(IY+OUSED),0
+FE.NX:	ADD	IY,DE
+	DJNZ	FE.LP
+	LD	A,C
+	JP	INVDRV
+
+;------------------------------------------------------------
+;  Hooks of TPCSUP, T-functions 44 to 49. Result in A.
+;------------------------------------------------------------
+FATTOF::
+	LD	HL,DOTOF
+	JR	HOOKA
+FATTMF::
+	LD	HL,DOMAK
+	JR	HOOKA
+FATTLR::
+FATTFR::
+	LD	HL,DONUL	; locks: nothing to do
+	JR	HOOKA
+FATSFL::
+	LD	HL,DOSFL
+	JR	HOOKA
+FATRFL::
+	LD	HL,DORFL
+HOOKA:	PUSH	IY
+	PUSH	HL
+	CALL	CHKFCB
+	POP	HL
+	JP	NZ,HK.NF
+	CALL	JPHL
+	CALL	FLSRES
+	CALL	EXITA
+	JP	HK.OK
+
+;  Open. L = FFH: length to bytes 32-35 of the FCB
+DOTOF:	CALL	DOOPN
+	OR	A
+	RET	NZ
+	LD	A,(IX+51)
+	INC	A
+	LD	A,0
+	RET	NZ
+	LD	A,32
+	CALL	FCB
+	EX	DE,HL
+	LD	HL,WSIZLO
+	LD	BC,4
+	LDIR
+	XOR	A
+	RET
+
+;  Set the length
+DOSFL:	CALL	FINDOF
+	CALL	C,REOPENF
+	JR	C,SL.ERR
+	CALL	SLOTSZ
+	EX	DE,HL
+	CALL	GETDMA
+	LD	BC,4
+	LDIR
+	LD	(IY+ODIRTY),1
+	LD	A,(IY+OSIZE)
+	OR	(IY+OSIZE+1)
+	OR	(IY+OSIZE+2)
+	OR	(IY+OSIZE+3)
+	JR	NZ,SL.OK
+	LD	L,(IY+OFSTCL)	; 0: give the clusters back
+	LD	H,(IY+OFSTCL+1)
+	LD	A,H
+	OR	L
+	RET	Z
+	CALL	FREECH
+	XOR	A
+	LD	(IY+OFSTCL),A
+	LD	(IY+OFSTCL+1),A
+	LD	(IY+OCURCL),A
+	LD	(IY+OCURCL+1),A
+	LD	(IY+OCURIX),A
+	LD	(IY+OCURIX+1),A
+SL.OK:	XOR	A
+	RET
+SL.ERR:	LD	A,0FFH
+	RET
+
+;  Return the length
+DORFL:	CALL	FINDOF
+	CALL	C,REOPENF
+	JR	C,SL.ERR
+	CALL	GETDMA
+	EX	DE,HL
+	CALL	SLOTSZ
+	LD	BC,4
+	LDIR
+	XOR	A
+	RET
+
+;  SLOTSZ - HL = address of the length in slot IY
+SLOTSZ:	PUSH	IY
+	POP	HL
+	LD	BC,OSIZE
+	ADD	HL,BC
+	RET
+
+;------------------------------------------------------------
+;  Semaphore and drive check
+;------------------------------------------------------------
+LOCKF:	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	LD	HL,FATSEM
+	CALL	WAIT
+	POP	BC
+	POP	DE
+	POP	HL
+	RET
+
+;  UNLKF - write SECBUF and let others in. Keeps A.
+UNLKF:	PUSH	AF
+	CALL	CFLUSH
+	LD	HL,FATSEM
+	CALL	SIGNAL
+	POP	AF
+	RET
+
+;  FLSRES - write SECBUF. A = result of the function: FFH if that failed
+FLSRES:	PUSH	AF
+	CALL	CFLUSH
+	JR	C,FL.ERR
+	POP	AF
+	RET
+FL.ERR:	POP	AF
+	LD	A,0FFH
+	RET
+
+;  CHKFCB, CHKFBX (FCB at HL) - lock, look at the drive of the
+;  FCB. Z = FAT, and FATSEM stays ours; NZ = not, and it is free again.
+CHKFCB:	CALL	LOCKF
+	LD	L,(IX+49)
+	LD	H,(IX+50)
+CHKFBX:	LD	(WFCBO),HL
+	LD	A,(HL)
+	AND	7FH
+	JR	Z,CH.CUR
+	CP	3FH		; '?', search for all entries: current drive
+	JR	NZ,CH.DRV
+CH.CUR:	LD	A,(IX+PDCURD)
+	INC	A
+CH.DRV:	DEC	A
+	AND	0FH
+	CALL	PRBDRV
+	RET	Z
+	CALL	UNLKF
+	OR	A		; NZ
+	RET
+
+;  INVDRV - forget the disk in drive A
+INVDRV:	LD	HL,CDRV
+	CP	(HL)
+	JR	NZ,IN.S
+	LD	(HL),0FFH
+	INC	HL
+	LD	(HL),0		; CDIRTY
+IN.S:	CALL	DRVPTR
+	LD	(IY+DSTATE),0
+	RET
+
+;  GETDRV - IY = drive table entry of WDRV; DRVPTR - of drive A.
+;  Keep HL, DE and BC.
+GETDRV:	LD	A,(WDRV)
+DRVPTR:	PUSH	DE
+	ADD	A,A
+	ADD	A,A
+	ADD	A,A
+	ADD	A,A
+	LD	E,A
+	LD	D,0
+	LD	IY,DRVTAB
+	ADD	IY,DE
+	ADD	IY,DE
+	POP	DE
+	RET
+
+;  PRBDRV - drive A: Z if it is a local FAT12 or FAT16 disk, with WDRV and
+;  WCWD set. NZ, A = 1 if not. IY changes.
+PRBDRV:	LD	(WDRV),A
+	CALL	DRVPTR
+	LD	A,(IY+DSTATE)
+	DEC	A
+	JP	Z,PB.YES
+	DEC	A
+	JR	Z,PB.NO
+	LD	A,(WDRV)
+	LD	E,A
+	LD	D,0
+	LD	HL,DSKAST
+	ADD	HL,DE
+	ADD	HL,DE
+	ADD	HL,DE
+	LD	A,(HL)
+	OR	A		; none, or on the network
+	JP	M,PB.NOT
+	LD	(IY+DUNIT),A
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	(IY+DRVENT),E
+	LD	(IY+DRVENT+1),D
+	CALL	TSTUND
+	JR	Z,PB.NOT
+	LD	A,3		; ready?
+	CALL	DSKCAL
+	JR	Z,PB.NO		; no: ask again next time
+	LD	A,2		; disk specification table
+	CALL	DSKCAL
+	JR	Z,PB.NO
+	LD	HL,(PDR+12)
+	LD	(IY+DDST),L
+	LD	(IY+DDST+1),H
+	LD	DE,4
+	ADD	HL,DE
+	LD	A,(HL)
+	AND	7
+	CP	2		; 512-byte sectors?
+	JR	NZ,PB.NOT
+	INC	HL
+	LD	A,(HL)
+	LD	(IY+DSECTK),A
+	INC	HL
+	LD	H,(HL)
+	LD	(IY+DSECTK+1),H
+	OR	H
+	JR	Z,PB.NOT
+	LD	HL,0
+	LD	D,H
+	LD	E,L
+	CALL	GETSEC		; sector 0
+	JR	C,PB.NO
+	CALL	PRSBPB
+	JR	C,PB.NOT
+	LD	(IY+DSTATE),1
+	CALL	CHKCWD
+	JR	PB.YES
+PB.NOT:	LD	(IY+DSTATE),2
+PB.NO:	LD	A,1
+	OR	A
+	RET
+PB.YES:	CALL	GETCWD
+	LD	(WCWD),HL
+	XOR	A
+	RET
+
+;  PRSBPB - parameter block in SECBUF to the drive table entry IY.
+;  C = not FAT12 or FAT16.
+PRSBPB:	LD	HL,(SECBUF+11)	; bytes per sector
+	LD	DE,512
+	OR	A
+	SBC	HL,DE
+	JR	NZ,BP.NOT
+	LD	A,(SECBUF+13)	; sectors per cluster: a power of 2
+	LD	(IY+DSPC),A
+	LD	B,A
+	OR	A
+	JR	Z,BP.NOT
+	DEC	A
+	AND	B
+	JR	NZ,BP.NOT
+	LD	HL,(SECBUF+14)	; reserved sectors
+	LD	(IY+DFATST),L
+	LD	(IY+DFATST+1),H
+	LD	A,H
+	OR	L
+	JR	Z,BP.NOT
+	LD	HL,(SECBUF+17)	; entries of the root directory
+	LD	(IY+DROOTN),L
+	LD	(IY+DROOTN+1),H
+	LD	A,H
+	OR	L
+	JR	Z,BP.NOT
+	LD	A,L
+	AND	15
+	JR	NZ,BP.NOT
+	CALL	SHR4
+	LD	(IY+DROOTZ),L
+	LD	(IY+DROOTZ+1),H
+	LD	HL,(SECBUF+22)	; sectors per FAT
+	LD	(IY+DFATSZ),L
+	LD	(IY+DFATSZ+1),H
+	LD	A,H
+	OR	L
+	JR	Z,BP.NOT
+	LD	A,(SECBUF+16)	; FATs
+	LD	(IY+DNFATS),A
+	OR	A
+	JR	NZ,BP.1
+BP.NOT:	SCF
+	RET
+BP.1:	CALL	MULA
+	LD	A,E
+	OR	A
+	JR	NZ,BP.NOT
+	LD	E,(IY+DFATST)
+	LD	D,(IY+DFATST+1)
+	ADD	HL,DE
+	RET	C
+	LD	(IY+DROOTS),L
+	LD	(IY+DROOTS+1),H
+	LD	E,(IY+DROOTZ)
+	LD	D,(IY+DROOTZ+1)
+	ADD	HL,DE
+	RET	C
+	LD	(IY+DDATST),L
+	LD	(IY+DDATST+1),H
+	LD	B,H
+	LD	C,L
+	LD	HL,(SECBUF+19)	; sectors: 16 bits, or 0 and then 32
+	LD	DE,0
+	LD	A,H
+	OR	L
+	JR	NZ,BP.2
+	LD	HL,(SECBUF+32)
+	LD	DE,(SECBUF+34)
+	OR	A
+BP.2:	SBC	HL,BC
+	JR	NC,BP.3
+	LD	A,D
+	OR	E
+	DEC	DE
+	JR	Z,BP.NOT
+BP.3:	LD	A,(IY+DSPC)	; clusters = data sectors / DSPC
+BP.DIV:	SRL	A
+	JR	C,BP.4
+	SRL	D
+	RR	E
+	RR	H
+	RR	L
+	JR	BP.DIV
+BP.4:	LD	A,D
+	OR	E
+	JR	NZ,BP.NOT	; FAT32
+	LD	DE,2
+	CALL	CPHLDE
+	RET	C
+	LD	DE,65525
+	CALL	CPHLDE
+	CCF
+	RET	C
+	INC	HL
+	LD	(IY+DMAXCL),L
+	LD	(IY+DMAXCL+1),H
+	LD	(IY+DLOFRE),2
+	LD	(IY+DLOFRE+1),0
+	LD	(IY+DIS16),0
+	LD	DE,4086
+	CALL	CPHLDE
+	CCF
+	RET	NC
+	LD	(IY+DIS16),1
+	OR	A
+	RET
+
+;  CHKCWD - the disk may be another one now: current directories on it that
+;  are not there become the root
+CHKCWD:	PUSH	IY
+	LD	A,(WDRV)
+	ADD	A,A
+	ADD	A,2
+	LD	E,A
+	LD	D,0
+	LD	HL,CWDTAB
+	ADD	HL,DE
+	LD	B,MAXND
+CC.LP:	PUSH	BC
+	PUSH	HL
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+	OR	H
+	JR	Z,CC.NX
+	PUSH	HL
+	LD	(WCWD),HL
+	LD	E,(IY+DMAXCL)
+	LD	D,(IY+DMAXCL+1)
+	DEC	HL
+	CALL	CPHLDE
+	CCF
+	LD	BC,0		; entry 0 of a directory is "."
+	CALL	NC,DIRAT
+	POP	DE
+	JR	C,CC.BAD
+	LD	HL,SECBUF
+	LD	A,(HL)
+	CP	'.'
+	JR	NZ,CC.BAD
+	LD	A,(SECBUF+EATTR)
+	AND	10H
+	JR	Z,CC.BAD
+	LD	HL,(SECBUF+EFSTCL)	; which has its own cluster
+	OR	A
+	SBC	HL,DE
+	JR	Z,CC.NX
+CC.BAD:	POP	HL
+	PUSH	HL
+	XOR	A
+	LD	(HL),A
+	INC	HL
+	LD	(HL),A
+CC.NX:	POP	HL
+	LD	DE,CWDSZ
+	ADD	HL,DE
+	POP	BC
+	DJNZ	CC.LP
+	POP	IY
+	RET
+
+;  DSKCAL - call the driver of drive table entry IY, function A. Returns A,
+;  and Z if it is 0.
+DSKCAL:	LD	(PDR),A
+	LD	A,(IY+DUNIT)
+	LD	(PDR+1),A
+	LD	L,(IY+DRVENT)
+	LD	H,(IY+DRVENT+1)
+	PUSH	IX
+	PUSH	IY
+	LD	IX,PDR
+	CALL	JPHL
+	POP	IY
+	POP	IX
+	OR	A
+	RET
+
+;------------------------------------------------------------
+;  Arithmetic
+;------------------------------------------------------------
+;  CPHLDE - compare HL with DE: Z if equal, C if HL is less
+CPHLDE:	OR	A
+	SBC	HL,DE
+	ADD	HL,DE
+	RET
+
+;  SHR4 - HL / 16
+SHR4:	LD	B,4
+SH.LP:	SRL	H
+	RR	L
+	DJNZ	SH.LP
+	RET
+
+;  MULA - DE:HL = HL * A. BC changes.
+MULA:	EX	DE,HL
+	LD	HL,0
+	LD	BC,800H
+ML.LP:	ADD	HL,HL
+	RL	C
+	ADD	A,A
+	JR	NC,ML.NX
+	ADD	HL,DE
+	JR	NC,ML.NX
+	INC	C
+ML.NX:	DJNZ	ML.LP
+	LD	E,C
+	LD	D,0
+	RET
+
+;  DIV32 - HL = DE:HL / BC, DE = remainder. DE must be less than BC.
+DIV32:	LD	A,16
+DV.LP:	ADD	HL,HL
+	EX	DE,HL
+	ADC	HL,HL
+	JR	C,DV.SUB
+	SBC	HL,BC
+	JR	NC,DV.1
+	ADD	HL,BC
+	JR	DV.NX
+DV.SUB:	OR	A
+	SBC	HL,BC
+DV.1:	INC	E
+DV.NX:	EX	DE,HL
+	DEC	A
+	JR	NZ,DV.LP
+	RET
+
+;  ADDA32 - DE:HL + A
+ADDA32:	ADD	A,L
+	LD	L,A
+	RET	NC
+	INC	H
+	RET	NZ
+	INC	DE
+	RET
+
+;  FCB - HL = address of byte A of the caller's FCB. Keeps DE and BC.
+FCB:	LD	HL,(WFCBO)
+FC.ADD:	ADD	A,L
+	LD	L,A
+	RET	NC
+	INC	H
+	RET
+
+;  ENT - HL = address of byte A of the directory entry. Keeps DE and BC.
+ENT:	PUSH	DE
+	LD	HL,(WOFF)
+	LD	DE,SECBUF
+	ADD	HL,DE
+	POP	DE
+	JR	FC.ADD
+
+;  DIRTY - SECBUF has changed. Keeps the registers but A.
+DIRTY:	LD	A,1
+	LD	(CDIRTY),A
+	RET
+
+;------------------------------------------------------------
+;  Sector cache: GETSEC gets sector DE:HL of WDRV into SECBUF, CFLUSH writes
+;  SECBUF back. C = error. Both change all registers but IX and IY.
+;------------------------------------------------------------
+GETSEC:	LD	BC,(CLBALO)
+	LD	A,L
+	CP	C
+	JR	NZ,GS.MIS
+	LD	A,H
+	CP	B
+	JR	NZ,GS.MIS
+	LD	BC,(CLBAHI)
+	LD	A,E
+	CP	C
+	JR	NZ,GS.MIS
+	LD	A,D
+	CP	B
+	JR	NZ,GS.MIS
+	LD	A,(CDRV)
+	LD	B,A
+	LD	A,(WDRV)
+	CP	B
+	RET	Z
+GS.MIS:	PUSH	HL
+	PUSH	DE
+	CALL	CFLUSH
+	POP	DE
+	POP	HL
+	RET	C
+	LD	(CLBALO),HL
+	LD	(CLBAHI),DE
+	LD	A,(WDRV)
+	LD	(CDRV),A
+	XOR	A
+	CALL	SECIO
+	RET	NC
+	LD	A,0FFH
+	LD	(CDRV),A
+	RET
+
+CFLUSH:	LD	A,(CDIRTY)
+	OR	A
+	RET	Z
+	XOR	A
+	LD	(CDIRTY),A
+	LD	A,(CDRV)
+	CP	0FFH
+	RET	Z
+	LD	B,A
+	LD	A,(WDRV)
+	PUSH	AF
+	LD	A,B
+	LD	(WDRV),A
+	LD	A,1
+	CALL	SECIO
+	POP	BC
+	LD	A,B
+	LD	(WDRV),A
+	RET	NC
+	LD	A,0FFH		; what SECBUF holds is not on the disk
+	LD	(CDRV),A
+	RET
+
+;  SECIO - A = 0 read, 1 write: sector CLBAHI:CLBALO of WDRV. C = error.
+SECIO:	PUSH	IY
+	PUSH	AF
+	CALL	GETDRV
+	LD	L,(IY+DDST)	; the driver may want it in the packet
+	LD	H,(IY+DDST+1)
+	LD	DE,PDR+14
+	LD	BC,11
+	LDIR
+	LD	DE,(CLBAHI)
+	LD	HL,(CLBALO)
+	LD	C,(IY+DSECTK)
+	LD	B,(IY+DSECTK+1)
+	CALL	DIV32
+	LD	(PDR+2),HL	; track
+	LD	(PDR+4),DE	; sector
+	LD	HL,1
+	LD	(PDR+6),HL
+	LD	HL,512
+	LD	(PDR+8),HL
+	LD	HL,SECBUF
+	LD	(PDR+10),HL
+	POP	AF
+	CALL	DSKCAL
+	POP	IY
+	RET	Z
+	SCF
+	RET
+
+;------------------------------------------------------------
+;  FAT12 and FAT16
+;------------------------------------------------------------
+;  CLUS2L - DE:HL = first sector of cluster HL. BC changes.
+CLUS2L:	PUSH	IY
+	CALL	GETDRV
+	DEC	HL
+	DEC	HL
+	LD	A,(IY+DSPC)
+	CALL	MULA
+	LD	C,(IY+DDATST)
+	LD	B,(IY+DDATST+1)
+	POP	IY
+	ADD	HL,BC
+	RET	NC
+	INC	DE
+	OR	A
+	RET
+
+;  ISEOC - C if HL is not an end-of-chain mark. Keeps the registers but A.
+ISEOC:	LD	A,H
+	CP	0FFH
+	RET	C
+	LD	A,L
+	CP	0F8H
+	RET
+
+;  CHKCL - C if HL is not the number of a next cluster
+CHKCL:	LD	A,H
+	OR	A
+	JR	NZ,CK.1
+	LD	A,L
+	CP	2
+	RET	C
+CK.1:	CALL	ISEOC
+	CCF
+	RET
+
+;  FATOFS - HL = sector in the FAT, DE = byte in it, of cluster HL
+FATOFS:	LD	A,(IY+DIS16)
+	OR	A
+	JR	Z,FO.12
+	LD	E,L
+	LD	L,H
+	LD	H,0
+	LD	D,H
+	SLA	E
+	RL	D
+	RET
+FO.12:	LD	E,L		; cluster + cluster / 2
+	LD	D,H
+	SRL	D
+	RR	E
+	ADD	HL,DE
+	LD	E,L
+	LD	A,H
+	AND	1
+	LD	D,A
+	LD	L,H
+	SRL	L
+	LD	H,0
+	RET
+
+;  GETFAT - HL = FAT entry of cluster HL; an end mark becomes FFFFH. C =
+;  error, and also FFFFH. Keeps BC and DE.
+GETFAT:	PUSH	IY
+	PUSH	BC
+	PUSH	DE
+	CALL	GETDRV
+	LD	(GFCLS),HL
+	CALL	FATOFS
+	LD	(GFOFS),DE
+	LD	C,(IY+DFATST)
+	LD	B,(IY+DFATST+1)
+	ADD	HL,BC
+	PUSH	HL
+	LD	DE,0
+	CALL	GETSEC
+	POP	DE		; sector
+	JR	C,GF.ERR
+	LD	BC,(GFOFS)
+	LD	HL,SECBUF
+	ADD	HL,BC
+	INC	BC
+	BIT	1,B		; does the entry end in the next sector?
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	JR	Z,GF.1
+	EX	DE,HL
+	INC	HL
+	LD	DE,0
+	PUSH	BC
+	CALL	GETSEC
+	POP	BC
+	JR	C,GF.ERR
+	LD	A,(SECBUF)
+	LD	B,A
+GF.1:	LD	A,(IY+DIS16)
+	OR	A
+	JR	NZ,GF.16
+	LD	A,(GFCLS)
+	RRA
+	JR	NC,GF.EV
+	LD	A,4
+GF.SH:	SRL	B
+	RR	C
+	DEC	A
+	JR	NZ,GF.SH
+GF.EV:	LD	A,B
+	AND	0FH
+	LD	B,A
+	CP	0FH
+	JR	NZ,GF.OK
+	JR	GF.LOW
+GF.16:	LD	A,B
+	INC	A
+	JR	NZ,GF.OK
+GF.LOW:	LD	A,C
+	CP	0F8H
+	JR	C,GF.OK
+	LD	BC,0FFFFH
+GF.OK:	LD	H,B
+	LD	L,C
+	OR	A
+GF.X:	POP	DE
+	POP	BC
+	POP	IY
+	RET
+GF.ERR:	LD	HL,0FFFFH
+	JR	GF.X
+
+;  SETFAT - set the FAT entry of cluster HL to DE, in all FATs (after
+;  BEGBAT in the first one only). C = error. Keeps HL, DE, BC.
+SETFAT:	PUSH	IY
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	(SFCLS),HL
+	CALL	GETDRV
+	LD	A,(SFONE)
+	OR	A
+	JR	NZ,SF.1
+	LD	A,(IY+DNFATS)
+SF.1:	LD	(SFNFC),A
+	LD	A,D		; free? keep DLOFRE true
+	OR	E
+	JR	NZ,SF.2
+	PUSH	DE
+	LD	E,(IY+DLOFRE)
+	LD	D,(IY+DLOFRE+1)
+	CALL	CPHLDE
+	POP	DE
+	JR	NC,SF.2
+	LD	(IY+DLOFRE),L
+	LD	(IY+DLOFRE+1),H
+SF.2:	LD	BC,0		; bits to keep
+	LD	A,(IY+DIS16)
+	OR	A
+	JR	NZ,SF.3
+	LD	A,D
+	AND	0FH
+	LD	D,A
+	LD	B,0F0H
+	BIT	0,L
+	JR	Z,SF.3
+	EX	DE,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	EX	DE,HL
+	LD	BC,0FH
+SF.3:	LD	(SFVAL),DE
+	LD	(SFKEEP),BC
+	LD	L,(IY+DFATST)
+	LD	H,(IY+DFATST+1)
+	LD	(SFBAS),HL
+SF.LP:	LD	HL,(SFCLS)
+	CALL	FATOFS
+	LD	(SFOFS),DE
+	LD	DE,(SFLO)
+	CALL	CPHLDE
+	JR	NC,SF.4
+	LD	(SFLO),HL
+SF.4:	EX	DE,HL
+	LD	HL,(SFHI)
+	CALL	CPHLDE
+	EX	DE,HL
+	JR	NC,SF.5
+	LD	(SFHI),HL
+SF.5:	LD	DE,(SFBAS)
+	ADD	HL,DE
+	LD	(SFLBA),HL
+	LD	DE,0
+	CALL	GETSEC
+	JR	C,SF.X
+	LD	HL,(SFOFS)
+	LD	DE,SECBUF
+	ADD	HL,DE
+	LD	DE,(SFVAL)
+	LD	BC,(SFKEEP)
+	LD	A,(HL)
+	AND	C
+	OR	E
+	LD	(HL),A
+	CALL	DIRTY
+	INC	HL
+	EX	DE,HL
+	LD	HL,(SFOFS)
+	INC	HL
+	BIT	1,H		; the rest in the next sector?
+	EX	DE,HL
+	JR	Z,SF.6
+	LD	HL,(SFLBA)
+	INC	HL
+	LD	DE,0
+	CALL	GETSEC
+	JR	C,SF.X
+	LD	HL,SECBUF
+SF.6:	LD	A,(SFKEEP+1)
+	AND	(HL)
+	LD	B,A
+	LD	A,(SFVAL+1)
+	OR	B
+	LD	(HL),A
+	CALL	DIRTY
+	LD	HL,(SFBAS)	; next FAT
+	LD	E,(IY+DFATSZ)
+	LD	D,(IY+DFATSZ+1)
+	ADD	HL,DE
+	LD	(SFBAS),HL
+	LD	HL,SFNFC
+	DEC	(HL)
+	JP	NZ,SF.LP
+	OR	A
+SF.X:	POP	HL
+	POP	DE
+	POP	BC
+	POP	IY
+	RET
+
+;  CLLIM - Z or NC if cluster HL is within the disk. Keeps the registers.
+CLLIM:	PUSH	DE
+	LD	E,(IY+DMAXCL)
+	LD	D,(IY+DMAXCL+1)
+	EX	DE,HL
+	CALL	CPHLDE
+	EX	DE,HL
+	POP	DE
+	RET
+
+;  ALLOCL - HL = a free cluster, marked as the end of a chain; 0 = disk full.
+;  Keeps BC and DE.
+ALLOCL:	PUSH	IY
+	PUSH	BC
+	PUSH	DE
+	CALL	GETDRV
+	LD	L,(IY+DLOFRE)
+	LD	H,(IY+DLOFRE+1)
+AL.LP:	CALL	CLLIM
+	JR	C,AL.FUL
+	PUSH	HL
+	CALL	GETFAT
+	LD	A,H
+	OR	L
+	POP	HL
+	JR	Z,AL.GOT
+	INC	HL
+	JR	AL.LP
+AL.GOT:	LD	DE,0FFFFH
+	CALL	SETFAT
+	JR	C,AL.FUL
+	INC	HL
+	LD	(IY+DLOFRE),L
+	LD	(IY+DLOFRE+1),H
+	DEC	HL
+	JR	AL.X
+AL.FUL:	LD	HL,0
+AL.X:	POP	DE
+	POP	BC
+	POP	IY
+	RET
+
+;  CNTFRE - C if the disk has fewer than BC free clusters. Keeps all but A.
+CNTFRE:	PUSH	IY
+	PUSH	HL
+	PUSH	BC
+	CALL	GETDRV
+	LD	L,(IY+DLOFRE)
+	LD	H,(IY+DLOFRE+1)
+CN.LP:	LD	A,B
+	OR	C
+	JR	Z,CN.X		; enough, NC
+	CALL	CLLIM
+	JR	C,CN.X
+	PUSH	HL
+	CALL	GETFAT
+	LD	A,H
+	OR	L
+	POP	HL
+	JR	NZ,CN.NX
+	DEC	BC
+CN.NX:	INC	HL
+	JR	CN.LP
+CN.X:	POP	BC
+	POP	HL
+	POP	IY
+	RET
+
+;  EXTCH - add BC clusters after HL, the last of its chain. HL = the new last
+;  one. C = error; if the disk has not enough room, nothing is allocated.
+EXTCH:	CALL	CNTFRE
+	RET	C
+	CALL	BEGBAT
+	PUSH	DE
+EX.LP:	PUSH	HL
+	CALL	ALLOCL
+	POP	DE		; the one before
+	LD	A,H
+	OR	L
+	JR	Z,EX.ERR
+	EX	DE,HL
+	CALL	SETFAT
+	JR	C,EX.ERR
+	EX	DE,HL
+	DEC	BC
+	LD	A,B
+	OR	C
+	JR	NZ,EX.LP
+	POP	DE
+	JP	ENDBAT
+EX.ERR:	POP	DE
+	CALL	ENDBAT
+	SCF
+	RET
+
+;  BEGBAT, ENDBAT - around many SETFATs. On FAT16 they then write the first
+;  FAT only, and ENDBAT copies the changed sectors to the others. With one
+;  sector in memory, changing FAT after FAT costs disk I/O for each cluster.
+;  Both keep all registers but A; C after ENDBAT = error.
+BEGBAT:	PUSH	IY
+	PUSH	HL
+	CALL	GETDRV
+	LD	A,(IY+DIS16)
+	LD	(SFONE),A
+	LD	HL,0FFFFH
+	LD	(SFLO),HL
+	INC	HL
+	LD	(SFHI),HL
+	POP	HL
+	POP	IY
+	RET
+
+ENDBAT:	LD	A,(SFONE)
+	OR	A
+	RET	Z
+	XOR	A
+	LD	(SFONE),A
+	PUSH	IY
+	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	CALL	GETDRV
+	LD	L,(IY+DFATSZ)
+	LD	H,(IY+DFATSZ+1)
+	LD	(EBDIF),HL	; from the first FAT to this one
+	LD	B,(IY+DNFATS)
+	JR	EB.NXF
+EB.FAT:	PUSH	BC
+	LD	HL,(SFLO)
+EB.SEC:	LD	(EBSEC),HL
+	EX	DE,HL
+	LD	HL,(SFHI)
+	CALL	CPHLDE
+	JR	C,EB.FDN
+	LD	L,(IY+DFATST)
+	LD	H,(IY+DFATST+1)
+	ADD	HL,DE
+	LD	DE,0
+	CALL	GETSEC
+	CALL	NC,CFLUSH
+	JR	C,EB.ERR
+	LD	HL,(CLBALO)	; the sector in memory is now the copy
+	LD	DE,(EBDIF)
+	ADD	HL,DE
+	LD	(CLBALO),HL
+	CALL	DIRTY
+	LD	HL,(EBSEC)
+	INC	HL
+	JR	EB.SEC
+EB.FDN:	LD	HL,(EBDIF)
+	LD	E,(IY+DFATSZ)
+	LD	D,(IY+DFATSZ+1)
+	ADD	HL,DE
+	LD	(EBDIF),HL
+	POP	BC
+EB.NXF:	DJNZ	EB.FAT
+	OR	A
+EB.X:	POP	BC
+	POP	DE
+	POP	HL
+	POP	IY
+	RET
+EB.ERR:	POP	BC
+	SCF
+	JR	EB.X
+
+;  FREECH - free the chain that starts at cluster HL
+FREECH:	CALL	CHKCL
+	RET	C
+	CALL	BEGBAT
+FR.LP:	PUSH	HL
+	CALL	GETFAT
+	EX	(SP),HL
+	LD	DE,0
+	CALL	SETFAT
+	POP	HL
+	CALL	CHKCL
+	JR	NC,FR.LP
+	JP	ENDBAT
+
+;  ZEROCL - fill cluster HL with zeros. C = error.
+ZEROCL:	PUSH	IY
+	CALL	GETDRV
+	PUSH	IY
+	CALL	CLUS2L
+	POP	IY
+	LD	B,(IY+DSPC)
+	POP	IY
+ZC.LP:	PUSH	BC
+	LD	(WLBLO),HL
+	LD	(WLBHI),DE
+	CALL	GETSEC
+	POP	BC
+	RET	C
+	PUSH	BC
+	LD	HL,SECBUF
+	LD	DE,SECBUF+1
+	LD	BC,511
+	LD	(HL),0
+	LDIR
+	POP	BC
+	CALL	DIRTY
+	LD	HL,(WLBLO)
+	LD	DE,(WLBHI)
+	CALL	ADDA32		; next sector (A = 1)
+	DJNZ	ZC.LP
+	OR	A
+	RET
+
+;------------------------------------------------------------
+;  Current directory of each processor and drive
+;------------------------------------------------------------
+;  GETNOD - DE = who is asking: the node of a client on the network, or FFFFH
+;  = this processor. With several sessions, FFxxH for each one.
+GETNOD:	LD	L,(IX+PDCTX)
+	LD	H,(IX+PDCTX+1)
+	LD	A,H
+	OR	L
+	JR	Z,GN.LOC
+	LD	DE,4
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	RET
+GN.LOC:	LD	DE,0FFFFH
+	LD	A,(NMBSES)	; not there (0) without sessions
+	CP	2
+	RET	C
+	BIT	0,(IX+PDFLG)
+	RET	Z
+	LD	E,(IX+PDPID)
+	RET
+
+;  FNDNOD - HL = entry of node DE. C = none.
+FNDNOD:	LD	HL,CWDTAB
+	LD	B,MAXND
+FN.LP:	LD	A,(HL)
+	INC	HL
+	CP	E
+	JR	NZ,FN.NX
+	LD	A,(HL)
+	CP	D
+	DEC	HL
+	RET	Z
+	INC	HL
+FN.NX:	PUSH	DE
+	LD	DE,CWDSZ-1
+	ADD	HL,DE
+	POP	DE
+	DJNZ	FN.LP
+	SCF
+	RET
+
+;  GETCWD - HL = current directory
+GETCWD:	CALL	GETNOD
+	CALL	FNDNOD
+	JR	C,GC.ROT
+	CALL	CWDADR
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+	RET
+GC.ROT:	LD	HL,0
+	RET
+CWDADR:	LD	A,(WDRV)
+	ADD	A,A
+	ADD	A,2
+	JP	FC.ADD
+
+;  SETCWD - the current directory is now WCWD
+SETCWD:	CALL	GETNOD
+	CALL	FNDNOD
+	JR	NC,SC.SET
+	PUSH	DE
+	LD	DE,0
+	CALL	FNDNOD		; a free entry
+	POP	DE
+	JR	NC,SC.NEW
+	LD	HL,CWDTAB+CWDSZ	; none: take the second
+SC.NEW:	PUSH	HL
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	LD	B,CWDSZ-2
+SC.CLR:	INC	HL
+	LD	(HL),0
+	DJNZ	SC.CLR
+	POP	HL
+SC.SET:	CALL	CWDADR
+	LD	DE,(WCWD)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	RET
+
+;------------------------------------------------------------
+;  DIRAT - get the sector with entry BC of directory WCWD; WOFF = offset of
+;  the entry in SECBUF. C = past the end, or error. Keeps BC.
+;------------------------------------------------------------
+DIRAT:	PUSH	IY
+	PUSH	BC
+	CALL	DR.1
+	POP	BC
+	POP	IY
+	RET
+DR.1:	CALL	GETDRV
+	LD	A,C
+	AND	15
+	LD	L,A
+	LD	H,0
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	ADD	HL,HL
+	LD	(WOFF),HL
+	LD	H,B
+	LD	L,C
+	LD	DE,(WCWD)
+	LD	A,D
+	OR	E
+	JR	NZ,DR.SUB
+	LD	E,(IY+DROOTN)
+	LD	D,(IY+DROOTN+1)
+	CALL	CPHLDE
+	CCF
+	RET	C
+	CALL	SHR4
+	LD	E,(IY+DROOTS)
+	LD	D,(IY+DROOTS+1)
+	ADD	HL,DE
+	LD	DE,0
+	JP	GETSEC
+DR.SUB:	CALL	SHR4		; sector in the directory
+	LD	A,(IY+DSPC)
+	LD	B,A
+	DEC	A
+	AND	L
+	LD	(DRSEC),A
+DR.DIV:	SRL	B
+	JR	C,DR.2
+	SRL	H
+	RR	L
+	JR	DR.DIV
+DR.2:	EX	DE,HL		; DE = number of the cluster, HL = the first
+DR.WLK:	LD	A,D
+	OR	E
+	JR	Z,DR.3
+	CALL	GETFAT
+	RET	C
+	CALL	CHKCL
+	RET	C
+	DEC	DE
+	JR	DR.WLK
+DR.3:	CALL	CLUS2L
+	LD	A,(DRSEC)
+	CALL	ADDA32
+	JP	GETSEC
+
+;------------------------------------------------------------
+;  Names
+;------------------------------------------------------------
+;  CPYNAM - name in the FCB to WNAM, without attributes, in upper case
+CPYNAM:	LD	A,1
+	LD	DE,WNAM
+CPYNM2:	CALL	FCB		; byte A of the FCB, to DE
+	LD	B,11
+CP.LP:	LD	A,(HL)
+	AND	7FH
+	CALL	UPRCAS
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	CP.LP
+	RET
+
+;  ISWILD - Z if there is a '?' in WNAM
+ISWILD:	LD	HL,WNAM
+	LD	BC,11
+	LD	A,3FH		; '?'
+	CPIR
+	RET
+
+;  MATCHN - Z if the directory entry has the name WNAM ('?' = any character).
+;  Keeps BC.
+MATCHN:	PUSH	BC
+	XOR	A
+	CALL	ENT
+	LD	DE,WNAM
+	LD	B,11
+MA.LP:	LD	A,(DE)
+	CP	3FH		; '?'
+	JR	Z,MA.OK
+	CP	(HL)
+	JR	NZ,MA.X
+MA.OK:	INC	HL
+	INC	DE
+	DJNZ	MA.LP
+	XOR	A
+MA.X:	POP	BC
+	RET
+
+;  FNDANY - FINDNM from the start, directories too; FNDFIL - files only
+FNDANY:	LD	A,1
+	JR	FNDZER
+FNDFIL:	XOR	A
+FNDZER:	LD	BC,0
+;  FINDNM - find WNAM in WCWD from entry BC on. A = 0: files only. C = not
+;  found. Else BC = WDIRIX = its number, and WDIRCL, WFSTCL, WSIZLO, WSIZHI,
+;  WATTR, WSER, WOFF are set. Labels of the disk don't count.
+FINDNM:	LD	(WRES),A
+FI.LP:	CALL	DIRAT
+	RET	C
+	XOR	A
+	CALL	ENT
+	LD	A,(HL)
+	OR	A		; never used: the end
+	SCF
+	RET	Z
+	CP	0E5H		; deleted
+	JR	Z,FI.NX
+	LD	A,EATTR
+	CALL	ENT
+	LD	A,(HL)
+	BIT	3,A		; label of the disk, or a long name
+	JR	NZ,FI.NX
+	AND	10H
+	JR	Z,FI.CK
+	LD	A,(WRES)
+	OR	A
+	JR	Z,FI.NX
+FI.CK:	CALL	MATCHN
+	JR	Z,FI.GOT
+FI.NX:	INC	BC
+	JR	FI.LP
+FI.GOT:	LD	HL,(WCWD)
+	LD	(WDIRCL),HL
+	LD	(WDIRIX),BC
+;  GETENT - what the directory entry says, to WATTR and the rest. NC.
+GETENT:	PUSH	BC
+	LD	A,EATTR
+	CALL	ENT
+	LD	A,(HL)
+	LD	(WATTR),A
+	LD	A,EFSTCL
+	CALL	ENT
+	LD	DE,WFSTCL
+	LD	BC,6
+	LDIR
+	LD	A,ESER
+	CALL	ENT
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	LD	(WSER),BC
+	POP	BC
+	OR	A
+	RET
+
+;------------------------------------------------------------
+;  DOSRCH - search first and next. A FAT file has one entry. If the FCB asks
+;  for every extent (EX or the drive byte = '?', as DIR does), it is
+;  returned as several CP/M entries, so that their disk maps add up to its
+;  size; else as its last one only.
+;  PDSRIX = entry of the FAT directory, PDSREX = next CP/M entry of it.
+;------------------------------------------------------------
+DOSRCH:	LD	HL,(WFCBO)
+	LD	A,(HL)
+	AND	7FH
+	CP	3FH		; '?'
+	JR	Z,DS.1
+	LD	A,(IX+PDUSER)
+	OR	A
+	JR	NZ,DS.NON
+DS.1:	CALL	CPYNAM
+	LD	C,(IX+PDSRIX)
+	LD	B,(IX+PDSRIX+1)
+DS.LP:	CALL	DIRAT
+	JR	C,DS.NON
+	XOR	A
+	CALL	ENT
+	LD	A,(HL)
+	OR	A
+	JR	Z,DS.NON
+	CP	0E5H
+	JR	Z,DS.NX
+	LD	A,EATTR
+	CALL	ENT
+	BIT	3,(HL)
+	JR	NZ,DS.NX
+	CALL	MATCHN
+	JR	Z,DS.FND
+DS.NX:	INC	BC
+	JR	DS.LP
+DS.NON:	LD	A,0FFH
+	RET
+
+DS.PST:	CALL	NXTIX		; the file has become shorter
+	JR	DOSRCH
+
+DS.FND:	LD	L,(IX+PDSRIX)	; still the file we were in?
+	LD	H,(IX+PDSRIX+1)
+	OR	A
+	SBC	HL,BC
+	CALL	NZ,ZEREX	; no: start this one at its top
+	LD	(IX+PDSRIX),C
+	LD	(IX+PDSRIX+1),B
+	CALL	GETENT
+	CALL	GETDMA		; user 0, name and type
+	LD	(HL),0
+	INC	HL
+	EX	DE,HL
+	XOR	A
+	CALL	ENT
+	LD	BC,11
+	LDIR
+	EX	DE,HL		; attributes
+	DEC	HL
+	LD	A,(WATTR)
+	BIT	5,A		; archive
+	JR	Z,DS.A2
+	SET	7,(HL)
+DS.A2:	DEC	HL
+	AND	6		; hidden or system
+	JR	Z,DS.A3
+	SET	7,(HL)
+DS.A3:	DEC	HL
+	LD	A,(WATTR)
+	RRA			; read-only
+	JR	NC,DS.SIZ
+	SET	7,(HL)
+DS.SIZ:	LD	HL,(WSIZLO)
+	LD	DE,(WSIZHI)
+	CALL	BYT2RC
+	LD	(WRECL),HL
+	LD	(WRECH),DE
+	; Block size and count as DORAV gives them
+	PUSH	IY
+	CALL	GETDRV
+	LD	L,(IY+DMAXCL)
+	LD	H,(IY+DMAXCL+1)
+	DEC	HL
+	CALL	SCALE
+	POP	IY
+	LD	B,4		; 16 bytes in a disk map,
+	LD	A,H
+	OR	A
+	JR	Z,DS.K1
+	DEC	B		;   or 8 words
+DS.K1:	LD	(WCNT),BC	; C = log2(records per block)
+	LD	A,12
+	CALL	FCB
+	LD	A,(HL)
+	CP	3FH		; '?'
+	JR	Z,DS.ALL
+	LD	HL,(WFCBO)
+	LD	A,(HL)
+	AND	7FH
+	CP	3FH		; '?'
+	JR	Z,DS.ALL
+	LD	HL,(WRECL)	; the last CP/M entry
+	LD	DE,(WRECH)
+	LD	BC,2048		; the most that a map can hold
+	LD	A,D
+	OR	E
+	JR	NZ,DS.LST
+	LD	A,H
+	CP	8
+	JR	NC,DS.LST
+	LD	B,H
+	LD	C,L
+	JR	DS.LST
+DS.ALL:	LD	A,B
+	ADD	A,C		; log2(records per CP/M entry)
+	LD	B,A
+	LD	C,A
+	LD	HL,1
+DS.P1:	ADD	HL,HL
+	DJNZ	DS.P1
+	LD	(WSAV),HL
+	LD	L,(IX+PDSREX)
+	LD	H,(IX+PDSREX+1)
+	LD	DE,0
+	LD	B,C
+DS.P2:	ADD	HL,HL
+	RL	E
+	RL	D
+	DJNZ	DS.P2
+	LD	(WLBLO),HL	; records in the CP/M entries before
+	LD	(WLBHI),DE
+	EX	DE,HL
+	LD	HL,(WRECL)
+	OR	A
+	SBC	HL,DE
+	LD	B,H
+	LD	C,L		; BC = records left
+	LD	HL,(WRECH)
+	LD	DE,(WLBHI)
+	SBC	HL,DE
+	JP	C,DS.PST
+	JR	NZ,DS.MOR
+	LD	HL,(WSAV)
+	SBC	HL,BC
+	JR	C,DS.MOR
+	LD	A,B
+	OR	C
+	JR	NZ,DS.END
+	LD	HL,(WLBLO)
+	LD	DE,(WLBHI)
+	LD	A,H
+	OR	L
+	OR	D
+	OR	E
+	JP	NZ,DS.PST
+DS.END:	LD	HL,(WRECL)
+	LD	DE,(WRECH)
+DS.LST:	LD	(WSAV),BC	; records in this CP/M entry
+	CALL	NXTIX
+	JR	DS.OUT
+DS.MOR:	LD	HL,(WLBLO)
+	LD	DE,(WSAV)
+	ADD	HL,DE
+	LD	DE,(WLBHI)
+	JR	NC,DS.M1
+	INC	DE
+DS.M1:	INC	(IX+PDSREX)
+	JR	NZ,DS.OUT
+	INC	(IX+PDSREX+1)
+DS.OUT:	CALL	REC2EX		; C = EX, B = S2, A = RC
+	PUSH	AF
+	CALL	GETDMA
+	LD	DE,12
+	ADD	HL,DE
+	LD	(HL),C
+	INC	HL
+	LD	(HL),0
+	INC	HL
+	LD	(HL),B
+	INC	HL
+	POP	AF
+	LD	(HL),A
+	INC	HL
+	PUSH	HL
+	LD	B,16
+DS.ZR:	LD	(HL),0
+	INC	HL
+	DJNZ	DS.ZR
+	; Disk map: what is in it doesn't matter, but DIR counts the entries
+	LD	BC,(WCNT)
+	PUSH	BC
+	LD	B,C
+	LD	HL,1
+DS.P3:	ADD	HL,HL
+	DJNZ	DS.P3
+	DEC	HL
+	LD	DE,(WSAV)
+	ADD	HL,DE
+	LD	B,C
+DS.P4:	SRL	H
+	RR	L
+	DJNZ	DS.P4
+	POP	BC		; HL = blocks in this CP/M entry
+	LD	A,H
+	OR	A
+	LD	A,L
+	POP	HL
+	JR	Z,DS.B1
+	LD	A,16
+DS.B1:	OR	A
+	JR	Z,DS.X
+	LD	C,16
+	BIT	0,B		; 3 = words
+	JR	Z,DS.B2
+	LD	C,8
+DS.B2:	CP	C
+	JR	C,DS.B3
+	LD	A,C
+DS.B3:	LD	C,A
+DS.B4:	LD	(HL),1
+	INC	HL
+	BIT	0,B
+	JR	Z,DS.B5
+	INC	HL
+DS.B5:	DEC	C
+	JR	NZ,DS.B4
+DS.X:	XOR	A
+	RET
+
+;  NXTIX - the search goes on with the next entry of the FAT directory
+NXTIX:	INC	(IX+PDSRIX)
+	JR	NZ,ZEREX
+	INC	(IX+PDSRIX+1)
+ZEREX:	LD	(IX+PDSREX),0
+	LD	(IX+PDSREX+1),0
+	RET
+
+;  REC2EX - record count DE:HL -> C = EX, B = S2, A = RC
+REC2EX:	LD	A,H
+	OR	L
+	OR	D
+	OR	E
+	LD	B,A
+	LD	C,A
+	RET	Z
+	LD	A,H
+	OR	L
+	JR	NZ,RE.1
+	DEC	DE
+RE.1:	DEC	HL
+	LD	A,D
+	OR	A
+	JR	NZ,RE.MAX
+	LD	A,E
+	CP	10H		; an FCB can hold 100000H records
+	JR	C,RE.2
+RE.MAX:	LD	HL,0FFFFH
+	LD	E,0FH
+RE.2:	CALL	SPLREC
+	INC	A
+	RET
+
+;  SPLREC - record number DE:HL -> C = EX, B = S2, A = CR
+SPLREC:	LD	A,H
+	AND	0F0H
+	OR	E
+	RLCA
+	RLCA
+	RLCA
+	RLCA
+	LD	B,A
+	LD	A,L
+	RLA
+	LD	A,H
+	RLA
+	AND	1FH
+	LD	C,A
+	LD	A,L
+	AND	7FH
+	RET
+
+;  BYT2RC - DE:HL bytes -> DE:HL records, rounded up. BC changes.
+BYT2RC:	LD	BC,127
+	ADD	HL,BC
+	JR	NC,BY.1
+	INC	DE
+BY.1:	ADD	HL,HL		; * 2 / 256
+	EX	DE,HL
+	ADC	HL,HL
+	EX	DE,HL
+	LD	L,H
+	LD	H,E
+	LD	E,D
+	LD	D,0
+	RL	D
+	RET
+
+;  RC2BYT - DE:HL records -> DE:HL bytes
+RC2BYT:	LD	D,E
+	LD	E,H
+	LD	H,L
+	LD	L,0
+	SRL	D
+	RR	E
+	RR	H
+	RR	L
+	RET
+
+;------------------------------------------------------------
+;  Open, make, close, delete, rename, set attributes, compute file size
+;------------------------------------------------------------
+;  DOOPNC - C-function 15: DOOPN, but from a directory of A:, programs (.COM,
+;  and .CMD for a client with an 8086) are found in the root, too
+DOOPNC:	CALL	DOOPN
+	OR	A
+	RET	Z
+	LD	HL,(WCWD)	; drive A, and not the root?
+	LD	A,H
+	OR	L
+	JR	Z,OC.NF
+	LD	A,(WDRV)
+	OR	A
+	JR	NZ,OC.NF
+	LD	A,(WNAM+8)
+	CP	'C'
+	JR	NZ,OC.NF
+	LD	DE,(WNAM+9)
+	LD	HL,'M'*256+'O'
+	CALL	CPHLDE
+	JR	Z,OC.RT
+	LD	HL,'D'*256+'M'
+	CALL	CPHLDE
+	JR	NZ,OC.NF
+OC.RT:	LD	HL,(WCWD)
+	PUSH	HL
+	LD	HL,0
+	LD	(WCWD),HL
+	CALL	DOOPN
+	POP	HL
+	LD	(WCWD),HL
+	RET
+OC.NF:	LD	A,0FFH
+	RET
+
+DOOPN:	CALL	CPYNAM
+	CALL	ISWILD
+	JR	Z,OC.NF
+	CALL	FLUSHAL		; ALLOCF takes the length from the disk
+	CALL	FNDFIL
+	JR	C,OC.NF
+	LD	A,(IX+PDUSER)
+	OR	A
+	JR	Z,OP.1
+	LD	A,(WATTR)
+	AND	4		; system files are for all users
+	JR	Z,OC.NF
+OP.1:	CALL	ALLOCF
+	CALL	PUTHND
+	LD	HL,(WSIZLO)
+	LD	DE,(WSIZHI)
+	CALL	BYT2RC
+	LD	A,D
+	OR	E
+	OR	H
+	JR	NZ,OP.128
+	LD	A,L
+	CP	128
+	JR	C,OP.RC
+OP.128:	LD	L,128
+OP.RC:	LD	C,L
+	LD	A,15
+	CALL	FCB
+	LD	(HL),C		; RC
+	XOR	A
+	RET
+
+;  PUTHND - handle of the file to the FCB; EX, S1, S2, RC = 0
+PUTHND:	LD	A,12
+	CALL	FCB
+	LD	B,4
+PH.CLR:	LD	(HL),0
+	INC	HL
+	DJNZ	PH.CLR
+	LD	(HL),HNDLO
+	INC	HL
+	LD	(HL),HNDHI
+	INC	HL
+	EX	DE,HL
+	LD	HL,WDIRCL	; and WDIRIX
+	LD	BC,4
+	LDIR
+	LD	HL,WSER
+	LDI
+	LDI
+	RET
+
+DOMAK:	CALL	PRENAM
+	JR	C,OC.NF
+	CALL	FNDANY
+	JR	NC,OC.NF	; exists
+	CALL	CREENT
+	JR	C,OC.NF
+	LD	HL,0
+	LD	(WFSTCL),HL
+	LD	(WSIZLO),HL
+	LD	(WSIZHI),HL
+	LD	A,20H
+	LD	(WATTR),A
+	CALL	ALLOCF
+	CALL	PUTHND
+	XOR	A
+	RET
+
+;  PRENAM - name of the FCB to WNAM. C if it has a '?', or if the user is
+;  not 0.
+PRENAM:	LD	A,(IX+PDUSER)
+	OR	A
+	JR	NZ,PN.BAD
+	CALL	CPYNAM
+	CALL	ISWILD
+	JR	Z,PN.BAD
+	OR	A
+	RET
+PN.BAD:	SCF
+	RET
+
+;  CREENT - make an entry with the name WNAM and length 0 in WCWD. Sets
+;  WDIRCL, WDIRIX, WSER. C = no room.
+CREENT:	LD	BC,0
+CR.LP:	CALL	DIRAT
+	JR	C,CR.EXT
+	XOR	A
+	CALL	ENT
+	LD	A,(HL)
+	OR	A
+	JR	Z,CR.PUT
+	CP	0E5H
+	JR	Z,CR.PUT
+	INC	BC
+	JR	CR.LP
+CR.EXT:	LD	HL,(WCWD)	; the root can't grow
+	LD	A,H
+	OR	L
+	SCF
+	RET	Z
+	PUSH	BC
+	CALL	ALLOCL
+	LD	A,H
+	OR	L
+	JR	Z,CR.FUL
+	PUSH	HL
+	CALL	ZEROCL
+	POP	DE		; new cluster
+	JR	C,CR.FUL
+	LD	HL,(WCWD)	; link it to the end of the chain
+CR.WLK:	PUSH	HL
+	CALL	GETFAT
+	JR	C,CR.ERR
+	CALL	ISEOC
+	JR	NC,CR.LNK
+	POP	BC
+	JR	CR.WLK
+CR.LNK:	POP	HL
+	CALL	SETFAT
+	POP	BC
+	RET	C
+	CALL	DIRAT
+	RET	C
+CR.PUT:	LD	(WDIRIX),BC
+	LD	A,ESER
+	CALL	ENT
+	LD	E,(HL)		; a deleted entry keeps its serial: go one up,
+	INC	HL		; so that handles of the old file fail
+	LD	D,(HL)		; (the creation date stays 0 = none)
+	INC	DE
+	LD	(WSER),DE
+	XOR	A
+	CALL	ENT
+	EX	DE,HL
+	LD	HL,WNAM
+	LD	BC,11
+	LDIR
+	EX	DE,HL
+	LD	(HL),20H	; archive
+	LD	B,20
+CR.CLR:	INC	HL
+	LD	(HL),0
+	DJNZ	CR.CLR
+	LD	A,ESER
+	CALL	ENT
+	LD	DE,(WSER)
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	CALL	STAMP
+	CALL	DIRTY
+	LD	HL,(WCWD)
+	LD	(WDIRCL),HL
+	OR	A
+	RET
+CR.ERR:	POP	BC
+CR.FUL:	POP	BC
+	SCF
+	RET
+
+DOCLS:	CALL	FINDOF
+	JR	C,CL.ALL
+	CALL	FLUSHOF
+	LD	(IY+OUSED),0
+	XOR	A
+	RET
+CL.ALL:	CALL	HNDCHK
+	CALL	NZ,FLUSHAL	; no handle: it may be any file
+	XOR	A
+	RET
+
+DODEL:	LD	A,(IX+PDUSER)
+	OR	A
+	JP	NZ,OC.NF
+	CALL	CPYNAM
+	CALL	FLUSHAL		; FREECH needs the first cluster on disk
+	XOR	A
+	LD	(WCNT),A	; nothing deleted yet
+	LD	BC,0
+DE.LP:	XOR	A
+	CALL	FINDNM
+	JR	C,DE.DN
+	LD	A,(WATTR)
+	RRA			; read-only?
+	JR	C,DE.NX
+	XOR	A
+	CALL	ENT
+	LD	(HL),0E5H
+	CALL	DIRTY
+	LD	(WCNT),A
+	CALL	FORGOF
+	LD	HL,(WFSTCL)
+	CALL	FREECH
+DE.NX:	LD	BC,(WDIRIX)
+	INC	BC
+	JR	DE.LP
+DE.DN:	LD	A,(WCNT)
+	DEC	A		; 1 -> 0, 0 -> FFH
+	RET
+
+DOREN:	LD	A,17		; new name to WNAM2
+	LD	DE,WNAM
+	CALL	CPYNM2
+	LD	HL,WNAM
+	LD	DE,WNAM2
+	LD	BC,11
+	LDIR
+	CALL	ISWILD
+	JP	Z,OC.NF
+	CALL	FNDANY
+	JP	NC,OC.NF	; exists
+	CALL	PRENAM
+	CALL	NC,FNDFIL
+	JP	C,OC.NF
+	LD	A,(WATTR)
+	RRA			; read-only?
+	JP	C,OC.NF
+	XOR	A
+	CALL	ENT
+	EX	DE,HL
+	LD	HL,WNAM2
+	LD	BC,11
+	LDIR
+DO.DTY:	CALL	DIRTY
+	XOR	A
+	RET
+
+DOSFA:	CALL	PRENAM
+	JP	C,OC.NF
+	CALL	FNDFIL
+	JP	C,OC.NF
+	LD	A,9
+	CALL	FCB
+	XOR	A
+	BIT	7,(HL)		; F1' -> read-only
+	JR	Z,SA.2
+	INC	A
+SA.2:	INC	HL
+	BIT	7,(HL)		; F2' -> hidden and system
+	JR	Z,SA.3
+	OR	6
+SA.3:	INC	HL
+	BIT	7,(HL)		; F3' -> archive
+	JR	Z,SA.4
+	OR	20H
+SA.4:	LD	B,A
+	LD	A,EATTR
+	CALL	ENT
+	LD	(HL),B
+	JR	DO.DTY
+
+DOCFS:	CALL	PRENAM
+	JP	C,OC.NF
+	CALL	FNDFIL
+	JP	C,OC.NF
+	LD	HL,(WSIZLO)
+	LD	DE,(WSIZHI)
+	CALL	BYT2RC
+	LD	B,H
+	LD	C,L
+	LD	A,33
+	CALL	FCB
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	INC	HL
+	LD	(HL),E
+	XOR	A
+	RET
+
+;------------------------------------------------------------
+;  Open file table: IY = slot. All routines above keep it.
+;------------------------------------------------------------
+;  FNDSLT - slot of the file with entry DE of directory HL on WDRV. C = none.
+FNDSLT:	LD	IY,OFTAB
+	LD	B,MAXOF
+FS.LP:	LD	A,(IY+OUSED)
+	OR	A
+	JR	Z,FS.NX
+	LD	A,(WDRV)
+	CP	(IY+ODRV)
+	JR	NZ,FS.NX
+	LD	A,L
+	CP	(IY+ODIRCL)
+	JR	NZ,FS.NX
+	LD	A,H
+	CP	(IY+ODIRCL+1)
+	JR	NZ,FS.NX
+	LD	A,E
+	CP	(IY+ODIRIX)
+	JR	NZ,FS.NX
+	LD	A,D
+	CP	(IY+ODIRIX+1)
+	RET	Z
+FS.NX:	CALL	NXTSLT
+	DJNZ	FS.LP
+	SCF
+	RET
+NXTSLT:	PUSH	DE
+	LD	DE,OFSZ
+	ADD	IY,DE
+	POP	DE
+	RET
+
+;  ALLOCF - slot for the file that FINDNM or CREENT has found
+ALLOCF:	LD	HL,(WDIRCL)
+	LD	DE,(WDIRIX)
+	CALL	FNDSLT
+	JR	NC,AF.SET
+	LD	IY,OFTAB
+	LD	B,MAXOF
+AF.LP:	LD	A,(IY+OUSED)
+	OR	A
+	JR	Z,AF.SET
+	CALL	NXTSLT
+	DJNZ	AF.LP
+	LD	A,(OFRR)	; none free: take them away in turn
+	INC	A
+	CP	MAXOF
+	JR	C,AF.RR
+	XOR	A
+AF.RR:	LD	(OFRR),A
+	LD	IY,OFTAB
+	OR	A
+	JR	Z,AF.OLD
+	LD	B,A
+AF.L2:	CALL	NXTSLT
+	DJNZ	AF.L2
+AF.OLD:	CALL	FLUSHOF
+AF.SET:	LD	(IY+OUSED),1
+	LD	A,(WDRV)
+	LD	(IY+ODRV),A
+	LD	A,(WATTR)
+	LD	(IY+OATTR),A
+	LD	(IY+ODIRTY),0
+	PUSH	IY
+	POP	HL
+	LD	DE,ODIRCL
+	ADD	HL,DE
+	EX	DE,HL
+	LD	HL,WDIRCL	; and WDIRIX
+	LD	BC,4
+	LDIR
+	LD	HL,WFSTCL
+	LDI
+	LDI
+	LD	HL,WFSTCL	; also the cluster we are in, number 0
+	LDI
+	LDI
+	XOR	A
+	LD	(DE),A
+	INC	DE
+	LD	(DE),A
+	INC	DE
+	LD	HL,WSIZLO	; and WSIZHI, WSER
+	LD	BC,6
+	LDIR
+	RET
+
+;  HNDCHK - NZ if the FCB has no handle; else HL = directory, DE = entry
+;  and BC = serial from it
+HNDCHK:	LD	A,16
+	CALL	FCB
+	LD	A,(HL)
+	CP	HNDLO
+	RET	NZ
+	INC	HL
+	LD	A,(HL)
+	CP	HNDHI
+	RET	NZ
+	INC	HL
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	PUSH	BC
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	POP	HL
+	RET
+
+;  FINDOF - slot of the file that the FCB has the handle of. C = none.
+FINDOF:	CALL	HNDCHK
+	JR	NZ,FD.ERR
+	PUSH	BC
+	CALL	FNDSLT
+	POP	BC
+	RET	C
+	LD	A,C
+	CP	(IY+OSER)
+	JR	NZ,FD.ERR
+	LD	A,B
+	CP	(IY+OSER+1)
+	RET	Z
+FD.ERR:	SCF
+	RET
+
+;  REOPENF - the file has a handle, but no slot: get it from the disk. C = it
+;  is not there any more, or there is no handle.
+REOPENF:
+	CALL	HNDCHK
+	JR	NZ,FD.ERR
+	LD	(WSAV),BC
+	LD	BC,(WCWD)
+	PUSH	BC
+	LD	(WCWD),HL
+	LD	(WDIRCL),HL
+	LD	(WDIRIX),DE
+	LD	B,D
+	LD	C,E
+	CALL	DIRAT
+	POP	HL
+	LD	(WCWD),HL
+	RET	C
+	XOR	A
+	CALL	ENT
+	LD	A,(HL)
+	OR	A
+	JR	Z,FD.ERR	; never used
+	CP	0E5H
+	JR	Z,FD.ERR	; deleted
+	CALL	GETENT
+	LD	HL,(WSER)
+	LD	DE,(WSAV)
+	SBC	HL,DE
+	JR	NZ,FD.ERR	; another file has the entry now
+	CALL	ALLOCF
+	OR	A
+	RET
+
+;  FLUSHOF - write what has changed in slot IY to its directory entry
+FLUSHOF:
+	LD	A,(IY+OUSED)
+	OR	A
+	RET	Z
+	LD	A,(IY+ODIRTY)
+	OR	A
+	RET	Z
+	LD	HL,(WCWD)
+	PUSH	HL
+	LD	A,(WDRV)
+	PUSH	AF
+	LD	A,(IY+ODRV)
+	LD	(WDRV),A
+	LD	L,(IY+ODIRCL)
+	LD	H,(IY+ODIRCL+1)
+	LD	(WCWD),HL
+	LD	C,(IY+ODIRIX)
+	LD	B,(IY+ODIRIX+1)
+	CALL	DIRAT
+	POP	BC
+	LD	A,B
+	LD	(WDRV),A
+	POP	HL
+	LD	(WCWD),HL
+	RET	C
+	BIT	0,(IY+ODIRTY)
+	JR	Z,FU.DAT	; only written over: another handle may have
+	LD	A,EFSTCL	; made the file longer
+	CALL	ENT
+	LD	A,(IY+OFSTCL)
+	LD	(HL),A
+	INC	HL
+	LD	A,(IY+OFSTCL+1)
+	LD	(HL),A
+	INC	HL
+	EX	DE,HL
+	CALL	SLOTSZ
+	LD	BC,4
+	LDIR
+FU.DAT:	CALL	STAMP
+	CALL	DIRTY
+	LD	(IY+ODIRTY),0
+	RET
+
+;  STAMP - system date and time to the directory entry. Nothing if the date
+;  is not set, or before 1980.
+STAMP:	DI			; the clock interrupt changes all three
+	LD	HL,(JDATE)
+	LD	DE,(MINS)	; E = minutes, D = hours
+	LD	A,(SECS)
+	EI
+	LD	C,A
+	LD	A,H
+	CP	80H		; 8001H = not set
+	JR	NZ,ST.1
+	LD	A,L
+	DEC	A
+	RET	Z
+ST.1:	PUSH	DE
+	LD	DE,11689	; 1 January 1980
+	OR	A
+	SBC	HL,DE
+	POP	DE
+	RET	C
+	PUSH	HL
+	LD	A,E		; time: hhhhhmmm mmmsssss
+	RRCA
+	RRCA
+	RRCA
+	LD	E,A
+	AND	0E0H
+	SRL	C
+	OR	C
+	LD	C,A
+	LD	A,E
+	AND	7
+	LD	E,A
+	LD	A,D
+	ADD	A,A
+	ADD	A,A
+	ADD	A,A
+	OR	E
+	LD	B,A
+	LD	A,ETIME
+	CALL	ENT
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	POP	HL
+	LD	DE,0
+	LD	BC,1461		; four years, a leap year first
+	CALL	DIV32
+	LD	A,L
+	ADD	A,A
+	ADD	A,A
+	LD	(STYEAR),A
+	EX	DE,HL
+	LD	A,29
+	LD	DE,366
+ST.YR:	LD	(MONLEN+1),A
+	CALL	CPHLDE
+	JR	C,ST.2
+	SBC	HL,DE
+	LD	DE,365
+	LD	A,(STYEAR)
+	INC	A
+	LD	(STYEAR),A
+	LD	A,28
+	JR	ST.YR
+ST.2:	LD	BC,MONLEN	; HL = day of the year, from 0
+ST.MON:	LD	A,(BC)
+	INC	BC
+	LD	E,A
+	LD	D,0
+	OR	A
+	SBC	HL,DE
+	JR	NC,ST.MON
+	ADD	HL,DE
+	INC	L		; day
+	PUSH	HL
+	LD	H,B
+	LD	L,C
+	LD	DE,MONLEN
+	OR	A
+	SBC	HL,DE
+	LD	A,L		; month: 1 to 12
+	POP	HL
+	RRCA
+	RRCA
+	RRCA
+	LD	C,A
+	AND	0E0H
+	OR	L
+	LD	E,A
+	LD	A,C		; date: yyyyyyym mmmddddd
+	AND	1
+	LD	C,A
+	LD	A,(STYEAR)
+	ADD	A,A
+	OR	C
+	LD	D,A
+	LD	A,ETIME+2
+	CALL	ENT
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	RET
+
+;  FLUSHAL - FLUSHOF for all slots. Keeps IY.
+FLUSHAL:
+	PUSH	IY
+	LD	IY,OFTAB
+	LD	B,MAXOF
+FA.LP:	PUSH	BC
+	CALL	FLUSHOF
+	POP	BC
+	CALL	NXTSLT
+	DJNZ	FA.LP
+	POP	IY
+	RET
+
+;  FORGOF - the entry that was found is deleted: free its slot, so that
+;  nothing is written to it, and reads and writes fail in REOPENF
+FORGOF:	LD	HL,(WDIRCL)
+	LD	DE,(WDIRIX)
+	CALL	FNDSLT
+	RET	C
+	LD	(IY+OUSED),0
+	RET
+
+;------------------------------------------------------------
+;  DORW - read or write a record. WRES = 0 read, 1 write sequential, 2 read,
+;  3 write random.
+;------------------------------------------------------------
+DORW:	CALL	FINDOF
+	JR	NC,RW.1
+	CALL	REOPENF
+	JR	NC,RW.1
+	CALL	HNDCHK		; a handle: the file is deleted or moved
+	LD	A,0FFH
+	RET	Z
+	LD	A,12		; no handle: the program has changed the FCB.
+	CALL	FCB		; Open the file, but keep EX, S1, S2, RC
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	INC	HL
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	PUSH	DE
+	PUSH	BC
+	LD	A,(WRES)
+	PUSH	AF
+	CALL	DOOPN
+	POP	BC
+	LD	A,B
+	LD	(WRES),A
+	LD	A,15
+	CALL	FCB
+	POP	BC
+	POP	DE
+	LD	(HL),B
+	DEC	HL
+	LD	(HL),C
+	DEC	HL
+	LD	(HL),D
+	DEC	HL
+	LD	(HL),E
+	CALL	FINDOF
+	LD	A,0FFH
+	RET	C
+RW.1:	LD	A,(WRES)
+	AND	2
+	JR	NZ,RW.RND
+	LD	A,14		; S2 * 4096 + EX * 128 + CR
+	CALL	FCB
+	LD	A,(HL)
+	RRCA
+	RRCA
+	RRCA
+	RRCA
+	LD	B,A
+	AND	0FH
+	LD	E,A
+	LD	D,0
+	LD	A,12
+	CALL	FCB
+	LD	A,(HL)
+	AND	1FH
+	LD	C,0
+	RRA
+	RR	C
+	XOR	B
+	AND	0FH
+	XOR	B
+	LD	B,A
+	LD	A,32
+	CALL	FCB
+	LD	L,(HL)
+	LD	H,0
+	ADD	HL,BC
+	JR	NC,RW.2
+	INC	DE
+RW.2:	LD	A,E
+	CP	10H		; past the last record that an FCB can hold
+	JR	C,RW.REC
+	LD	A,1
+	RET
+RW.RND:	LD	A,33
+	CALL	FCB
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	INC	HL
+	LD	E,(HL)
+	LD	D,0
+	LD	A,E
+	CP	10H		; as in FILMGR
+	LD	A,6
+	RET	NC
+	LD	H,B
+	LD	L,C
+	PUSH	HL
+	CALL	SPLREC
+	LD	D,A
+	LD	A,12
+	CALL	FCB
+	LD	(HL),C		; EX
+	INC	HL
+	INC	HL
+	LD	(HL),B		; S2
+	LD	A,32
+	CALL	FCB
+	LD	(HL),D		; CR
+	LD	D,0
+	POP	HL
+RW.REC:	LD	(WRECL),HL
+	LD	(WRECH),DE
+	LD	A,(WRES)
+	RRA
+	JP	C,RW.WRT
+	; Read
+	CALL	RC2BYT
+	CALL	CPSIZE
+	LD	A,1
+	RET	NC		; end of file
+	XOR	A
+	LD	(WZRO),A
+	CALL	SEEKCL
+	JR	NC,RW.GET
+	OR	A
+	RET	NZ		; error
+	INC	A
+	LD	(WZRO),A	; inside the length, but never written
+	JR	RW.LEN
+RW.GET:	CALL	SEEKSC
+	LD	A,0FFH
+	RET	C
+RW.LEN:	LD	HL,(WRECL)
+	LD	DE,(WRECH)
+	CALL	RC2BYT
+	LD	B,H
+	LD	C,L
+	LD	L,(IY+OSIZE)
+	LD	H,(IY+OSIZE+1)
+	OR	A
+	SBC	HL,BC		; bytes left
+	PUSH	HL
+	LD	L,(IY+OSIZE+2)
+	LD	H,(IY+OSIZE+3)
+	SBC	HL,DE
+	POP	BC
+	JR	NZ,RW.128
+	LD	A,B
+	OR	A
+	JR	NZ,RW.128
+	LD	A,C
+	CP	128
+	JR	C,RW.CNT
+RW.128:	LD	BC,128
+RW.CNT:	PUSH	BC
+	CALL	GETDMA
+	EX	DE,HL
+	CALL	BUFREC
+	LD	A,(WZRO)
+	OR	A
+	JR	NZ,RW.ZRO
+	LDIR			; BC = 1 to 128
+	JR	RW.PAD
+RW.ZRO:	XOR	A
+	LD	(DE),A
+	INC	DE
+	DEC	C
+	JR	NZ,RW.ZRO
+RW.PAD:	POP	BC
+	LD	A,128
+	SUB	C
+	JR	Z,RW.ADV
+	LD	B,A
+	LD	A,1AH
+RW.PLP:	LD	(DE),A
+	INC	DE
+	DJNZ	RW.PLP
+RW.ADV:	LD	A,(WRES)
+	AND	2
+	CALL	Z,ADVSEQ
+	XOR	A
+	RET
+RW.ERR:	LD	A,0FFH
+	RET
+
+RW.WRT:	BIT	0,(IY+OATTR)	; read-only?
+	JR	NZ,RW.ERR
+	CALL	SEEKEX
+	JR	C,RW.ERR
+	CALL	SEEKSC
+	JR	C,RW.ERR
+	CALL	BUFREC
+	EX	DE,HL
+	CALL	GETDMA
+	LD	BC,128
+	LDIR
+	CALL	DIRTY
+	LD	HL,(WRECL)
+	LD	DE,(WRECH)
+	CALL	ADDA32		; A = 1
+	CALL	RC2BYT
+	CALL	CPSIZE
+	JR	C,RW.SAM
+	JR	Z,RW.SAM
+	LD	(IY+OSIZE),L
+	LD	(IY+OSIZE+1),H
+	LD	(IY+OSIZE+2),E
+	LD	(IY+OSIZE+3),D
+	LD	(IY+ODIRTY),1
+RW.SAM:	SET	1,(IY+ODIRTY)	; its date changes, too
+	JR	RW.ADV
+
+;  CPSIZE - compare DE:HL with the length of slot IY
+CPSIZE:	LD	A,D
+	CP	(IY+OSIZE+3)
+	RET	NZ
+	LD	A,E
+	CP	(IY+OSIZE+2)
+	RET	NZ
+	LD	A,H
+	CP	(IY+OSIZE+1)
+	RET	NZ
+	LD	A,L
+	CP	(IY+OSIZE)
+	RET
+
+;  SEEKSC - get the sector that SEEKCL has found. C = error.
+SEEKSC:	LD	HL,(WCL)
+	CALL	CLUS2L
+	LD	A,(WSUB)
+	CALL	ADDA32
+	JP	GETSEC
+
+;  BUFREC - HL = address of record WRECL in SECBUF. Keeps DE and BC.
+BUFREC:	LD	A,(WRECL)
+	AND	3
+	RRCA
+	LD	H,A
+	AND	80H
+	LD	L,A
+	LD	A,H
+	AND	1
+	LD	H,A
+	PUSH	DE
+	LD	DE,SECBUF
+	ADD	HL,DE
+	POP	DE
+	RET
+
+;  ADVSEQ - next record in the FCB
+ADVSEQ:	LD	A,32
+	CALL	FCB
+	INC	(HL)
+	LD	A,(HL)
+	CP	128
+	RET	C
+	EX	DE,HL
+	LD	A,14
+	CALL	FCB		; S2
+	LD	B,H
+	LD	C,L
+	DEC	HL
+	DEC	HL		; EX
+	LD	A,(BC)
+	INC	A
+	JR	NZ,AD.1
+	LD	A,(HL)
+	CP	31
+	RET	Z		; the last one: CR stays 128, DORW stops
+AD.1:	XOR	A
+	LD	(DE),A
+	INC	(HL)
+	LD	A,(HL)
+	CP	32
+	RET	C
+	LD	(HL),0
+	INC	HL
+	INC	HL
+	INC	(HL)
+	RET
+
+;  SEEKCL, SEEKEX - cluster of record WRECH:WRECL in the file of slot IY.
+;  Sets WCL and WSUB. SEEKEX makes the file longer if needed. C = there is
+;  none, with A = 0 if the file just doesn't go that far, else FFH.
+SEEKCL:	XOR	A
+	JR	SEEKGO
+SEEKEX:	LD	A,1
+SEEKGO:	LD	(WEXT),A
+	LD	HL,(WRECL)
+	LD	DE,(WRECH)
+	LD	B,2		; sector in the file
+SK.DV4:	SRL	E
+	RR	H
+	RR	L
+	DJNZ	SK.DV4
+	PUSH	IY
+	CALL	GETDRV
+	LD	A,(IY+DSPC)
+	POP	IY
+	LD	B,A
+	DEC	A
+	AND	L
+	LD	(WSUB),A
+SK.DIV:	SRL	B
+	JR	C,SK.1
+	SRL	E
+	RR	H
+	RR	L
+	JR	SK.DIV
+SK.1:	LD	A,E
+	OR	A
+	JR	NZ,SK.ERR	; more than any FAT has
+	LD	(WIDX),HL
+	LD	E,(IY+OFSTCL)
+	LD	D,(IY+OFSTCL+1)
+	LD	A,D
+	OR	E
+	JR	NZ,SK.2
+	LD	A,(WEXT)
+	OR	A
+	SCF
+	RET	Z
+	LD	B,H
+	LD	C,L
+	INC	BC		; clusters that this write needs
+	CALL	CNTFRE
+	JR	C,SK.ERR
+	CALL	ALLOCL
+	LD	A,H
+	OR	L
+	JR	Z,SK.ERR
+	LD	(IY+OFSTCL),L
+	LD	(IY+OFSTCL+1),H
+	LD	(IY+ODIRTY),1
+	JR	SK.TOP
+SK.2:	LD	C,(IY+OCURIX)	; go on from where we are, or from the top
+	LD	B,(IY+OCURIX+1)
+	OR	A
+	SBC	HL,BC
+	LD	B,H
+	LD	C,L
+	LD	L,(IY+OCURCL)
+	LD	H,(IY+OCURCL+1)
+	JR	NC,SK.WLK
+	EX	DE,HL
+SK.TOP:	LD	BC,(WIDX)
+SK.WLK:	LD	A,B
+	OR	C
+	JR	Z,SK.DN
+	PUSH	HL
+	CALL	GETFAT
+	JR	C,SK.FER
+	CALL	CHKCL
+	JR	C,SK.NED
+	POP	DE
+	DEC	BC
+	JR	SK.WLK
+SK.NED:	POP	HL
+	LD	A,(WEXT)
+	OR	A
+	SCF
+	RET	Z
+	CALL	EXTCH		; add all that are missing, or none
+	JR	C,SK.ERR
+SK.DN:	LD	(WCL),HL
+	LD	(IY+OCURCL),L
+	LD	(IY+OCURCL+1),H
+	LD	HL,(WIDX)
+	LD	(IY+OCURIX),L
+	LD	(IY+OCURIX+1),H
+	OR	A
+	RET
+SK.FER:	POP	HL
+SK.ERR:	LD	A,0FFH
+	SCF
+	RET
+
+;------------------------------------------------------------
+;  DORAV - T-function 19, allocation info of WDRV: A = block size, HL =
+;  blocks, C = directory blocks, DE = free blocks
+;------------------------------------------------------------
+DORAV:	CALL	GETDRV
+	LD	BC,0		; free clusters
+	LD	HL,2
+RV.LP:	CALL	CLLIM
+	JR	C,RV.DN
+	PUSH	HL
+	CALL	GETFAT
+	LD	A,H
+	OR	L
+	POP	HL
+	JR	NZ,RV.NX
+	INC	BC
+RV.NX:	INC	HL
+	JR	RV.LP
+RV.DN:	LD	H,B
+	LD	L,C
+	CALL	SCALE
+	LD	(IX+49),L
+	LD	(IX+50),H
+	LD	L,(IY+DMAXCL)
+	LD	H,(IY+DMAXCL+1)
+	DEC	HL
+	CALL	SCALE
+	LD	(IX+51),L
+	LD	(IX+52),H
+	LD	(IX+47),8	; about right
+	LD	A,C
+	JP	EXITA
+
+;  SCALE - HL clusters of drive IY -> HL blocks of 2^C records, C = 3 to 7
+;  (1K to 16K). At most FFFEH: DIR takes FFFFH for a read-only disk.
+SCALE:	LD	C,3
+	LD	A,(IY+DSPC)
+	SRL	A
+	JR	NZ,SC.LP
+	SRL	H		; 512-byte clusters
+	RR	L
+	RET
+SC.LP:	CP	1
+	RET	Z
+	LD	B,A
+	LD	A,C
+	CP	7
+	LD	A,B
+	JR	NC,SC.BIG
+	SRL	A
+	INC	C
+	JR	SC.LP
+SC.BIG:	ADD	HL,HL		; 32K clusters
+	RET	NC
+	LD	HL,0FFFEH
+	RET
+
+;------------------------------------------------------------
+;  Paths
+;------------------------------------------------------------
+;  ISSEP - Z if A is a separator
+ISSEP:	CP	'/'
+	RET	Z
+	CP	5CH		; backslash
+	RET
+
+;  ISDEL - Z if A is a separator or 0
+ISDEL:	OR	A
+	RET	Z
+	JR	ISSEP
+
+;  SKPDRV - skip "X:" at HL, and set WCWD to the root if the path starts
+;  there
+SKPDRV:	INC	HL
+	LD	A,(HL)
+	CP	':'
+	INC	HL
+	JR	Z,SD.1
+	DEC	HL
+	DEC	HL
+SD.1:	LD	A,(HL)
+	CALL	ISSEP
+	RET	NZ
+	LD	DE,0
+	LD	(WCWD),DE
+	RET
+
+;  DOCHDR - CHDIR, path at BC
+DOCHDR:	LD	H,B
+	LD	L,C
+	CALL	SKPDRV
+CD.LP:	LD	A,(HL)
+	OR	A
+	JR	Z,CD.OK
+	CALL	ISSEP
+	JR	NZ,CD.1
+	INC	HL
+	JR	CD.LP
+CD.1:	CALL	STEPIN
+	JR	NC,CD.LP
+	LD	A,0FFH
+	RET
+CD.OK:	CALL	SETCWD
+	XOR	A
+	RET
+
+;  STEPIN - go down into the directory whose name is at HL; HL = the
+;  character after it. C = there is none.
+STEPIN:	CALL	PARSENAM
+	RET	C
+	LD	DE,(WNAM)
+	LD	A,E
+	CP	'.'
+	JR	NZ,SI.FND
+	LD	A,D
+	CP	' '		; "."
+	RET	Z
+	LD	DE,(WCWD)
+	LD	A,D
+	OR	E
+	RET	Z		; ".." of the root is the root
+SI.FND:	PUSH	HL
+	CALL	FNDANY
+	POP	HL
+	RET	C
+	LD	A,(WATTR)
+	AND	10H
+	SCF
+	RET	Z
+	LD	DE,(WFSTCL)
+	LD	(WCWD),DE
+	OR	A
+	RET
+
+;  DOGTWD - GETCWD, buffer at BC. The path is built in WPATH from its end.
+DOGTWD:	PUSH	BC
+	LD	HL,WPATHE-1
+	LD	(HL),0
+GW.UP:	PUSH	HL		; start of the path so far
+	LD	DE,(WCWD)
+	LD	A,D
+	OR	E
+	JP	Z,GW.CPY
+	PUSH	DE		; directory that we want the name of
+	CALL	DOTDOT
+	CALL	FNDANY
+	POP	DE
+	JP	C,GW.CPY
+	LD	HL,(WFSTCL)
+	LD	(WCWD),HL
+	LD	BC,0
+GW.SCH:	PUSH	DE
+	CALL	DIRAT
+	POP	DE
+	JP	C,GW.CPY
+	XOR	A
+	CALL	ENT
+	LD	A,(HL)
+	OR	A
+	JP	Z,GW.CPY
+	CP	0E5H
+	JR	Z,GW.NX
+	CP	'.'
+	JR	Z,GW.NX
+	LD	A,EATTR
+	CALL	ENT
+	LD	A,(HL)
+	AND	18H
+	CP	10H
+	JR	NZ,GW.NX
+	LD	A,EFSTCL
+	CALL	ENT
+	LD	A,(HL)
+	CP	E
+	JR	NZ,GW.NX
+	INC	HL
+	LD	A,(HL)
+	CP	D
+	JR	Z,GW.GOT
+GW.NX:	INC	BC
+	JR	GW.SCH
+GW.GOT:	XOR	A		; name to WNAM, C = its length
+	CALL	ENT
+	LD	DE,WNAM
+	LD	BC,800H
+	CALL	GW.PRT
+	LD	A,8
+	CALL	ENT
+	LD	A,(HL)
+	CP	' '
+	JR	Z,GW.PUT
+	LD	A,'.'
+	LD	(DE),A
+	INC	DE
+	INC	C
+	LD	B,3
+	CALL	GW.PRT
+GW.PUT:	LD	A,C
+	OR	A
+	JP	Z,GW.CPY	; no name?
+	POP	HL		; put it before the path, with a separator
+	PUSH	HL
+	LD	B,0
+	OR	A
+	SBC	HL,BC
+	DEC	HL
+	PUSH	DE
+	LD	DE,WPATH
+	CALL	CPHLDE
+	POP	DE
+	JP	C,GW.CPY	; no room
+	EX	(SP),HL
+	EX	DE,HL
+	DEC	DE
+	DEC	HL
+	LDDR
+	EX	DE,HL
+	LD	(HL),5CH
+	POP	HL
+	JP	GW.UP
+GW.CPY:	POP	HL
+	POP	DE
+	LD	A,(HL)
+	OR	A
+	JR	NZ,GW.CP1
+	LD	A,5CH		; the root
+	LD	(DE),A
+	INC	DE
+GW.CP1:	LD	A,(HL)
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	OR	A
+	JR	NZ,GW.CP1
+	RET
+GW.PRT:	LD	A,(HL)		; at most B characters, up to a space
+	CP	' '
+	RET	Z
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	INC	C
+	DJNZ	GW.PRT
+	RET
+
+;  BLKNAM - fill WNAM with spaces; DOTDOT - and put ".." there. Keep HL.
+DOTDOT:	CALL	BLKNAM
+	LD	DE,'.'*256+'.'
+	LD	(WNAM),DE
+	RET
+BLKNAM:	PUSH	HL
+	LD	HL,WNAM
+	LD	B,11
+BN.LP:	LD	(HL),' '
+	INC	HL
+	DJNZ	BN.LP
+	POP	HL
+	RET
+
+;  PARSENAM - component of a path at HL to WNAM; HL = the character after it.
+;  C = no name.
+PARSENAM:
+	CALL	BLKNAM
+	LD	A,(HL)
+	CALL	ISDEL
+	SCF
+	RET	Z
+	LD	DE,WNAM
+	LD	A,(HL)
+	CP	'.'
+	JR	NZ,PA.NAM
+	LD	(DE),A		; "." or ".."
+	INC	HL
+	LD	A,(HL)
+	CALL	ISDEL
+	JR	Z,PA.OK
+	CP	'.'
+	JR	NZ,PA.BAD
+	INC	HL
+	LD	A,(HL)
+	CALL	ISDEL
+	JR	NZ,PA.BAD
+	LD	A,'.'
+	LD	(WNAM+1),A
+PA.OK:	OR	A
+	RET
+PA.BAD:	SCF
+	RET
+PA.NAM:	LD	B,8
+PA.LP:	LD	A,(HL)
+	CALL	ISDEL
+	JR	Z,PA.OK
+	CP	'.'
+	INC	HL
+	JR	Z,PA.EXT
+	CALL	PA.CHR
+	JR	PA.LP
+PA.EXT:	LD	DE,WNAM+8
+	LD	B,3
+PA.LP2:	LD	A,(HL)
+	CALL	ISDEL
+	JR	Z,PA.OK
+	INC	HL
+	CALL	PA.CHR
+	JR	PA.LP2
+PA.CHR:	INC	B		; room for B more
+	DEC	B
+	RET	Z
+	DEC	B
+	CALL	UPRCAS
+	LD	(DE),A
+	INC	DE
+	RET
+
+;  SPLTPTH - go to the directory of the path at HL (WCWD); its last component
+;  to WNAM. C = no such directory, or no name.
+SPLTPTH:
+	CALL	SKPDRV
+	LD	DE,0		; last separator
+	PUSH	HL
+SP.LP:	LD	A,(HL)
+	OR	A
+	JR	Z,SP.END
+	CALL	ISSEP
+	JR	NZ,SP.NX
+	LD	D,H
+	LD	E,L
+SP.NX:	INC	HL
+	JR	SP.LP
+SP.END:	POP	HL
+	LD	A,D
+	OR	E
+	JR	Z,SP.LST
+SP.DIR:	CALL	CPHLDE
+	JR	NC,SP.AFT
+	LD	A,(HL)
+	CALL	ISSEP
+	JR	NZ,SP.IN
+	INC	HL
+	JR	SP.DIR
+SP.IN:	PUSH	DE
+	CALL	STEPIN
+	POP	DE
+	RET	C
+	JR	SP.DIR
+SP.AFT:	EX	DE,HL
+	INC	HL
+SP.LST:	CALL	PARSENAM
+	RET	C
+	LD	A,(WNAM)
+	CP	'.'
+	SCF
+	RET	Z
+	CCF
+	RET
+
+;------------------------------------------------------------
+;  DOMKD - MKDIR, path at BC. A = 0, 3 = path not found, 5 = denied
+;------------------------------------------------------------
+DOMKD:	LD	H,B
+	LD	L,C
+	CALL	SPLTPTH
+	LD	A,3
+	RET	C
+	CALL	FNDANY
+	LD	A,5
+	RET	NC		; exists
+	CALL	CREENT
+	LD	A,5
+	RET	C
+	LD	HL,(WDIRCL)	; its directory and entry
+	PUSH	HL
+	LD	HL,(WDIRIX)
+	PUSH	HL
+	CALL	ALLOCL
+	LD	A,H
+	OR	L
+	JR	Z,MK.FUL
+	LD	(WSAV),HL
+	CALL	ZEROCL
+	JR	C,MK.FRE
+	LD	HL,(WSAV)
+	LD	(WCWD),HL
+	LD	BC,0
+	CALL	DIRAT
+	JR	C,MK.FRE
+	CALL	DOTDOT
+	LD	A,' '
+	LD	(WNAM+1),A
+	LD	DE,(WSAV)
+	CALL	PUTDIR
+	LD	BC,1
+	CALL	DIRAT
+	JR	C,MK.FRE
+	CALL	DOTDOT
+	POP	BC
+	POP	DE
+	PUSH	DE
+	PUSH	BC
+	CALL	PUTDIR
+	POP	BC		; now it is a directory
+	POP	HL
+	LD	(WCWD),HL
+	CALL	DIRAT
+	LD	A,5
+	RET	C
+	LD	DE,(WSAV)
+	CALL	PUTCLS
+	XOR	A
+	RET
+MK.FRE:	LD	HL,(WSAV)
+	CALL	FREECH
+MK.FUL:	POP	BC
+	POP	HL
+	LD	(WCWD),HL
+	CALL	DIRAT
+	CALL	NC,DELENT
+	LD	A,5
+	RET
+
+;  PUTDIR - "." or ".." from WNAM to the directory entry, cluster DE
+PUTDIR:	PUSH	DE
+	XOR	A
+	CALL	ENT
+	EX	DE,HL
+	LD	HL,WNAM
+	LD	BC,11
+	LDIR
+	CALL	STAMP
+	POP	DE
+PUTCLS:	LD	A,EATTR		; directory, cluster DE
+	CALL	ENT
+	LD	(HL),10H
+PUTCL2:	LD	A,EFSTCL	; cluster DE
+	CALL	ENT
+	LD	(HL),E
+	INC	HL
+	LD	(HL),D
+	JP	DIRTY
+
+;  DELENT - mark the directory entry as deleted
+DELENT:	XOR	A
+	CALL	ENT
+	LD	(HL),0E5H
+	JP	DIRTY
+
+;------------------------------------------------------------
+;  DORMD - RMDIR, path at BC. A = 0, 3 = path not found, 5 = denied: not
+;  empty, read-only, or the current directory of a processor
+;------------------------------------------------------------
+DORMD:	LD	H,B
+	LD	L,C
+	CALL	SPLTPTH
+	LD	A,3
+	RET	C
+	CALL	FNDANY
+	LD	A,3
+	RET	C
+	LD	A,(WATTR)
+	BIT	4,A
+	LD	A,3
+	RET	Z
+	LD	A,(WATTR)
+	RRA
+	JR	C,RM.DEN
+	; The cluster of a current directory would be free, and what is written
+	; there would damage other files
+	LD	HL,CWDTAB
+	LD	BC,(WFSTCL)
+	LD	A,MAXND
+RM.CWD:	PUSH	AF
+	PUSH	HL
+	LD	A,(HL)
+	INC	HL
+	OR	(HL)
+	DEC	HL
+	JR	Z,RM.NXN	; free
+	CALL	CWDADR
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A
+	OR	A
+	SBC	HL,BC
+	JR	Z,RM.USE
+RM.NXN:	POP	HL
+	LD	DE,CWDSZ
+	ADD	HL,DE
+	POP	AF
+	DEC	A
+	JR	NZ,RM.CWD
+	LD	HL,(WCWD)
+	PUSH	HL
+	LD	(WCWD),BC
+	LD	BC,0
+RM.LP:	CALL	DIRAT
+	JR	C,RM.EMP
+	XOR	A
+	CALL	ENT
+	LD	A,(HL)
+	OR	A
+	JR	Z,RM.EMP
+	CP	0E5H
+	JR	Z,RM.NX
+	CP	'.'
+	JR	Z,RM.NX
+	POP	HL		; not empty
+RM.DEN:	LD	A,5
+	RET
+RM.USE:	POP	HL
+	POP	AF
+	JR	RM.DEN
+RM.NX:	INC	BC
+	JR	RM.LP
+RM.EMP:	POP	HL
+	LD	(WCWD),HL
+	LD	HL,(WFSTCL)
+	CALL	FREECH
+	LD	BC,(WDIRIX)
+	CALL	DIRAT
+	JR	C,RM.DEN
+	CALL	DELENT
+	XOR	A
+	RET
+
+;------------------------------------------------------------
+;  DOFIND - search, record at BC.
+;    In:  +0 first entry (word), +2 attributes, +3 pattern (11), +22
+;	  directory (word, FFFFH = the current one)
+;    Out: +0 next entry, +2 name (11), +13 attributes, +14 time, +16 date,
+;	  +18 length (32 bits), +22 directory. A = 0, or FFH = none
+;------------------------------------------------------------
+DOFIND:	PUSH	BC
+	LD	HL,22
+	ADD	HL,BC
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	LD	A,D
+	AND	E
+	INC	A
+	JR	Z,DF.1
+	LD	(WCWD),DE
+DF.1:	LD	H,B
+	LD	L,C
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)
+	INC	HL
+	LD	A,(HL)
+	LD	(WRES),A
+	INC	HL
+	PUSH	BC
+	LD	DE,WNAM
+	LD	BC,11
+	LDIR
+	POP	BC
+DF.LP:	CALL	DIRAT
+	JR	C,DF.NON
+	XOR	A
+	CALL	ENT
+	LD	A,(HL)
+	OR	A
+	JR	Z,DF.NON
+	CP	0E5H
+	JR	Z,DF.NX
+	LD	A,EATTR
+	CALL	ENT
+	LD	E,(HL)
+	LD	A,(WRES)
+	LD	D,A
+	LD	A,E
+	CP	0FH		; part of a long name
+	JR	Z,DF.NX
+	BIT	3,E		; label of the disk
+	JR	Z,DF.2
+	BIT	3,D
+	JR	Z,DF.NX
+	JR	DF.MAT
+DF.2:	LD	A,D
+	CP	8		; only the label is wanted
+	JR	Z,DF.NX
+	CPL
+	AND	E
+	AND	16H		; hidden, system, directory
+	JR	NZ,DF.NX
+DF.MAT:	CALL	MATCHN
+	JR	Z,DF.GOT
+DF.NX:	INC	BC
+	JR	DF.LP
+DF.NON:	POP	BC
+	LD	A,0FFH
+	RET
+DF.GOT:	INC	BC
+	POP	HL
+	PUSH	HL
+	LD	(HL),C
+	INC	HL
+	LD	(HL),B
+	INC	HL
+	EX	DE,HL
+	XOR	A
+	CALL	ENT
+	LD	BC,11
+	LDIR
+	POP	BC
+;  PUTINF - attributes, date and length of the entry to the record at BC. A=0.
+PUTINF:	LD	HL,13
+	ADD	HL,BC
+	EX	DE,HL
+	LD	A,EATTR
+	CALL	ENT
+	LDI
+	LD	A,ETIME
+	CALL	ENT
+	LD	BC,4
+	LDIR
+	LD	A,EFSTCL+2
+	CALL	ENT
+	LD	BC,4
+	LDIR
+	LD	HL,WCWD
+	LDI
+	LDI
+	XOR	A
+	RET
+
+;------------------------------------------------------------
+;  DOATTR - name in the record at BC. A = 0: its attributes, date and length
+;  to the record; else set the attributes to byte 11. Returns 0, 2 = not
+;  found, 5 = denied
+;------------------------------------------------------------
+DOATTR:	PUSH	AF
+	PUSH	BC
+	LD	H,B
+	LD	L,C
+	LD	DE,WNAM
+	LD	BC,11
+	LDIR
+	CALL	FNDANY
+	POP	BC
+	POP	DE
+	LD	A,2
+	RET	C
+	LD	A,D
+	OR	A
+	JR	Z,PUTINF
+	LD	A,(WATTR)
+	AND	18H
+	LD	A,5
+	RET	NZ
+	LD	HL,11
+	ADD	HL,BC
+	LD	A,(HL)
+	AND	27H
+	LD	B,A
+	LD	A,EATTR
+	CALL	ENT
+	LD	(HL),B
+	CALL	DIRTY
+	XOR	A
+	RET
+
+;------------------------------------------------------------
+;  DOMVRN - rename or move: old path at BC, new one at BC+64. Returns 0,
+;  2 = not found, 3 = path not found, 5 = denied
+;------------------------------------------------------------
+DOMVRN:	PUSH	BC
+	LD	DE,(WCWD)	; the new path starts there, too
+	PUSH	DE
+	LD	H,B
+	LD	L,C
+	CALL	SPLTPTH
+	JR	NC,MV.1
+	POP	DE
+	POP	BC
+	LD	A,3
+	RET
+MV.1:	CALL	FLUSHAL		; the entry moves: write open lengths first
+	CALL	FNDANY
+	POP	DE
+	POP	BC
+	LD	A,2
+	RET	C
+	LD	(WCWD),DE
+	LD	HL,(WDIRCL)
+	PUSH	HL
+	LD	HL,(WDIRIX)
+	PUSH	HL
+	PUSH	BC
+	XOR	A
+	CALL	ENT
+	LD	DE,WPATH	; the whole entry
+	LD	BC,32
+	LDIR
+	POP	BC
+	LD	HL,64
+	ADD	HL,BC
+	CALL	SPLTPTH
+	LD	A,3
+	JR	C,MV.ERR
+	CALL	FNDANY
+	LD	A,5
+	JR	NC,MV.ERR	; exists
+	POP	BC
+	POP	DE
+	LD	HL,(WCWD)
+	CALL	CPHLDE
+	JR	NZ,MV.MOV
+	CALL	DIRAT		; the same directory: only the name
+	LD	A,5
+	RET	C
+	XOR	A
+	CALL	ENT
+	EX	DE,HL
+	LD	HL,WNAM
+	LD	BC,11
+	LDIR
+	CALL	DIRTY
+	XOR	A
+	RET
+MV.ERR:	POP	BC
+	POP	DE
+	RET
+MV.MOV:	PUSH	DE
+	PUSH	BC
+	CALL	CREENT
+	LD	A,5
+	JR	C,MV.ERR
+	LD	HL,(WSER)	; the new entry keeps its own serial
+	LD	(WPATH+ESER),HL
+	LD	A,EATTR
+	CALL	ENT
+	EX	DE,HL
+	LD	HL,WPATH+EATTR
+	LD	BC,32-EATTR
+	LDIR
+	CALL	DIRTY
+	POP	BC		; delete the old one
+	POP	HL
+	LD	DE,(WCWD)
+	PUSH	DE
+	LD	(WCWD),HL
+	LD	(WDIRCL),HL
+	LD	(WDIRIX),BC
+	CALL	DIRAT
+	CALL	NC,DELENT
+	CALL	FORGOF		; handles of the old entry are of no use now
+	POP	DE
+	LD	A,(WPATH+EATTR)
+	AND	10H
+	RET	Z
+	LD	HL,(WPATH+EFSTCL)	; a directory: change its ".."
+	LD	(WCWD),HL
+	LD	BC,1
+	PUSH	DE
+	CALL	DIRAT
+	POP	DE
+	CALL	NC,PUTCL2
+	XOR	A
+	RET
+
+	END
