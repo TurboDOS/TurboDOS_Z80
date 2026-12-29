@@ -283,7 +283,7 @@ def rand(t, rnd, steps, drives, fs, clean):
                     b = a.rsplit(b'\\', 1)[0] + b'\\' + rnd.choice(DIRS) if b'\\' in a else rnd.choice(DIRS)
                 t.t41(7, p, cur, 0, a.ljust(64, b'\0') + b)
             else:
-                t.t41(fn, p, cur)
+                t.t41(fn, p, cur, rnd.randrange(2) if fn == 2 else 0)
     closeall()
 
 

@@ -190,11 +190,13 @@ WPATHE:
 
 ;------------------------------------------------------------
 ;  T-function 41, module "FATDIR  ". In: L = function, E = drive 0-15,
-;  D = argument of function 6, BC = 128-byte record.
+;  D = argument of functions 2 and 6, BC = 128-byte record.
 ;    0 CHDIR   path in the record. A = 0, or FFH = error
 ;    1 GETCWD  path to the record. D = FAH: a FAT drive, where all
 ;	       files belong to user 0
-;    2 test, 3 MKDIR, 4 RMDIR, 5 search, 6 attributes, 7 rename or move
+;    2 test. With D = 1 also the free space and the size of the disk in
+;	       K, 32 bits each, to the record
+;    3 MKDIR, 4 RMDIR, 5 search, 6 attributes, 7 rename or move
 ;  See the Programmer's Guide of TurboDOS 86, chapter 5.
 ;------------------------------------------------------------
 USRIN@::
@@ -221,7 +223,7 @@ USRFC@::
 	POP	DE
 	POP	HL
 	JR	NZ,US.ERR
-	LD	A,D		; argument of function 6
+	LD	A,D		; argument of functions 2 and 6
 	LD	H,0
 	ADD	HL,HL
 	LD	DE,USTAB
@@ -252,7 +254,7 @@ US.BAD:	POP	BC
 	LD	A,0FFH
 	RET
 
-USTAB:	DW	DOCHDR,DOGTWD,DONUL,DOMKD,DORMD,DOFIND,DOATTR,DOMVRN
+USTAB:	DW	DOCHDR,DOGTWD,DOTEST,DOMKD,DORMD,DOFIND,DOATTR,DOMVRN
 
 DONUL:	XOR	A
 	RET
@@ -3122,22 +3124,7 @@ SK.ERR:	LD	A,0FFH
 ;  DORAV - T-function 19, allocation info of WDRV: A = block size, HL =
 ;  blocks, C = directory blocks, DE = free blocks
 ;------------------------------------------------------------
-DORAV:	CALL	GETDRV
-	LD	BC,0		; free clusters
-	LD	HL,2
-RV.LP:	CALL	CLLIM
-	JR	C,RV.DN
-	PUSH	HL
-	CALL	GETFAT
-	LD	A,H
-	OR	L
-	POP	HL
-	JR	NZ,RV.NX
-	INC	BC
-RV.NX:	INC	HL
-	JR	RV.LP
-RV.DN:	LD	H,B
-	LD	L,C
+DORAV:	CALL	FRECNT
 	CALL	SCALE
 	LD	(IX+49),L
 	LD	(IX+50),H
@@ -3173,6 +3160,71 @@ SC.LP:	CP	1
 SC.BIG:	ADD	HL,HL		; 32K clusters
 	RET	NC
 	LD	HL,0FFFEH
+	RET
+
+;  FRECNT - HL = free clusters of WDRV, IY = its entry
+FRECNT:	CALL	GETDRV
+	LD	BC,0
+	LD	HL,2
+RV.LP:	CALL	CLLIM
+	JR	C,RV.DN
+	PUSH	HL
+	CALL	GETFAT
+	LD	A,H
+	OR	L
+	POP	HL
+	JR	NZ,RV.NX
+	INC	BC
+RV.NX:	INC	HL
+	JR	RV.LP
+RV.DN:	LD	H,B
+	LD	L,C
+	RET
+
+;------------------------------------------------------------
+;  DOTEST - A = 0: the drive has directories. A = 1: also free K and
+;  total K to the record at BC
+;------------------------------------------------------------
+DOTEST:	DEC	A
+	LD	A,0
+	RET	NZ
+	PUSH	BC
+	CALL	FRECNT
+	POP	BC
+	CALL	PUTK
+	LD	L,(IY+DMAXCL)
+	LD	H,(IY+DMAXCL+1)
+	DEC	HL
+	CALL	PUTK
+	XOR	A
+	RET
+
+;  PUTK - HL clusters of drive IY as K, 32 bits, to BC; BC = BC + 4
+PUTK:	LD	DE,0
+	LD	A,(IY+DSPC)
+	SRL	A
+	JR	NZ,PK.LP
+	SRL	H		; 512-byte clusters
+	RR	L
+	JR	PK.PUT
+PK.LP:	SRL	A
+	JR	Z,PK.PUT
+	ADD	HL,HL
+	RL	E
+	RL	D
+	JR	PK.LP
+PK.PUT:	LD	A,L
+	LD	(BC),A
+	INC	BC
+	LD	A,H
+	LD	(BC),A
+	INC	BC
+	LD	A,E
+	LD	(BC),A
+	INC	BC
+	LD	A,D
+	LD	(BC),A
+	INC	BC
 	RET
 
 ;------------------------------------------------------------

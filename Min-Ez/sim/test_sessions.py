@@ -15,7 +15,7 @@ locks    record locks between the two sessions
 keys     attention and abort keys, pasted text, a terminal that is not connected
 fat      TDSGL, TDBPI and TDMUL: a FAT16 partition on the SD card as O:, with
          directories, programs loaded from it and two sessions at work on it
-size     DIR shows the free space of large FAT disks
+size     DIR shows the free space of FAT disks up to 2 GB
 ram      RAM disk with 512 KB, 1, 2 and 4 MB of RAM
 slow     speed of a DIR while a program calculates in another session
 net      TDBPI with a tdfsd at UART1: copies both ways, also while it is busy
@@ -456,7 +456,7 @@ def size(port):
         out = subprocess.run(['fsck.fat', '-n', '-v', b.tmp + '/card.img.fat'], capture_output=True, text=True).stdout
         used, all_ = map(int, re.search(r'(\d+)/(\d+) clusters', out).groups())
         free = (all_ - used) * int(re.search(r'(\d+) bytes per cluster', out)[1]) // 1024
-        want = f'{free:,}K' if free < 0xFFFE * 16 else '>1,048,544K'
+        want = f'{free:,}K'
         assert head.split()[-1] == want, (head, want)
         line = head.splitlines()[-1].rstrip()
         assert len(line) == 69, line            # the line always has the same length
