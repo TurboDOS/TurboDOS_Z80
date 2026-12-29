@@ -1,0 +1,129 @@
+; RMDIR.MAC - remove an empty directory on a FAT or tdfsd drive.
+;
+;   RMDIR SUB
+;   RMDIR O:/SUB/DEEP
+;
+; "\" works too, but not from the prompt: it separates commands there.
+; Port of pcsmp/RMDIR.A of TurboDOS86. Uses T-function 41, module "FATDIR  ".
+	.Z80
+	TITLE	RMDIR
+	NAME	('RMDIR')
+	CSEG
+RMDIR:	LD	SP,STACK
+	LD	HL,80H			; end the command tail with a 0
+	LD	E,(HL)
+	LD	D,0
+	INC	HL
+	PUSH	HL
+	ADD	HL,DE
+	LD	(HL),D
+	POP	HL
+SKIP:	LD	A,(HL)			; to the argument
+	CP	' '
+	JR	Z,SKIP1
+	CP	9
+	JR	NZ,HAVARG
+SKIP1:	INC	HL
+	JR	SKIP
+HAVARG:	LD	(ARG),HL
+	OR	A
+	LD	DE,USAGE
+	JR	Z,ERROR
+	LD	C,25			; current drive
+	CALL	5
+	LD	(DRV),A
+	LD	HL,(ARG)
+	LD	A,(HL)
+	INC	HL
+	LD	B,(HL)
+	INC	HL
+	LD	A,B
+	CP	':'
+	JR	NZ,GO
+	DEC	HL
+	DEC	HL
+	LD	A,(HL)
+	CALL	DRIVE
+	JR	NC,BADPTH
+	LD	(DRV),A
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	OR	A
+	JR	Z,BADPTH
+GO:
+	LD	C,26
+	LD	DE,RECORD
+	CALL	5
+	LD	HL,MODNAM		; T-function 41: is there a FATDIR module
+	LD	DE,RECORD		; for the drive?
+	LD	BC,8
+	LDIR
+	LD	L,0
+	CALL	USRFN
+	OR	A
+	JR	Z,NOTFAT
+	LD	(BASE),A
+	LD	HL,(ARG)		; path to the record, without what comes
+	LD	DE,RECORD		; after it
+	LD	B,127
+COPY:	LD	A,(HL)
+	CP	' '+1
+	JR	C,COPIED
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	COPY
+COPIED:	XOR	A
+	LD	(DE),A
+	LD	A,4			; RMDIR
+	CALL	FATFN
+	OR	A
+	JR	Z,EXIT
+	CP	3
+	JR	Z,BADPTH
+	CP	5
+	LD	DE,DENIED
+	JR	Z,ERROR
+NOTFAT:	LD	DE,NOFAT
+	JR	ERROR
+BADPTH:	LD	DE,NOPATH
+ERROR:	LD	C,9
+	CALL	5
+EXIT:	JP	0
+
+; FATFN - function A of the module, A = result. USRFN - T-function 41 for the
+; machine that has the drive, function L
+FATFN:	LD	HL,BASE
+	ADD	A,(HL)
+	LD	L,A
+USRFN:	LD	A,(DRV)
+	LD	E,A
+	LD	D,0
+	LD	H,D
+	OR	10H
+	LD	B,A
+	LD	C,41
+	JP	50H
+
+; DRIVE - letter in A to 0-15 (carry), or no carry
+DRIVE:	CP	'a'
+	JR	C,DRIVE1
+	SUB	20H
+DRIVE1:	SUB	'A'
+	CP	16
+	RET
+
+MODNAM:	DB	'FATDIR  '
+USAGE:	DB	'Usage: RMDIR [d:]path',13,10,'$'
+NOFAT:	DB	'Directory operations not supported on this drive.',13,10,'$'
+NOPATH:	DB	'Directory not found.',13,10,'$'
+DENIED:	DB	'Unable to remove directory (not empty, in use or access denied).',13,10,'$'
+ARG:	DW	0
+DRV:	DB	0
+BASE:	DB	0
+RECORD:	DS	128
+	DS	64
+STACK:
+
+	END	RMDIR

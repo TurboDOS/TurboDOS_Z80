@@ -1,12 +1,19 @@
 ; DIR.MAC - list the files of a directory, sorted by name.
 ;
 ;   DIR [d:][name.typ] [;L]        ;L prints the list
+;   DIR [d:]path [;L]              FAT and tdfsd drives: DIR SUB, DIR ..,
+;                                  DIR SUB/*.TXT, DIR O:/SUB/DEEP
 ;
 ; Disassembled from the DIR.COM of release 1.43. The commit that added this
 ; file gives the same program, byte for byte. Changed since then:
 ;
 ; 12/24/26  Year 2000. Years from 2000 are shown as two digits; they were
 ;           shown as "<6" for 2026.
+; 12/29/26  Directories of FAT and tdfsd drives, as in pcsmp/DIR.A of
+;           TurboDOS86 (without its ;D): paths, directories listed first as
+;           <DIR>, and a line that names the directory if it is not the root.
+;           On these drives, in user area 0, the files come from the module
+;           FATDIR of T-function 41; elsewhere from C-functions 17 and 18.
 	.Z80
 	TITLE	DIR
 	NAME	('DIR')
@@ -25,7 +32,9 @@ START:	LD	SP,STACK
 	LD	(DIRUSR),A
 	CALL	OPTION
 	CALL	DEFFCB
+	CALL	GETARG
 	CALL	GETDSK
+	CALL	FINDFD
 	CALL	SEARCH
 	CALL	LISTIT
 	JP	00H
@@ -180,6 +189,14 @@ SEARCH:	LD	HL,00H
 	SRL	D
 	RR	E
 	LD	(L0982),DE
+	LD	A,(FATBAS)
+	OR	A
+	JP	NZ,LSTFAT
+	LD	HL,(SLASH)
+	LD	A,H
+	OR	L
+	LD	HL,MSGNDR
+	JP	NZ,FAIL
 	LD	DE,80H
 	LD	C,1AH
 	CALL	05H
@@ -222,6 +239,15 @@ L02C8:	LD	A,D
 	INC	IY
 L02CE:	DJNZ	L02BB
 	LD	(L0986),IY
+	CALL	INSERT
+L03C4:	CALL	SETUSR
+	LD	C,12H
+	JP	L0291
+; ----------------------------------------------------------------------
+; INSERT - put the file at (L0984) with (L0986) blocks in its place in the
+; table, or add the blocks if it is there already
+; ----------------------------------------------------------------------
+INSERT:
 	LD	HL,00H
 	LD	(L097A),HL
 	LD	(L097C),HL
@@ -338,14 +364,391 @@ L03AA:	LD	HL,(TOTAL)
 	OR	A
 	SBC	HL,BC
 	POP	HL
-	JR	C,L03C4
+	RET	C
 	LD	(LARGST),HL
-L03C4:	CALL	SETUSR
-	LD	C,12H
-	JP	L0291
+	RET
 ERRMEM:	LD	HL,FLAGS
 	RES	1,(HL)
 	CALL	MSGMEM
+	JP	00H
+; ----------------------------------------------------------------------
+; GETARG - the argument in capitals to ARG, without its prefix. The FCB has
+; no drive and user number if a path is longer than a file name, so both are
+; taken from the prefix here
+; ----------------------------------------------------------------------
+GETARG:	LD	HL,80H
+	LD	B,(HL)
+	LD	DE,ARG
+	LD	C,79
+	INC	B
+	JR	GETAR2
+GETAR1:	INC	HL
+	LD	A,(HL)
+	CP	' '+1
+	JR	C,GETAR2		; blanks before the argument
+	JR	GETAR4
+GETAR2:	DJNZ	GETAR1
+	JR	GETAR9
+GETAR3:	INC	HL
+	LD	A,(HL)
+	CP	' '+1
+	JR	C,GETAR9		; blank: the end
+GETAR4:	CP	';'
+	JR	Z,GETAR9
+	CALL	UPPER
+	LD	(DE),A
+	INC	DE
+	CP	':'
+	JR	NZ,GETAR5
+	PUSH	HL
+	PUSH	BC
+	CALL	PREFIX
+	POP	BC
+	POP	HL
+	LD	DE,ARG
+	JR	GETAR8
+GETAR5:	CP	'\'
+	JR	Z,GETAR6
+	CP	'/'
+	JR	NZ,GETAR7
+GETAR6:	LD	(SLASH),DE		; behind the last "/"
+	JR	GETAR8
+GETAR7:	CP	'*'
+	JR	Z,GETARW
+	CP	'?'
+	JR	NZ,GETAR8
+GETARW:	LD	A,1
+	LD	(WILD),A
+GETAR8:	DEC	C
+	JR	Z,GETAR9
+	DJNZ	GETAR3
+GETAR9:	XOR	A
+	LD	(DE),A
+	LD	A,(5CH)			; no drive: the current one, 1 = A
+	OR	A
+	RET	NZ
+	LD	C,19H
+	CALL	05H
+	INC	A
+	LD	(5CH),A
+	RET
+PREFIX:	LD	HL,ARG
+	LD	DE,0			; E = user number, D = 1: there is one
+PREFI1:	LD	A,(HL)
+	INC	HL
+	CP	':'
+	JR	Z,PREFI3
+	SUB	'0'
+	CP	10
+	JR	NC,PREFI2
+	LD	C,A
+	LD	A,E
+	LD	D,1
+	CP	20			; too high: SETUSR refuses it
+	JR	NC,PREFI1
+	ADD	A,A
+	ADD	A,A
+	ADD	A,E
+	ADD	A,A
+	ADD	A,C
+	LD	E,A
+	JR	PREFI1
+PREFI2:	SUB	'A'-'0'
+	CP	16
+	JR	NC,PREFI1
+	INC	A
+	LD	(5CH),A
+	JR	PREFI1
+PREFI3:	DEC	D
+	RET	NZ
+	LD	A,E
+	LD	(DIRUSR),A
+	RET
+; ----------------------------------------------------------------------
+; FINDFD - look for the module FATDIR of the drive. FATBAS stays 0 if there is
+; none, or if the user area or the drive has no directories
+; ----------------------------------------------------------------------
+FINDFD:	LD	A,(DIRUSR)
+	OR	A
+	RET	NZ
+	CALL	SETUSR
+	LD	HL,FATNAM
+	LD	DE,80H
+	LD	BC,8
+	LDIR
+	LD	L,0
+	CALL	USRFN
+	OR	A
+	JR	Z,FINDF9
+	LD	(FATBAS),A
+	LD	A,1			; current directory
+	CALL	FATFN
+	PUSH	AF
+	LD	A,D
+	LD	(HOST),A		; 0FAH = FATMGR, else tdfsd
+	POP	AF
+	OR	A
+	JR	Z,FINDF1
+	XOR	A			; a CP/M drive
+	LD	(FATBAS),A
+	JR	FINDF9
+FINDF1:	LD	DE,SAVCWD
+	CALL	GETREC
+	LD	DE,PATH
+	CALL	GETREC
+	CALL	CHOOSE
+FINDF9:	JP	RSTUSR
+GETREC:	LD	HL,80H			; path in the record to DE
+	LD	BC,64
+	LDIR
+	RET
+FATFN:	LD	HL,FATBAS		; function A of FATDIR
+	ADD	A,(HL)
+	LD	L,A
+USRFN:	LD	A,(5CH)
+	DEC	A
+	LD	E,A
+	LD	D,0
+	LD	H,D
+	OR	10H
+	LD	B,A
+	LD	C,29H
+	JP	50H
+; ----------------------------------------------------------------------
+; CHOOSE - from ARG: the directory (DIRID, PATH) and the names (in the FCB) to
+; list. A name without wild cards can be a directory
+; ----------------------------------------------------------------------
+CHOOSE:	LD	A,(ARG)
+	OR	A
+	RET	Z			; DEFFCB has made it all names
+	LD	A,(WILD)
+	OR	A
+	JR	NZ,CHOOS1
+	LD	HL,ARG
+	CALL	CHDIR
+	JR	NZ,CHOOS1
+	CALL	ENTER			; all of it is a directory
+ALLNAM:	LD	HL,5DH
+	LD	B,0BH
+ALLNA1:	LD	(HL),'?'
+	INC	HL
+	DJNZ	ALLNA1
+	RET
+CHOOS1:	LD	HL,(SLASH)
+	LD	A,H
+	OR	L
+	RET	Z			; names in the current directory
+	LD	A,(HL)			; the path, with its last "/" only if that
+	PUSH	AF			; is the root
+	PUSH	HL
+	LD	(HL),0
+	LD	DE,ARG+1
+	SBC	HL,DE			; (OR has cleared the carry)
+	JR	Z,CHOOS2
+	ADD	HL,DE
+	DEC	HL
+	LD	(HL),0
+CHOOS2:	LD	HL,ARG
+	CALL	CHDIR
+	LD	HL,MSGNFD
+	JP	NZ,FAIL
+	CALL	ENTER
+	POP	HL
+	POP	AF
+	LD	(HL),A
+	OR	A
+	JR	Z,ALLNAM
+	LD	DE,5DH			; the names
+	LD	B,8
+	CALL	PARSE
+	LD	DE,65H
+	LD	B,3
+PARSE:	LD	A,(HL)			; up to "." or the end
+	OR	A
+	JR	Z,PARSE2
+	INC	HL
+	CP	'.'
+	JR	Z,PARSE2
+	CP	'*'
+	JR	Z,PARSE3
+	INC	B
+	DEC	B
+	JR	Z,PARSE			; too long
+	LD	(DE),A
+	INC	DE
+	DEC	B
+	JR	PARSE
+PARSE2:	LD	C,' '
+	JR	PARSE4
+PARSE3:	LD	C,'?'
+PARSE4:	INC	B
+PARSE5:	DEC	B
+	JR	Z,PARSE6
+	LD	A,C
+	LD	(DE),A
+	INC	DE
+	JR	PARSE5
+PARSE6:	LD	A,C
+	CP	'?'
+	RET	NZ
+PARSE7:	LD	A,(HL)			; behind "*"
+	OR	A
+	RET	Z
+	INC	HL
+	CP	'.'
+	JR	NZ,PARSE7
+	RET
+CHDIR:	LD	DE,80H			; to the path at HL, Z if done
+	LD	BC,80
+	LDIR
+	XOR	A
+	CALL	FATFN
+	OR	A
+	RET
+; ENTER - now in the directory: get its path and its number, and go back
+ENTER:	LD	A,1
+	CALL	FATFN
+	LD	DE,PATH
+	CALL	GETREC
+	LD	HL,0
+	LD	(INDEX),HL
+	DEC	HL
+	LD	(DIRID),HL
+	LD	HL,QNAMES
+	CALL	FIND
+	LD	HL,0			; no entries: the root
+	JR	NZ,ENTER1
+	LD	HL,(80H+22)
+ENTER1:	LD	(DIRID),HL
+	LD	HL,0
+	LD	(INDEX),HL
+	LD	HL,SAVCWD
+	JR	CHDIR
+; FIND - next entry of DIRID for the names at HL to the record, Z if found.
+FIND:	LD	DE,(INDEX)
+	LD	(80H),DE
+	LD	A,16H			; with hidden, system, directories
+	LD	(82H),A
+	LD	DE,83H
+	LD	BC,11
+	LDIR
+	LD	HL,(DIRID)
+	LD	(80H+22),HL
+	LD	A,5
+	CALL	FATFN
+	LD	HL,(80H)
+	LD	(INDEX),HL
+	OR	A
+	RET
+; ----------------------------------------------------------------------
+; LSTFAT - the entries of a directory
+; ----------------------------------------------------------------------
+LSTFAT:	CALL	SETUSR
+	LD	A,(PATH+1)		; not the root: name it
+	LD	(DIRLIN),A
+LSTFA1:	LD	HL,5DH
+	CALL	FIND
+	JP	NZ,RSTUSR
+	LD	A,(82H)			; "." and ".."
+	CP	'.'
+	JR	Z,LSTFA1
+	LD	HL,82H
+	LD	DE,NEWNAM
+	LD	BC,11
+	LDIR
+	LD	HL,NEW
+	LD	(L0984),HL
+	LD	HL,0
+	LD	(L0986),HL
+	LD	A,(80H+13)		; attributes
+	RRCA
+	JR	NC,LSTFA2
+	LD	HL,NEWNAM+8		; read-only
+	SET	7,(HL)
+LSTFA2:	BIT	3,A			; directory (bit 4 before RRCA)
+	JR	Z,LSTFA3
+	CALL	ISAREA
+	JR	Z,LSTFA1
+	LD	HL,(NDIRS)
+	INC	HL
+	LD	(NDIRS),HL
+	LD	A,1
+	LD	(DIRLIN),A
+	XOR	A
+	JR	LSTFA9
+LSTFA3:	CALL	SIZEBL
+	LD	(L0986),HL
+	LD	A,1
+LSTFA9:	LD	(NEW),A
+	CALL	INSERT
+	JR	LSTFA1
+; SIZEBL - size in the record to HL blocks, rounded up
+SIZEBL:	LD	HL,(80H+18)
+	LD	DE,(80H+20)
+	LD	BC,1023			; in K
+	ADD	HL,BC
+	JR	NC,SIZEB1
+	INC	DE
+SIZEB1:	LD	B,10
+	LD	A,(L0975)		; K in a block, a power of 2
+SIZEB2:	SRL	D
+	RR	E
+	RR	H
+	RR	L
+	DJNZ	SIZEB2
+SIZEB3:	RRCA
+	RET	C
+	SRL	E			; halve and round up
+	RR	H
+	RR	L
+	JR	NC,SIZEB3
+	INC	HL
+	JR	SIZEB3
+; ISAREA - Z if the entry is a user area of tdfsd, a directory 1 to 31 in the
+; root. It can't be entered
+ISAREA:	LD	A,(HOST)
+	CP	0FAH
+	JR	Z,NOAREA
+	LD	A,(PATH+1)
+	OR	A
+	RET	NZ
+	LD	HL,(84H)		; one or two characters
+	LD	DE,2020H
+	SBC	HL,DE
+	RET	NZ
+	LD	A,(82H)
+	SUB	'0'
+	CP	10
+	JR	NC,NOAREA
+	LD	C,A
+	LD	A,(83H)
+	CP	' '
+	JR	Z,ISARE1
+	SUB	'0'
+	CP	10
+	JR	NC,NOAREA
+	LD	B,A
+	LD	A,C
+	ADD	A,A
+	ADD	A,A
+	ADD	A,C
+	ADD	A,A
+	ADD	A,B
+	LD	C,A
+ISARE1:	LD	A,C
+	DEC	A
+	CP	31
+	JR	NC,NOAREA
+	XOR	A
+	RET
+NOAREA:	OR	1
+	RET
+; FAIL - message HL on the console, then the end
+FAIL:	LD	A,(FLAGS)
+	AND	0FDH
+	LD	(FLAGS),A
+	CALL	PUTZ
+	CALL	RSTUSR
 	JP	00H
 DIV8:	SRL	H
 	RR	L
@@ -391,7 +794,12 @@ L0426:	LD	(L098E),A
 	BIT	1,(HL)
 	JR	NZ,L0442
 	LD	HL,00H
-	LD	DE,13H
+	LD	DE,13H			; lines on a screen
+	LD	A,(DIRLIN)
+	OR	A
+	JR	Z,L0435
+	DEC	DE
+L0435:	LD	A,(L098E)
 L0436:	ADD	HL,DE
 	DEC	A
 	JR	NZ,L0436
@@ -417,13 +825,22 @@ L0456:	LD	(L098C),DE
 	LD	(L0998),HL
 	ADD	HL,DE
 	LD	(L099A),HL
-L0469:	CALL	MARGIN
+L0469:	XOR	A
+	LD	(OVER),A
+	CALL	MARGIN
 	LD	A,(L098E)
 	LD	B,A
 	LD	HL,L0994
 	JR	L048B
-L0475:	CALL	PRMSG
-	DB	'    ',' '+80H
+L0475:	LD	A,(OVER)
+	OR	A
+	LD	A,0
+	LD	(OVER),A
+	JR	NZ,L0476
+	CALL	PRMSG
+	DB	' '+80H
+L0476:	CALL	PRMSG
+	DB	'   ',' '+80H
 	LD	A,(FLAGS)
 	BIT	0,A
 	JR	Z,L048B
@@ -480,7 +897,17 @@ ENTRY:	LD	E,(HL)
 	POP	HL
 	JR	NC,L0521
 	CALL	ENTADR
+	LD	A,(FATBAS)		; a directory has 0 before its name
+	OR	A
+	JR	Z,PRFILE
+	LD	A,(HL)
+	OR	A
+	JR	NZ,PRFILE
 	INC	HL
+	CALL	PRNAME
+	CALL	PRDIR
+	JR	L051A
+PRFILE:	INC	HL
 	CALL	PRNAME
 	LD	E,(HL)
 	INC	HL
@@ -503,6 +930,7 @@ L0504:	DJNZ	L0500
 	JR	L0517
 L0514:	CALL	DEC3
 L0517:	CALL	MSGKRE
+L051A:
 	LD	HL,(L0992)
 	DEC	HL
 	LD	(L0992),HL
@@ -544,10 +972,10 @@ L0587:	CALL	PRMSG
 	CALL	MARGIN
 	XOR	A
 	LD	(NZERO),A
-	LD	HL,(COUNT)
+	CALL	NFILES
 	CALL	DEC5
 	CALL	L08BE
-	LD	HL,(COUNT)
+	CALL	NFILES
 	DEC	HL
 	LD	A,H
 	OR	L
@@ -581,7 +1009,96 @@ L05DA:	ADD	A,41H
 	CALL	KBYTES
 	CALL	L08CC
 	CALL	PRMSG
-	DB	0DH,0AH,8AH
+	DB	0DH,8AH
+	LD	A,(DIRLIN)
+	OR	A
+	CALL	NZ,PRPATH
+	CALL	PRMSG
+	DB	0DH,8AH
+	RET
+NFILES:	LD	HL,(COUNT)
+	LD	DE,(NDIRS)
+	OR	A
+	SBC	HL,DE
+	RET
+; PRPATH - the directory that is listed, and the number of directories in it
+PRPATH:	CALL	MARGIN
+	CALL	PRMSG
+	DB	'    Directory',' '+80H
+	LD	A,(5CH)
+	ADD	A,40H
+	CALL	PUTC
+	CALL	PRMSG
+	DB	':'+80H
+	LD	HL,PATH
+	CALL	PUTZ
+	LD	HL,(NDIRS)
+	LD	A,H
+	OR	L
+	JR	Z,PRPAT2
+	PUSH	HL
+	CALL	PRMSG
+	DB	',',' '+80H
+	CALL	PRNUM
+	CALL	PRMSG
+	DB	' SUBDIRECTO','R'+80H
+	POP	HL
+	DEC	HL
+	LD	A,H
+	OR	L
+	JR	NZ,PRPAT1
+	CALL	PRMSG
+	DB	'Y'+80H
+	JR	PRPAT2
+PRPAT1:	CALL	PRMSG
+	DB	'IE','S'+80H
+PRPAT2:	CALL	PRMSG
+	DB	0DH,8AH
+	RET
+; PRNUM - HL without leading blanks
+PRNUM:	LD	C,0			; digits
+PRNUM1:	LD	DE,10			; HL / 10
+	PUSH	BC
+	LD	BC,0FFFFH
+	OR	A
+PRNUM2:	INC	BC
+	SBC	HL,DE
+	JR	NC,PRNUM2
+	ADD	HL,DE
+	LD	A,L
+	ADD	A,'0'
+	LD	H,B
+	LD	L,C
+	POP	BC
+	PUSH	AF
+	INC	C
+	LD	A,H
+	OR	L
+	JR	NZ,PRNUM1
+PRNUM3:	POP	AF
+	CALL	PUTC
+	DEC	C
+	JR	NZ,PRNUM3
+	RET
+PUTZ:	LD	A,(HL)			; text at HL, ended by 0
+	INC	HL
+	OR	A
+	RET	Z
+	CALL	PUTC
+	JR	PUTZ
+; PRDIR - <DIR> in place of the size: 4 or 8 places, but <DIR> needs 5
+PRDIR:	LD	A,(FLAGS)
+	BIT	0,A
+	JR	Z,PRDIR1
+	CALL	PRMSG
+	DB	'  ',' '+80H
+PRDIR1:	CALL	PRMSG
+	DB	'<DIR','>'+80H
+	LD	A,(FLAGS)
+	BIT	0,A
+	RET	NZ
+	LD	A,1			; one place wider than a size
+	LD	(OVER),A
 	RET
 KBYTES:	EX	DE,HL
 	LD	A,(L0975)
@@ -982,6 +1499,10 @@ MSGNET:	CALL	PRMSG
 MSGPRV:	CALL	PRMSG
 	DB	0DH,0AH,'Non-privileged user',07H,0DH,8AH
 	RET
+MSGNFD:	DB	0DH,0AH,'Directory not found',07H,0DH,0AH,0
+MSGNDR:	DB	0DH,0AH,'No directories on this drive',07H,0DH,0AH,0
+FATNAM:	DB	'FATDIR  '
+QNAMES:	DB	'???????????'
 ALLFCB:	DB	'?'
 	DB	0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
 LABEL:	DB	0E5H
@@ -1022,6 +1543,20 @@ JDAY:	DW	1F41H
 YEAR:	DB	00H			; since 1900
 MONTH:	DB	00H
 DAY:	DB	00H			; 0 = no date
+FATBAS:	DB	0			; first function of FATDIR, 0 = none
+HOST:	DB	0
+DIRID:	DW	0FFFFH			; directory to list, 0FFFFH = current
+INDEX:	DW	0			; next entry for FIND
+NDIRS:	DW	0
+DIRLIN:	DB	0			; not 0: show the line with the directory
+OVER:	DB	0			; the last column was one wider
+SLASH:	DW	0			; behind the last "/" of ARG, or 0
+WILD:	DB	0
+NEW:	DB	0			; 0 = directory, 1 = file
+NEWNAM:	DS	11
+SAVCWD:	DS	64
+PATH:	DS	64
+ARG:	DS	81
 	DS	128
 STACK:
 
