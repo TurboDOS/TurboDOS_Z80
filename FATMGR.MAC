@@ -36,8 +36,8 @@
 ;      current directories that are not there any more become the root.
 ;    - A sector that can't be written makes the function fail, and is
 ;      dropped: it must not get to another disk later.
-;    - T-functions 11 and 42 don't get to FILMGR for a FAT drive: it
-;      would treat the disk as a CP/M one (42 would write to it).
+;    - T-function 11 doesn't get to FILMGR for a FAT drive: it would
+;      treat the disk as a CP/M one. (42 doesn't in either.)
 ;    - An error while the FAT is read is an error, not an end of file.
 ;    - T-function 19 can show 1 GB at most, and shows that for more.
 ;    - The disk driver must have 512-byte sectors, and gets its disk

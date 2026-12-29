@@ -35,7 +35,7 @@ HANDLE = b'\x71\xfa'                        # FCB+16 of an open file
 TODAY = 17257 + 11688                       # some day in 2027
 
 BUSY = ['OPN'] * 4 + ['MAK'] * 3 + ['CLS'] * 4 + ['DEL', 'REN', 'SFA', 'CFS', 'RSF', 'WSF', 'RRF', 'WRF'] + \
-    ['RSF', 'WSF', 'RRF', 'WRF'] * 4 + ['DIR', 'TOF', 'TMF', 'TLR', 'TFR', 'SFL', 'RFL', 'RAV', 'RDM'] + \
+    ['RSF', 'WSF', 'RRF', 'WRF'] * 4 + ['DIR', 'TOF', 'TMF', 'TLR', 'TFR', 'SFL', 'RFL', 'RAV', 'RDM', 'RDD'] + \
     ['T41'] * 5 + ['POS'] * 3 + ['DATE', 'NEXT']
 
 
@@ -243,7 +243,7 @@ def rand(t, rnd, steps, drives, fs, clean):
                     r = t.op('SNF', p, n, **k)
             elif o != 'NEXT':
                 t.op(o, p, n, **k)
-        elif o in ('RAV', 'RDM'):
+        elif o in ('RAV', 'RDM', 'RDD'):
             if o == 'RDM':              # the Z80 one writes the lengths of open files
                 closeall()
                 t.fcb(fs * 3, newfcb(cur + 1, b'NOTHERE    '))

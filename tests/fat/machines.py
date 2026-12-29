@@ -195,9 +195,10 @@ class I86(Machine):
         m.mem_write(self.CS, code)
         m.mem_write(self.DS + 0, data[:dlen * 16])
         n = len(NAMES)
-        t = struct.unpack(f'<{n + 4}H', code[:2 * n + 8])
+        t = struct.unpack(f'<{n + 5}H', code[:2 * n + 10])
         self.dskast, self.jdate, self.usrfc = t[:3]
-        self.entry, self.driver = dict(zip(NAMES, t[3:])), t[-1]
+        self.entry = dict(zip(NAMES, t[3:]))
+        self.driver, self.entry['RDD'] = t[3 + n:]
         self.put(self.dskast, b'\x80\0\0' * 16)
         m.hook_add(uc.UC_HOOK_INTR, self.intr)
         self.error = None
