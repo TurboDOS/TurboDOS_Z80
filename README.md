@@ -7,15 +7,15 @@ M80. 50 of them match the shipped objects in code and data, relocation,
 external references, public symbols and start address. The other 11 were
 changed since 1.43, and there are two new modules, `FANLED` and `ATTACH`.
 
-## Release 1.44: ready to run
+## Release 1.45: ready to run
 
-[`images/turbodos-1.44-z80-simh.zip`](images/turbodos-1.44-z80-simh.zip) is a
-bootable disk with TurboDOS 1.44 for RomWBW, for the SIMH simulator. It needs
+[`images/turbodos-1.45-z80-simh.zip`](images/turbodos-1.45-z80-simh.zip) is a
+bootable disk with TurboDOS 1.45 for RomWBW, for the SIMH simulator. It needs
 no server and no CP/M. All commands are on it, and all sources with command
 files that rebuild the system on the disk itself.
 
 ```
-unzip images/turbodos-1.44-z80-simh.zip && cd turbodos-z80
+unzip images/turbodos-1.45-z80-simh.zip && cd turbodos-z80
 altairz80 turbodos.sim
 ```
 
@@ -26,13 +26,13 @@ on a real board. The zip has a ROM with
 [RomWBW](https://github.com/wwarthen/RomWBW) by Wayne Warthen (GNU AGPL,
 version 3).
 
-**Min-eZ.** [`Min-Ez/turbodos-1.44-minez.zip`](Min-Ez/turbodos-1.44-minez.zip)
+**Min-eZ.** [`Min-Ez/turbodos-1.45-minez.zip`](Min-Ez/turbodos-1.45-minez.zip)
 is a standalone single-user system for the Min-eZ V1.1M (eZ80F91), started from
 its CP/M: a microSD card image and the same files in folders, with all sources,
 DO files that rebuild it, all commands, an editor and a quick start guide. The
 rebuild and the card image were tested in simulators, not yet on a board.
 
-**AgonLight2.** [`Agon/turbodos-1.44-agonlight2.zip`](Agon/turbodos-1.44-agonlight2.zip)
+**AgonLight2.** [`Agon/turbodos-1.45-agonlight2.zip`](Agon/turbodos-1.45-agonlight2.zip)
 is the same for the AgonLight2 (eZ80F92), started from MOS: copy a folder to the
 SD card. Tested in the Agon emulator, not yet on a board.
 
