@@ -20,7 +20,7 @@ Each folder in capital letters is also a user area on drive C.
 |---|---|---|
 | sdcard | | The folder tdos for the SD card |
 | RUN | 0 | The system AGSGL.SYS, all TurboDOS commands, MOSXFER and the editor TE |
-| OS | 3 | The source of every TurboDOS module, the package lists, the source of DATE and DIR, and the .REL files made from them |
+| OS | 3 | The source of every TurboDOS module, the package lists, the source of DATE, DIR, CD, MKDIR and RMDIR, and the .REL files made from them |
 | AGON | 4 | The Agon drivers, MOSXFER, and the .GEN and .PAR files of the system AGSGL and the loader AGLOAD |
 | NETWORK | 5 | Network drivers and example systems. You don't need them for the single-user system |
 | EDITOR | 6 | The source and the license of the editor TE |
@@ -127,7 +127,7 @@ Press RESET and start TurboDOS again.
 
 **Two files are outside drive C**: "agload.com" and "tdos.bin". You need new ones only if you change the loader or TDOS.ASM. For the loader, type "MOSXFER AGLOAD.COM MOS:/tdos/agload.com" in user area 4, and keep a copy of the old one on your PC. TDOS.ASM needs the assembler ez80asm: "ez80asm TDOS.ASM tdos.bin".
 
-Only DATE and DIR have source. The other commands are the programs of the original release.
+Only DATE, DIR, CD, MKDIR and RMDIR have source. The other commands are the programs of the original release.
 
 ## The Editor TE
 

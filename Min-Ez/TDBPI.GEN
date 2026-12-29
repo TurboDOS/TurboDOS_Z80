@@ -8,6 +8,8 @@ BNKMGR		; Banked-memory manager (56 KB TPA in bank 1)
 NETREQ		; Make requests of other systems (tdfsd)
 MSGFMT		; Message formatter (needed by NETREQ)
 BNKREQ		; Banked NETLOD, NETRDF, NETWRF (tdfsd drives)
+FATMGR		; FAT12 and FAT16 disks (O:)
+USRSUP		; User-defined functions, for the directories of FATMGR
 EZNITNET	; Min-eZ init, with network
 EZRTC		; Timer 1 60 Hz (MADL=1 RETI.L, banked-safe) + BCD RTC
 PATCH		; Patch area for 1.43 OPNFIL fix

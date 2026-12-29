@@ -3,9 +3,10 @@
 The TurboDOS Z80 1.45 operating-system modules as M80 source (`*.MAC`). They
 were disassembled from the shipped `.REL` files of release 1.43, and every
 module of that release has source here: 61 files, which assemble with Microsoft
-M80. 50 of them match the shipped objects in code and data, relocation,
-external references, public symbols and start address. The other 11 were
-changed since 1.43, and there are two new modules, `FANLED` and `ATTACH`.
+M80. 48 of them match the shipped objects in code and data, relocation,
+external references, public symbols and start address. The other 13 were
+changed since 1.43, and there are three new modules, `FANLED`, `ATTACH` and
+`FATMGR`.
 
 ## Release 1.45: ready to run
 
@@ -54,6 +55,8 @@ The disk for PCs (8086) is in
 | `ATTACH` | New, optional: use the console from another machine (see below) |
 | `CMDINT` | The address of the command line buffer is public, as `CLBPTR`, for `FANLED` |
 | `FANLED` | New: line editor with recall of the last command, in the place of `INPLN` (see below) |
+| `FATMGR` | New, optional: FAT12 and FAT16 disks (see below) |
+| `FILMGR`, `BUFMGR`, `TPCSUP` | They call `FATMGR` first, if it is in the system |
 | `FILMGR` | Opening `$.DIR` or `$.DSK` with CR = 0FFH returns 0 for the S1 byte (the Software 2000 patch 1.43-01, now in the source) |
 | `LCLUSR` | New sign-on line, `TurboDOS 1.45, (c) 1986 Software 2000, Inc., 2026 Lodden Services, LLC`, without the serial number |
 | `CONTBL`, `DSPCHR`, `LCLUSR` | Room for several user sessions: `CONAST` has four entries, the dispatcher calls the optional `SESSWP`, and `CONNUM` is the user's entry in `CONAST`. Without a module like `Agon/AGSES.MAC` nothing changes |
@@ -121,6 +124,46 @@ A program waits when the output of an attached console is not fetched; after
 `AGATT` for the AgonLight2. `TDATT` for the Min-eZ has a driver of its own for this,
 `Min-Ez/EZATT.MAC`, with several sessions to attach to.
 
+### FAT disks
+
+`FATMGR` lets TurboDOS use disks of DOS, Windows and Linux: FAT12 and FAT16, with
+512-byte sectors and up to 2 GB, but not FAT32. It is the FATMGR of TurboDOS86
+(`pcsmp/`), ported to the Z80. All programs and commands use files on such a drive
+as on any other. It is in no package. To add it to a system:
+
+```
+FATMGR                  in the .GEN file
+USRSUP
+DSKAST+2A = 10,DSKDRC   in the .PAR file: a drive of a disk driver with FAT units
+```
+
+The disk driver has to serve the FAT disk from its first sector, which holds the
+parameters of the disk, and return a disk specification table for 512-byte
+sectors. `Min-Ez/EZDSKSD.MAC` does so for the partitions of an SD card, and says
+how at its top. `TDSGL`, `TDBPI` and `TDMUL` for the Min-eZ have FATMGR.
+
+* **Files** belong to user 0. Names are 8.3; long names of Windows are not shown.
+  A file keeps its exact length until a program writes to it, and then grows by
+  records of 128 bytes.
+* **Directories.** `CD`, `MKDIR`, `RMDIR` and `DIR` take paths, such as
+  `CD O:/LETTERS`. Every other command works in the current directory of the drive.
+  Each session, and each machine on the network, has its own. Programs use
+  T-function 41, module `FATDIR`, with the functions that the 8086 Programmer's
+  Guide describes (Chapter 5, "FATDIR Module"): L = function, B = 10H + drive,
+  E = drive, D = the second parameter, and the record at the DMA address.
+* **Taking a disk out.** Run `CHANGE` first. It writes everything out.
+* **Memory.** 9.1 KB of the memory of the system, bank 0 in a banked one. It needs
+  no more for open files: there is room for 24 at a time. A bank of 32 KB, as the
+  RomWBW systems have, is too small.
+* **Not with `FASLOD`,** which reads programs past FILMGR, from the blocks in the
+  directory entry. `BNKMGR` and `EZBKMGR` load programs through FILMGR.
+* **Not on the AgonLight2.** Its card belongs to MOS, and two systems must not
+  write to one disk. `MOSXFER` copies files there.
+
+`FATMGR.MAC` and `FATMGR.A` have the same routines, tables and order, and a change
+to one goes into the other. [`tests/fat/`](tests/fat/README.md) runs the same file
+operations on both and compares the results and the disks.
+
 ## Build the distribution
 
 `build/build-dist.sh OUTDIR` assembles every module, builds the seven standard
@@ -132,9 +175,12 @@ distribution.
 
 ## Commands
 
-`cmds/` has the source of two commands, `DATE` and `DIR`, disassembled from the
-`.COM` files of release 1.43 and corrected for years after 1999 (see the head
-of each file). `cmds/build.sh OUTDIR` builds them. It needs `M80.COM` and
+`cmds/` has the source of five commands. `DATE` and `DIR` were disassembled from
+the `.COM` files of release 1.43 and corrected for years after 1999 (see the head
+of each file). `DIR` also takes paths, and shows directories, on FAT drives and on
+drives of tdfsd. `CD`, `MKDIR` and `RMDIR` are for the same drives and were ported
+from TurboDOS86. Write `/` in paths: `\` separates commands at the prompt.
+`cmds/build.sh OUTDIR` builds them. It needs `M80.COM` and
 `GEN.COM` in `TOOLSZ80`.
 
 ## Boards

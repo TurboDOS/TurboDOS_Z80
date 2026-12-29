@@ -36,6 +36,8 @@ DSPCHR		; Dispatcher for several processes
 MEMMGR		; Memory
 COMSUB		; Common subroutines
 SYSNIT		; Cold start
+FATMGR		; FAT12 and FAT16 disks (O:)
+USRSUP		; User-defined functions, for the directories of FATMGR
 ; Min-eZ
 EZBKMGR		; Bank manager without common memory, in place of BNKMGR
 EZBNK2		; Bank driver for it, in place of EZBNK

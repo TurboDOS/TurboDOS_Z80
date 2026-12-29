@@ -40,6 +40,7 @@ DSPCHR		; Dispatcher for several processes
 MEMMGR		; Memory
 COMSUB		; Common subroutines
 SYSNIT		; Cold start
+;FATMGR		; FAT12 and FAT16 disks (O:): see README before you add it
 ; Network
 CPMSUP		; Seldom-used CP/M functions
 NETREQ		; Make requests of other systems (tdfsd)

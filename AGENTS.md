@@ -176,7 +176,8 @@ disagree, tell John before you pick one.
 | `build/build-dist.sh OUTDIR` | assemble all modules and build the packages: a Z80 distribution with no 1986 `.REL` file |
 | `build/verify.sh [OUTDIR]` | assemble every module and compare it with the shipped 1.43 object (`build/relcmp.py`) |
 | `build/changed-1.44.txt` | the modules that differ from 1.43 on purpose |
-| `cmds/` | DATE and DIR sources, `cmds/build.sh OUTDIR` |
+| `cmds/` | DATE, DIR, CD, MKDIR and RMDIR sources, `cmds/build.sh OUTDIR` |
+| `tests/fat/` | runs the same file operations on `FATMGR.MAC` and on TurboDOS86 `pcsmp/FATMGR.A`, and compares results and disks; see its README |
 | `Min-Ez/` | Min-eZ drivers (`.MAC`, CRLF), `.GEN`/`.PAR` for TDSGL, TDBPI, TDMUL (two sessions, no common memory), TDATT (sessions to attach to) and the loader TDLOAD; its README has the memory map, the drives and the differences from the guide |
 | `Agon/` | AgonLight2 (eZ80F92, MOS) drivers (`.MAC`, CRLF), `.GEN`/`.PAR` for AGSGL, AGNET (serial), AGETH (Ethernet; AGATT is the same with ATTACH), AGMUL (AGETH with two sessions), AGALL (AGMUL with ATTACH), AGBIG (two sessions of 63 KB; uses `EZBKMGR` and `EZSES` from `Min-Ez/`), the loader AGLOAD and the command MOSXFER (needs `USRSUP` and `AGMOSF` in the system), `build.sh`, `test/gate.py`; see its README |
 | `package/` | `mkpackage.py BOARD OUTDIR` makes the standalone zip of a board (settings in `BOARD/package/`), `simtest.py` rebuilds it under TurboDOS in SIMH and compares; see its README and the skill `turbodos-package` |
@@ -203,6 +204,10 @@ them, run `Min-Ez/sim/sessions.sh`, which starts TDSGL, TDMUL and, with `TDFSD`
 set, TDBPI and TDATT in a simulator of the whole board (it needs Rust). After a change to a disk or console driver, run the
 simulator, `Min-Ez/sim/run.sh` (it needs `L80.COM` too), then test on John's
 board, which hangs off a Raspberry Pi. It also tests the line editor `FANLED`.
+
+FATMGR: after a change to it, or to `pcsmp/FATMGR.A` in TurboDOS86, run
+`tests/fat/` (its README has the commands). The two sources are kept in step:
+make the same change in both, with a pull request in each repository.
 
 Packages: after a change to a module, or to a driver, `.GEN` or `.PAR` of the
 Min-eZ or the AgonLight2, `package/mkpackage.py BOARD OUTDIR` and

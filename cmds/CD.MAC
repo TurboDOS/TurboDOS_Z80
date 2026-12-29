@@ -1,0 +1,170 @@
+; CD.MAC - show or change the current directory of a FAT or tdfsd drive.
+;
+;   CD                 show the current directory of the current drive
+;   CD O:              show that of drive O:
+;   CD SUB/DEEP        go to a directory, from the current one
+;   CD O:/SUB          the same on drive O:, from the root
+;   CD ..              go to the parent directory
+;
+; "\" works too, but not from the prompt: it separates commands there.
+; Port of pcsmp/CD.A of TurboDOS86. Uses T-function 41, module "FATDIR  ",
+; which is FATMGR in this machine, or any other server that has the drive.
+	.Z80
+	TITLE	CD
+	NAME	('CD')
+	CSEG
+CD:	LD	SP,STACK
+	LD	HL,80H			; end the command tail with a 0
+	LD	E,(HL)
+	LD	D,0
+	INC	HL
+	PUSH	HL
+	ADD	HL,DE
+	LD	(HL),D
+	POP	HL
+SKIP:	LD	A,(HL)			; to the argument
+	CP	' '
+	JR	Z,SKIP1
+	CP	9
+	JR	NZ,HAVARG
+SKIP1:	INC	HL
+	JR	SKIP
+HAVARG:	LD	(ARG),HL
+	LD	C,25			; current drive
+	CALL	5
+	LD	(DRV),A
+	LD	HL,(ARG)
+	LD	A,(HL)
+	INC	HL
+	LD	B,(HL)
+	INC	HL
+	OR	A
+	JR	Z,SHOWIT
+	LD	A,B
+	CP	':'
+	JR	NZ,GO
+	DEC	HL
+	DEC	HL
+	LD	A,(HL)
+	CALL	DRIVE
+	JP	NC,BADDIR
+	LD	(DRV),A
+	INC	HL
+	INC	HL
+	LD	A,(HL)
+	OR	A
+	JR	NZ,GO
+SHOWIT:	LD	A,1
+	LD	(SHOW),A
+GO:
+	LD	C,26
+	LD	DE,RECORD
+	CALL	5
+	LD	HL,MODNAM		; T-function 41: is there a FATDIR module
+	LD	DE,RECORD		; for the drive?
+	LD	BC,8
+	LDIR
+	LD	L,0
+	CALL	USRFN
+	OR	A
+	JR	Z,NOTFAT
+	LD	(BASE),A
+	LD	E,0FFH			; in a user area other than 0 only a FAT
+	LD	C,32			; drive has directories
+	CALL	5
+	OR	A
+	JR	Z,USROK
+	LD	A,1
+	CALL	FATFN
+	OR	A
+	JR	NZ,NOTFAT
+	LD	A,D
+	CP	0FAH			; FATMGR, not tdfsd?
+	LD	DE,NOTUSR
+	JR	NZ,ERROR
+USROK:	LD	A,(SHOW)
+	OR	A
+	JR	Z,CHDIR
+	LD	A,1			; GETCWD
+	CALL	FATFN
+	OR	A
+	JR	NZ,NOTFAT
+	LD	A,(DRV)
+	ADD	A,'A'
+	CALL	PUTC
+	LD	A,':'
+	CALL	PUTC
+	LD	HL,RECORD
+PRPATH:	LD	A,(HL)
+	INC	HL
+	OR	A
+	JR	Z,PRDONE
+	CALL	PUTC
+	JR	PRPATH
+PRDONE:	LD	DE,CRLF
+	JR	ERROR
+CHDIR:	LD	HL,(ARG)		; path to the record, without what comes
+	LD	DE,RECORD		; after it
+	LD	B,127
+COPY:	LD	A,(HL)
+	CP	' '+1
+	JR	C,COPIED
+	LD	(DE),A
+	INC	HL
+	INC	DE
+	DJNZ	COPY
+COPIED:	XOR	A
+	LD	(DE),A
+	CALL	FATFN			; CHDIR, function 0
+	OR	A
+	JR	Z,EXIT
+BADDIR:	LD	DE,NODIR
+	JR	ERROR
+NOTFAT:	LD	DE,NOFAT
+ERROR:	LD	C,9
+	CALL	5
+EXIT:	JP	0
+
+; FATFN - function A of the module, A = result. USRFN - T-function 41 for the
+; machine that has the drive, function L
+FATFN:	LD	HL,BASE
+	ADD	A,(HL)
+	LD	L,A
+USRFN:	LD	A,(DRV)
+	LD	E,A
+	LD	D,0
+	LD	H,D
+	OR	10H
+	LD	B,A
+	LD	C,41
+	JP	50H
+
+; DRIVE - letter in A to 0-15 (carry), or no carry
+DRIVE:	CP	'a'
+	JR	C,DRIVE1
+	SUB	20H
+DRIVE1:	SUB	'A'
+	CP	16
+	RET
+
+PUTC:	PUSH	HL
+	LD	E,A
+	LD	C,2
+	CALL	5
+	POP	HL
+	RET
+
+MODNAM:	DB	'FATDIR  '
+NOFAT:	DB	'Not a FAT drive.'
+CRLF:	DB	13,10,'$'
+NODIR:	DB	'Invalid directory.',13,10,'$'
+NOTUSR:	DB	'Directories belong to user 0.',13,10,'$'
+ARG:	DW	0
+DRV:	DB	0
+BASE:	DB	0
+SHOW:	DB	0
+RECORD:	DS	128
+	DS	64
+STACK:
+
+	END	CD

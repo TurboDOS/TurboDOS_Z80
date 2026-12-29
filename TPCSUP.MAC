@@ -19,6 +19,7 @@
 	EXTRN	FREFIL,FRELEP,GETCRA,GETDMA,GETPFA,GETS1A
 	EXTRN	GETTFF,GETTFL,LOKFIL,LOKLEN,LOKOFF,MAKFIL
 	EXTRN	MAKLOK,OPNFIL,RESFCB,SELFCB,SETPFA
+	EXTRN	FATTOF,FATTMF,FATTLR,FATTFR,FATSFL,FATRFL
 
 	CSEG
 
@@ -27,7 +28,10 @@
 ;    B = sharing vector, DE = FCB address
 ;    L = 0 open, 1 also return S1, -1 also return the length
 ;------------------------------------------------------------
-TOFFCN::	CALL	SELFCB	; select the FCB
+TOFFCN::	CALL	FATTOF	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	SELFCB	; select the FCB
 	LD	A,(IX+51)	; PD+51: saved L, the three-way flag
 	OR	A
 	JR	Z,TOF1
@@ -117,7 +121,10 @@ TOFERR:	JP	EXITA
 ;  TMFFCN - T-function 45, make file (sharing).
 ;    B = sharing vector, DE = FCB address
 ;------------------------------------------------------------
-TMFFCN::	CALL	SELFCB	; select the FCB
+TMFFCN::	CALL	FATTMF	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	SELFCB	; select the FCB
 	CALL	GETS1A
 	LD	(HL),0	; S1 = 0
 	LD	A,(IX+48)	; PD+48: saved B, the sharing vector
@@ -136,7 +143,10 @@ TMFCLR:	LD	(HL),A	; exact length = 0
 ;  TLRFCN - T-function 46, lock region.
 ;    DE = FCB address, DMA area = offset and length
 ;------------------------------------------------------------
-TLRFCN::	CALL	SELFCB	; select the FCB
+TLRFCN::	CALL	FATTLR	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	SELFCB	; select the FCB
 	CALL	RESFCB	; restore it from the open-file entry
 	OR	A
 	JR	NZ,TLRXIT
@@ -152,7 +162,10 @@ TLRXIT:	JP	EXITA
 ;  TFRFCN - T-function 47, unlock region.
 ;    DE = FCB address, DMA area = offset and length
 ;------------------------------------------------------------
-TFRFCN::	CALL	SELFCB	; select the FCB
+TFRFCN::	CALL	FATTFR	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	SELFCB	; select the FCB
 	CALL	RESFCB
 	OR	A
 	JR	NZ,TFRXIT
@@ -168,7 +181,10 @@ TFRXIT:	JP	EXITA
 ;  SFLFCN - T-function 48, set file length.
 ;    DE = FCB address, DMA area = length
 ;------------------------------------------------------------
-SFLFCN::	CALL	SELFCB	; select the FCB
+SFLFCN::	CALL	FATSFL	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	SELFCB	; select the FCB
 	CALL	RESFCB
 	OR	A
 	JP	NZ,EXITA
@@ -190,7 +206,10 @@ SETTFL:	CALL	GETTFL
 ;  RFLFCN - T-function 49, return file length.
 ;    DE = FCB address, the length goes to the DMA area
 ;------------------------------------------------------------
-RFLFCN::	CALL	SELFCB	; select the FCB
+RFLFCN::	CALL	FATRFL	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	SELFCB	; select the FCB
 	CALL	RESFCB
 	OR	A
 	JP	NZ,EXITA

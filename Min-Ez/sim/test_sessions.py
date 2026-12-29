@@ -13,6 +13,8 @@ both     two sessions at work at the same time: commands with file names, DO fil
          copies between all disks, M80, and a calculation in the other session
 locks    record locks between the two sessions
 keys     attention and abort keys, pasted text, a terminal that is not connected
+fat      TDSGL, TDBPI and TDMUL: a FAT16 partition on the SD card as O:, with
+         directories, programs loaded from it and two sessions at work on it
 ram      RAM disk with 512 KB, 1, 2 and 4 MB of RAM
 slow     speed of a DIR while a program calculates in another session
 net      TDBPI with a tdfsd at UART1: copies both ways, also while it is busy
@@ -21,6 +23,8 @@ load     TDATT: all five sessions at work at the same time
 
 The last three, and slow for TDATT, need TDFSD = checkout of TurboDOS/tdfsd, after make. Without it they
 are left out.
+
+fat needs mkfs.fat and fsck.fat (dosfstools) and mtools.
 
 Prints a line per test; exits with 1 if one fails. Console logs are in the folder
 that it names.
@@ -57,10 +61,48 @@ def card(path):
     return path
 
 
-def start(name, port, system='TDMUL', mram=(), **kw):
+FAT = 20480                                     # first sector of the FAT partition
+
+
+def fatcard(path, *paths, bits=16, size=32768):
+    """The same card with a FAT partition of size K after it, holding files (name, data)"""
+    card(path)
+    part = path + '.fat'
+    subprocess.run(['mkfs.fat', '-C', '-F', str(bits), '-n', 'DOSDISK', part, str(size)], check=True, capture_output=True)
+    for name, data in paths:
+        if data is None:
+            subprocess.run(['mmd', '-i', part, '::' + name], check=True)
+        else:
+            subprocess.run(['mcopy', '-i', part, '-', '::' + name], input=data, check=True)
+    d = bytearray(open(path, 'rb').read())
+    d += bytes(FAT * 512 - len(d))
+    d[466], d[470:478] = 6 if bits == 16 else 1, FAT.to_bytes(4, 'little') + (size * 2).to_bytes(4, 'little')
+    open(path, 'wb').write(d + open(part, 'rb').read())
+    return path
+
+
+class Dos:
+    """The FAT partition as Linux sees it after the test"""
+
+    def __init__(self, b):
+        self.part = b.tmp + '/after.fat'
+        b.cmd(f'sd {b.tmp}/after.img')
+        open(self.part, 'wb').write(open(b.tmp + '/after.img', 'rb').read()[FAT * 512:])
+        r = subprocess.run(['fsck.fat', '-n', self.part], capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout
+
+    def __getitem__(self, name):
+        return subprocess.run(['mcopy', '-i', self.part, '::' + name, '-'], capture_output=True, check=True).stdout
+
+    def list(self, name='/'):
+        return subprocess.run(['mdir', '-b', '-i', self.part, '::' + name], capture_output=True, text=True).stdout.split()
+
+
+def start(name, port, system='TDMUL', mram=(), fat=None, **kw):
     tmp = os.path.join(TOP, name)
     os.makedirs(tmp)
-    b = Board(exe, LOADER, tmp, port, 'M:' + system, mram={**COM, **dict(mram)}, card=card(tmp + '/card.img'), **kw)
+    b = Board(exe, LOADER, tmp, port, 'M:' + system, mram={**COM, **dict(mram)}, 
+              card=card(tmp + '/card.img') if fat is None else fatcard(tmp + '/card.img', *fat), **kw)
     for t in b.t[:2 if system == 'TDMUL' else 1]:
         t.wait(PROMPT)
     return b
@@ -230,6 +272,83 @@ def ram(port):
         r.append(t.run('DIR A:').split('REMAINING')[0].split()[-1])
         end(b)
     return 'free on A: ' + ' '.join(r)
+
+
+def fatfiles(t):
+    """What one user does on O:, a drive with directories"""
+    r = t.run('DIR O:')
+    assert '<DIR>' in r and '1 SUBDIRECTORY' in r and 'REMAINING' in r, r
+    assert 'O:\\\r' in t.run('CD O:')
+    r = t.run('DIR O:SUB')
+    assert 'Directory O:\\SUB' in r and 'DEEP' in r and 'FILE' in r and 'LONGER' in r, r
+    r = t.run('DIR O:/SUB/*.TXT')
+    assert 'FILE' in r and 'LONGER' not in r, r
+    assert 'Directory not found' in t.run('DIR O:/NONE/*.TXT')
+    assert 'No directories on this drive' in t.run('DIR M:SUB/X')
+    assert 'O:\\\r' in t.run('CD O:')            # DIR has gone back
+    assert 'Hello from DOS' in t.run('TYPE O:HELLO.TXT')
+    assert 'copied to' in t.run('COPY O:DOS.DAT A: ;N')
+    assert 'copied to' in t.run('COPY A:DOS.DAT O:BACK.DAT ;N')
+    assert 'calculation: ok' in t.run('O:TSTSES C')     # a program from the FAT disk
+    t.run('MKDIR O:/NEW')
+    assert 'Unable to create' in t.run('MKDIR O:/NEW')
+    assert 'Path not found' in t.run('MKDIR O:/NONE/NEW')
+    t.run('CD O:NEW')
+    assert 'O:\\NEW\r' in t.run('CD O:')
+    assert 'copied to' in t.run('COPY M:M80.COM O: ;N')
+    t.run('RENAME O:M80.COM ASM.COM')
+    assert 'ASM' in t.run('DIR O:')
+    assert 'Unable to remove' in t.run('RMDIR O:/NEW')
+    t.run('CD O:..')
+    assert 'O:\\\r' in t.run('CD O:')
+    t.run('MKDIR O:GONE')
+    t.run('RMDIR O:GONE')
+    assert 'Directory not found' in t.run('RMDIR O:GONE')
+    assert 'Invalid directory' in t.run('CD O:GONE')
+    assert 'Not a FAT drive' in t.run('CD M:')
+    t.run('DELETE O:OLD.DAT ;N')
+    # M80 at work on the FAT disk
+    t.run('COPY M:ONE.MAC O: ;N')
+    assert 'No  Fatal' in t.run('M80 O:ONE=O:ONE')
+
+
+BIG = 'M80.COM', 'TSTSES.COM'
+SOURCE = ('\t.Z80\r\n' + ''.join(f'L{i}:\tLD\tHL,{i}\r\n' for i in range(300)) + '\tEND\r\n').encode()
+
+
+def fat(port):
+    disk = [('SUB', None), ('SUB/DEEP', None), ('SUB/FILE.TXT', b'x'), ('SUB/LONGER.DAT', RAND[:5000]),
+            ('HELLO.TXT', b'Hello from DOS\r\n'), ('DOS.DAT', RAND[:40000]), ('OLD.DAT', RAND[:3000]),
+            ('TSTSES.COM', COM[0, 'TSTSES.COM'])]
+    for i, s in enumerate(('TDSGL', 'TDBPI', 'TDMUL')):
+        b = start('fat-' + s, port + 2 * i, s, mram={(0, 'ONE.MAC'): SOURCE}, fat=disk)
+        t = b.t[0]
+        fatfiles(t)
+        if s == 'TDMUL':
+            p, q = b.t
+            p.run('CD O:/SUB')                  # each session has its own directory
+            q.run('CD O:/NEW')
+            assert 'O:\\SUB\r' in p.run('CD O:') and 'O:\\NEW\r' in q.run('CD O:')
+
+            def work(t, k):                     # COPY opens a file for itself alone
+                for i in range(6):
+                    for c in (f'COPY M:{BIG[k]} O:W{k}{i}.COM ;N', f'COPY O:W{k}{i}.COM A:V{k}{i}.COM ;N'):
+                        r = t.run(c, seconds=20)
+                        assert 'copied to' in r, r
+                    assert f'W{k}{i}' in t.run('DIR O:')
+                    if i % 2:
+                        t.run(f'DELETE O:W{k}{i}.COM ;N')
+            with cf.ThreadPoolExecutor(2) as pool:
+                for j in [pool.submit(work, t, k) for k, t in enumerate(b.t)]:
+                    j.result()
+        b.flush()
+        d = Dos(b)
+        assert d['BACK.DAT'][:40000] == RAND[:40000] and d['NEW/ASM.COM'] == COM[0, 'M80.COM']
+        assert len(d['ONE.REL']) > 500 and '::/OLD.DAT' not in d.list() and '::/GONE/' not in d.list(), d.list()
+        if s == 'TDMUL':
+            assert all(d[f'{w}/W{k}{i}.COM'] == COM[0, BIG[k]] for k, w in ((0, 'SUB'), (1, 'NEW')) for i in (0, 2, 4))
+            assert '::/SUB/W01.COM' not in d.list('/SUB')
+        end(b)
 
 
 # ---- with tdfsd ----------------------------------------------------------------
@@ -500,7 +619,7 @@ def slow(port):
 
 
 TDFSD = os.environ.get('TDFSD')
-TESTS = [sgl, fcn, both, locks, keys, ram, slow] + ([net, attach, load] if TDFSD else [])
+TESTS = [sgl, fcn, both, locks, keys, fat, ram, slow] + ([net, attach, load] if TDFSD else [])
 
 
 def one(n):

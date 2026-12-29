@@ -39,7 +39,7 @@ The Min-eZ's own source files start with `EZ`, so that they are not confused wit
 | `EZRTC.MAC` | `STMIX` (`MADL=1`) 512-byte-aligned IVT, 60 Hz Timer 1 ISR, and BCD RTC cold-start seeding (avoids UP0139 binary-mode errata) |
 | `EZDSKRAM.MAC` | Disk driver A: RAM disk (`A:`) and parallel MRAM (`M:`) |
 | `EZDSKROM.MAC` | Disk driver B: ROM disk (`B:`) |
-| `EZDSKSD.MAC` | Disk driver C: microSD card: the CP/M partition of the BIOS (`C:`) and RomWBW `hd1k` slices (`J:`, `K:`, `L:`, `N:`) |
+| `EZDSKSD.MAC` | Disk driver C: microSD card: the CP/M partition of the BIOS (`C:`), RomWBW `hd1k` slices (`J:`, `K:`, `L:`, `N:`) and FAT partitions (`O:`) |
 | `EZDSKSF.MAC` | Serial flash (`P:`, and `O:` with a second chip). Not in the systems built here, see [Serial flash](#serial-flash) |
 | `EZMEMDSK.MAC` | Common module, not a driver: the copy and request routines that `EZDSKRAM`, `EZDSKROM` and `EZDSKSF` share |
 | `EZNITSGL.MAC` | Hardware init (`HDWNIT`) for `TDSGL` |
@@ -213,7 +213,8 @@ The letters follow CP/M's where the disk exists there:
 | `J:`, `K:`, `L:` | microSD card, `hd1k` slices 0 to 2 | - |
 | `M:` | Parallel MRAM, 2 MB | `M:` |
 | `N:` | microSD card, `hd1k` slice 3 | - |
-| `O:`, `P:` | Not assigned (serial flash under CP/M) | `O:`, `P:` |
+| `O:` | microSD card, first FAT partition (not in `TDATT`, see [below](#fat-partition)) | (serial flash) |
+| `P:` | Not assigned (serial flash under CP/M) | `P:` |
 
 Each type of disk has its own driver. The order of the drivers in the `.GEN` file gives them their letters (`DSKDRA`, `DSKDRB`, ...), and `DSKAST` in the `.PAR` file says which driver and unit serves each drive.
 
@@ -234,7 +235,7 @@ Each type of disk has its own driver. The order of the drivers in the `.GEN` fil
 
 1. In `EZNITSGL.MAC` or `EZNITNET.MAC`, remove the `;` before `CALL DSKIND##`.
 2. In the `.GEN` file, remove the `;` before `EZDSKSF`. It must stay after the other three disk drivers.
-3. In the `.PAR` file, remove the `;` before the second `DSKAST+2A` line, and delete the first one.
+3. In the `.PAR` file, remove the `;` before the second `DSKAST+2A` line, and delete the first one. To keep the FAT partition, give it another letter, for example `DSKAST+0C = 10,DSKDRC` for `E:` in `TDSGL`.
 4. Assemble `EZDSKSF` and the changed module, and run `GEN` again.
 
 
@@ -253,6 +254,23 @@ Each type of disk has its own driver. The order of the drivers in the `.GEN` fil
 - A drive without a card, without its partition or with an empty or unknown directory area gives "Not ready". Run `CHANGE` before removing a card.
 - The disk buffers must be at least 512 bytes, the sector size of the card (`BUFSIZ = 2` in the `.PAR` files).
 - Tested with a 16 GB SDHC card; SDSC and version 1 cards only in a simulation of the SPI port.
+
+### FAT partition
+
+`O:` is the first partition of the card that DOS, Windows or Linux formatted with FAT12 or FAT16. Files go both ways without a transfer program: put the card into a PC and copy them. The module `FATMGR` does this; the [main README](../README.md#fat-disks) says what it can do.
+
+- The partition must be a primary one of type `01h`, `04h`, `06h` or `0Eh`, up to 2 GB. FAT32 and exFAT, which new cards have, are not read. A card can have the CP/M partition, the `hd1k` one and a FAT partition together. In Linux, for a card whose partition table has room for it, and with the right names in place of `sdX` and `sdX3`:
+
+  ```sh
+  sudo fdisk /dev/sdX                      # n: new primary partition, +1G; t: type 6
+  sudo mkfs.fat -F 16 -n TURBODOS /dev/sdX3    # erases that partition
+  ```
+
+- The driver has units `10h` to `13h` for the first four FAT partitions. Give the others letters in `DSKAST`.
+- `CD`, `MKDIR`, `RMDIR` and `DIR` in `../cmds/` work with directories.
+- Run `CHANGE` before you take the card out, as for the other drives of the card.
+- `TDATT` does not have it, because `FATMGR` takes 9 KB of bank 0, and with it five busy sessions ran out of memory: `COPY` could not make its file. To add it, set `NMBUFS = 4` in `TDATT.PAR` (five busy sessions work with that, in the simulator), remove the `;` before `FATMGR` in `TDATT.GEN` and before the second `DSKAST+2A` line in `TDATT.PAR`, and delete the first one.
+- Tested in the simulators only, not yet on a board.
 
 ## Connecting to `tdfsd` over `UART1`
 

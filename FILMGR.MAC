@@ -160,6 +160,9 @@
 	EXTRN	SAVFCB,SAVRRN,SELDSK,SELFCB,SET78C,SET78D
 	EXTRN	SET78F,SETAAF,SETDCT,SETDDN,SETDMA,SETDNO
 	EXTRN	SRHNIT,VALOPN,WRFIFO,WRITDE,WRREC,ZERODN
+	EXTRN	FATOPN,FATCLS,FATSFF,FATSNF,FATDEL,FATRSF
+	EXTRN	FATWSF,FATMAK,FATREN,FATSFA,FATRRF,FATWRF
+	EXTRN	FATCFS,FATRAV,FATRDM,FATRDD
 
 	DSEG
 ROVECT::	DB	00H,00H
@@ -168,7 +171,10 @@ ROVECT::	DB	00H,00H
 ; OFFCN - C-function 15: Open File
 ; Uses: EXITL, GETTSV, OSMCOM
 ; ----------------------------------------------------------------------
-OFFCN::	CALL	OSMCOM
+OFFCN::	CALL	FATOPN	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	OSMCOM
 	CALL	GETTSV
 	CALL	OPNFIL
 	JP	EXITL	; return A in the caller's L register
@@ -238,7 +244,10 @@ LC0060:	LD	A,(IX+93)
 ; CFFCN - C-function 16: Close File
 ; Uses: DAFCBP, EXITL, RESFCB, SELFCB
 ; ----------------------------------------------------------------------
-CFFCN::	CALL	SELFCB
+CFFCN::	CALL	FATCLS	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	SELFCB
 	CALL	RESFCB
 	OR	A
 	JR	NZ,LC008D
@@ -291,7 +300,10 @@ LC00C8:	CALL	LC0422
 ; SFFFCN - C-function 17: Search for First
 ; Uses: FNDDE, GETFA, SET78F
 ; ----------------------------------------------------------------------
-SFFFCN::	CALL	GETFA	; get the caller's DE register (file/FCB address) from the saved registers
+SFFFCN::	CALL	FATSFF	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	GETFA	; get the caller's DE register (file/FCB address) from the saved registers
 	CALL	SET78F
 	CALL	LC0104
 	RET	Z
@@ -303,7 +315,10 @@ SFFFCN::	CALL	GETFA	; get the caller's DE register (file/FCB address) from the s
 ;   GETDEN, GETDMA, GETDNO, GETFA, OSMCOM, SELFCB, SET78C, SET78D, SETDCT,
 ;   SETDNO, SRHNIT
 ; ----------------------------------------------------------------------
-SNFFCN::	CALL	GET78F
+SNFFCN::	CALL	FATSNF	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	GET78F
 	LD	(IX+49),L	; PD+49: saved E
 	LD	(IX+50),H	; PD+50: saved D
 	CALL	GET78D
@@ -368,7 +383,10 @@ LC013B:	OR	A
 ; DFFCN - C-function 19: Delete File
 ; Uses: DAFCBP, EXITL, GETF5A
 ; ----------------------------------------------------------------------
-DFFCN::	CALL	GETF5A
+DFFCN::	CALL	FATDEL	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	GETF5A
 	RET	NZ
 	SET	2,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
 	CALL	LC07B7
@@ -430,7 +448,10 @@ LC01CC:	PUSH	AF
 ; Uses: CLSEXT, EXITL, GETCRA, GETDMA, OPNEXT, RDFIFO, RDREC, SAVFCB,
 ;   SETDMA
 ; ----------------------------------------------------------------------
-RSFFCN::	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+RSFFCN::	CALL	FATRSF	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
 	PUSH	HL
 	LD	B,(IX+94)
 	INC	B
@@ -488,7 +509,10 @@ LC023C:	JP	EXITL	; return A in the caller's L register
 ; Uses: ASWEXT, CKWSLK, CLSEXT, EXITL, GETCRA, GETDMA, GETFXA, MAKEXT,
 ;   OPNEXT, RESCUR, RESFCB, SAVFCB, SELFCB, SETDMA, WRFIFO, WRREC
 ; ----------------------------------------------------------------------
-WSFFCN::	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+WSFFCN::	CALL	FATWSF	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
 	PUSH	HL
 	LD	B,(IX+94)
 	INC	B
@@ -586,7 +610,10 @@ LC02F1:	CALL	GETFXA
 ; MFFCN - C-function 22: Make File
 ; Uses: EXITL, GETF5A, GETTSV, OSMCOM
 ; ----------------------------------------------------------------------
-MFFCN::	CALL	LC0815
+MFFCN::	CALL	FATMAK	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	LC0815
 	JR	Z,LC0316
 	CALL	GETF5A
 	INC	HL
@@ -629,7 +656,10 @@ LC0346:	CALL	DAFCBP
 ; Uses: CKFRO, DAFCBP, DRFFO2, EXITL, FREFIL, GETDDN, GETDEN, GETDNO,
 ;   GETEXM, GETFA, GETSFA, LOKFIL, SETDDN, SETDNO
 ; ----------------------------------------------------------------------
-RFFCN::	CALL	LC0815
+RFFCN::	CALL	FATREN	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	LC0815
 	JR	Z,LC0366
 	CALL	LC0403
 	CALL	CQMCOM
@@ -723,7 +753,10 @@ LC0403:	CALL	GETFA	; get the caller's DE register (file/FCB address) from the sa
 ; Uses: CKSPFN, DAFCBP, DRFFO1, EXITL, FREFIL, GETCRA, GETDEN, GETFA,
 ;   LOKFIL, WRITDE
 ; ----------------------------------------------------------------------
-SFAFCN::	CALL	LC07B7
+SFAFCN::	CALL	FATSFA	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	LC07B7
 	JR	C,LC041F
 	CALL	GETCRA
 	LD	A,(HL)
@@ -780,7 +813,10 @@ RDRAND::	CALL	CKLEXT
 ; RRFFCN - C-function 33: Read Random
 ; Uses: EXITL, GETDMA, OPNEXT, RDREC, RESRRN, SAVFCB, SAVRRN, SETDMA
 ; ----------------------------------------------------------------------
-RRFFCN::	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+RRFFCN::	CALL	FATRRF	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
 	PUSH	HL
 	CALL	SAVRRN
 	LD	B,(IX+94)
@@ -817,7 +853,10 @@ WRRAND::	CALL	CKLEXT
 ; Uses: CKWRLK, EXITL, GETDMA, MAKEXT, OPNEXT, RESCUR, RESRRN, SAVFCB,
 ;   SAVRRN, SETDMA, WRREC
 ; ----------------------------------------------------------------------
-WRFFCN::	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
+WRFFCN::	CALL	FATWRF	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
 	PUSH	HL
 	CALL	SAVRRN
 	LD	B,(IX+94)
@@ -955,7 +994,10 @@ LC0585:	CALL	GETDMA	; get the user DMA address (saved process descriptor field)
 ; CFSFCN - C-function 35: Compute File Size
 ; Uses: EXITL, SELFCB
 ; ----------------------------------------------------------------------
-CFSFCN::	CALL	SELFCB
+CFSFCN::	CALL	FATCFS	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	SELFCB
 	CALL	CFSFIL
 	JP	EXITL	; return A in the caller's L register
 ; ----------------------------------------------------------------------
@@ -1129,7 +1171,10 @@ LFFCN::	JP	LCLLOD
 ; RAVFCN - T-function 19: Return Alloc Info
 ; Uses: CHKALV, EXITA, GETABA, GETAVL, GETBKS, GETNAB, RETHLR, SELDSK
 ; ----------------------------------------------------------------------
-RAVFCN::	CALL	SELDSK
+RAVFCN::	CALL	FATRAV	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	SELDSK
 	CALL	CHKALV
 	LD	DE,0FFFFH
 	JR	C,LC06CD
@@ -1236,7 +1281,10 @@ LC0754:	LD	H,A
 ; RDMFCN - T-function 11: Rebuild Disk Map
 ; Uses: ALVNIT, CHKALV, CKDRO, EXITA, GETLSA, SELDSK, ZERODN
 ; ----------------------------------------------------------------------
-RDMFCN::	CALL	SELDSK
+RDMFCN::	CALL	FATRDM	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	SELDSK
 	CALL	CKDRO
 	JR	C,LC0784
 	CALL	GETLSA
@@ -1252,7 +1300,10 @@ LC0784:	JP	EXITA	; return A to the caller as the function result (saved A)
 ;   GETDEA, GETDLS, GETDNO, GETEXM, GETFA, GETS1A, SELDSK, SELFCB, SETDNO,
 ;   SRHNIT, ZERODN
 ; ----------------------------------------------------------------------
-RDDFCN::	CALL	SELDSK
+RDDFCN::	CALL	FATRDD	; a FAT drive? (optional, FATMGR)
+	OR	A
+	RET	NZ
+	CALL	SELDSK
 	CALL	ZERODN
 LC078D:	CALL	GETDEA
 	LD	A,(HL)
