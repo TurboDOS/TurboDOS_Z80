@@ -145,6 +145,8 @@ how at its top. `TDSGL`, `TDBPI` and `TDMUL` for the Min-eZ have FATMGR.
 * **Files** belong to user 0. Names are 8.3; long names of Windows are not shown.
   A file keeps its exact length until a program writes to it, and then grows by
   records of 128 bytes.
+* **Free space.** T-function 19 can't say more than 1 GB, so `DIR` shows
+  `>1,048,544K REMAINING` if more is free. All of a 2 GB partition can be used.
 * **Directories.** `CD`, `MKDIR`, `RMDIR` and `DIR` take paths, such as
   `CD O:/LETTERS`. Every other command works in the current directory of the drive.
   Each session, and each machine on the network, has its own. Programs use

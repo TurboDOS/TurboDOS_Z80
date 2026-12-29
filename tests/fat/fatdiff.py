@@ -24,6 +24,7 @@ LAYOUTS = {
     'fat16': (8192, 2, 16, 64, 4, 2, 128),
     'onefat': (6000, 1, 16, 32, 1, 1, 64),      # one FAT, 512-byte clusters
     'big': (262144, 64, 16, 512, 1, 2, 256),    # 32 KB clusters
+    'max': (2097000, 64, 16, 512, 1, 2, 256),   # 2 GB. Only if named: takes about 6 GB of memory
 }
 FILES = [b'A       TXT', b'B       TXT', b'LONGNAMECOM', b'DATA    DAT', b'X          ', b'A       BAK']
 WILD = [b'???????????', b'A       ???', b'????????TXT', b'?       ???', b'DATA????DAT']
@@ -296,7 +297,7 @@ def main():
     ap.add_argument('-v', action='store_true')
     ap.add_argument('layout', nargs='*')
     a = ap.parse_args()
-    for lay in a.layout or list(LAYOUTS):
+    for lay in a.layout or [x for x in LAYOUTS if x != 'max']:
         t = Differ(a.dir, a.v)
         t.every = a.c
         drives = [2]

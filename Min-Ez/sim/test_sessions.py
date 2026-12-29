@@ -15,6 +15,7 @@ locks    record locks between the two sessions
 keys     attention and abort keys, pasted text, a terminal that is not connected
 fat      TDSGL, TDBPI and TDMUL: a FAT16 partition on the SD card as O:, with
          directories, programs loaded from it and two sessions at work on it
+size     DIR shows the free space of large FAT disks
 ram      RAM disk with 512 KB, 1, 2 and 4 MB of RAM
 slow     speed of a DIR while a program calculates in another session
 net      TDBPI with a tdfsd at UART1: copies both ways, also while it is busy
@@ -64,8 +65,9 @@ def card(path):
 FAT = 20480                                     # first sector of the FAT partition
 
 
-def fatcard(path, *paths, bits=16, size=32768):
-    """The same card with a FAT partition of size K after it, holding files (name, data)"""
+def fatcard(path, *paths, bits=16, size=32768, cut=None):
+    """The same card with a FAT partition of size K after it, holding files (name, data). cut: only
+    so many bytes of the partition are there"""
     card(path)
     part = path + '.fat'
     subprocess.run(['mkfs.fat', '-C', '-F', str(bits), '-n', 'DOSDISK', part, str(size)], check=True, capture_output=True)
@@ -77,7 +79,7 @@ def fatcard(path, *paths, bits=16, size=32768):
     d = bytearray(open(path, 'rb').read())
     d += bytes(FAT * 512 - len(d))
     d[466], d[470:478] = 6 if bits == 16 else 1, FAT.to_bytes(4, 'little') + (size * 2).to_bytes(4, 'little')
-    open(path, 'wb').write(d + open(part, 'rb').read())
+    open(path, 'wb').write(d + open(part, 'rb').read(cut))
     return path
 
 
@@ -98,11 +100,11 @@ class Dos:
         return subprocess.run(['mdir', '-b', '-i', self.part, '::' + name], capture_output=True, text=True).stdout.split()
 
 
-def start(name, port, system='TDMUL', mram=(), fat=None, **kw):
+def start(name, port, system='TDMUL', mram=(), fat=None, size=None, **kw):
     tmp = os.path.join(TOP, name)
     os.makedirs(tmp)
     b = Board(exe, LOADER, tmp, port, 'M:' + system, mram={**COM, **dict(mram)}, 
-              card=card(tmp + '/card.img') if fat is None else fatcard(tmp + '/card.img', *fat), **kw)
+              card=card(tmp + '/card.img') if fat is None else fatcard(tmp + '/card.img', *fat, **(size or {})), **kw)
     for t in b.t[:2 if system == 'TDMUL' else 1]:
         t.wait(PROMPT)
     return b
@@ -446,6 +448,24 @@ class User(Terminal):
         os.waitpid(self.pid, 0)
 
 
+def size(port):
+    r = []
+    for i, k in enumerate((32768, 999000, 1010000, 1500000, 2097000)):
+        b = start(f'size{k}', port + 2 * i, 'TDSGL', fat=[('A.TXT', b'x')], size=dict(size=k, cut=1 << 20))
+        head = b.t[0].run('DIR O:').split('REMAINING')[0]
+        out = subprocess.run(['fsck.fat', '-n', '-v', b.tmp + '/card.img.fat'], capture_output=True, text=True).stdout
+        used, all_ = map(int, re.search(r'(\d+)/(\d+) clusters', out).groups())
+        free = (all_ - used) * int(re.search(r'(\d+) bytes per cluster', out)[1]) // 1024
+        want = f'{free:,}K' if free < 0xFFFE * 16 else '>1,048,544K'
+        assert head.split()[-1] == want, (head, want)
+        line = head.splitlines()[-1].rstrip()
+        assert len(line) == 69, line            # the line always has the same length
+        r.append(want)
+        end(b)
+        os.remove(b.tmp + '/card.img.fat')
+    return ' '.join(r)
+
+
 def net(port):
     n = Net(TOP + '/net-servers')
     b = start('net', port, 'TDBPI', tdfsd=n.port)
@@ -619,7 +639,7 @@ def slow(port):
 
 
 TDFSD = os.environ.get('TDFSD')
-TESTS = [sgl, fcn, both, locks, keys, fat, ram, slow] + ([net, attach, load] if TDFSD else [])
+TESTS = [sgl, fcn, both, locks, keys, fat, size, ram, slow] + ([net, attach, load] if TDFSD else [])
 
 
 def one(n):

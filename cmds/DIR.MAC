@@ -14,6 +14,9 @@
 ;           <DIR>, and a line that names the directory if it is not the root.
 ;           On these drives, in user area 0, the files come from the module
 ;           FATDIR of T-function 41; elsewhere from C-functions 17 and 18.
+; 12/29/26  Free space of 1,000,000K and more; it was shown as ":48,544K".
+;           T-function 19 can't say more than 1 GB, so a FAT disk with more
+;           free space shows ">1,048,544K".
 	.Z80
 	TITLE	DIR
 	NAME	('DIR')
@@ -957,7 +960,7 @@ L0556:	CALL	PRMSG
 	DB	'          ',' '+80H
 L0564:	CALL	PRTIME
 	CALL	PRMSG
-	DB	'         ',' '+80H
+	DB	'      ',' '+80H
 	LD	HL,(L0970)
 	LD	A,H
 	AND	L
@@ -1004,7 +1007,7 @@ L05DA:	ADD	A,41H
 	LD	HL,5DH
 	CALL	PRNAME
 	CALL	PRMSG
-	DB	'       ',' '+80H
+	DB	'    ',' '+80H
 	LD	HL,(TOTAL)
 	CALL	KBYTES
 	CALL	L08CC
@@ -1100,9 +1103,21 @@ PRDIR1:	CALL	PRMSG
 	LD	A,1			; one place wider than a size
 	LD	(OVER),A
 	RET
+; KBYTES - HL blocks as K, ten places and "K "
 KBYTES:	EX	DE,HL
 	LD	A,(L0975)
 	LD	B,A
+	CP	16			; FFFEH blocks of 16K: that or more
+	JR	NZ,KBYTE1
+	LD	HL,0FFFEH
+	SBC	HL,DE			; (no carry)
+	JR	NZ,KBYTE1
+	CALL	PRMSG
+	DB	'>'+80H
+	JR	KBYTE2
+KBYTE1:	CALL	PRMSG
+	DB	' '+80H
+KBYTE2:	LD	B,A
 	LD	HL,00H
 	XOR	A
 	LD	(NZERO),A
@@ -1110,7 +1125,7 @@ L0610:	ADD	HL,DE
 	JR	NC,L0614
 	INC	A
 L0614:	DJNZ	L0610
-	CALL	DEC6
+	CALL	DEC7
 	CALL	MSGKRE
 	CALL	PRMSG
 	DB	' '+80H
@@ -1276,10 +1291,7 @@ L0734:	CALL	PRMSG
 	DB	' '+80H
 	DJNZ	L0734
 	RET
-	LD	C,98H			; not called
-	LD	DE,09680H
-	CALL	DIGIT
-	LD	C,0FH
+DEC7:	LD	C,0FH
 	LD	DE,04240H
 	CALL	DIGIT
 	CALL	COMMA
@@ -1478,7 +1490,7 @@ MSGREM:	CALL	PRMSG
 	DB	'REMAININ','G'+80H
 	RET
 MSGRDO:	CALL	PRMSG
-	DB	'    DISK READ ONL','Y'+80H
+	DB	'       DISK READ ONL','Y'+80H
 	RET
 L08BE:	CALL	PRMSG
 	DB	' FIL','E'+80H
