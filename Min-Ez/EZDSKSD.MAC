@@ -1,5 +1,5 @@
 	TITLE	TurboDOS Disk Driver for the Min-eZ's microSD card
-	SUBTTL	CP/M partition of the BIOS and RomWBW hd1k slices
+	SUBTTL	CP/M partition of the BIOS, RomWBW hd1k slices and FAT partitions
 ;
 ;	EZDSKSD.MAC
 ;	TurboDOS Z80 Disk Driver (DSKDR@) for the microSD socket (SPI port)
@@ -9,14 +9,19 @@
 ;	Unit 1-n  slice 0 to n-1 of the partition of type 2EH, RomWBW's hd1k
 ;		  layout: 8 MB each, 4 KB blocks, 1024 directory entries,
 ;		  2 reserved tracks of 16 sectors
+;	Unit 10H-13H  the first to fourth FAT partition of a type up to 2 GB
+;		  (01H, 04H, 06H, 0EH), as for DOS and Windows. Only for
+;		  FATMGR: the rest of TurboDOS can't use such a disk. Sector
+;		  numbers go over all of it, 256 for each track
 ;
-;	Both partitions must be primary ones in the card's master boot record.
+;	All these must be primary partitions in the card's master boot record.
 ;	Each program looks only for its own type, so one card can serve CP/M,
-;	TurboDOS and RomWBW.
+;	TurboDOS, RomWBW and a PC.
 ;
 ;	The card is set up at the first access and after each change of card.
 ;	Use the CHANGE command before removing it. A unit whose directory does
-;	not look like a CP/M directory is not ready.
+;	not look like a CP/M directory is not ready, nor a FAT partition whose
+;	first sector is not the boot sector of a FAT12 or FAT16 disk.
 ;
 ;	Port B pin 4 = card select (low), port D pin 6 = card detect (low =
 ;	card present). The pins are left set up by the BIOS.
@@ -38,6 +43,8 @@ SPIDAT	EQU	0BCH			; SPI data
 SLOW	EQU	63			; 50 MHz / (2 * 63) = 397 kHz
 FAST	EQU	3			; 8.3 MHz
 MAXUNT	EQU	9			; units: partition 52H and 8 slices
+FATUNT	EQU	10H			; units of the FAT partitions
+MAXFAT	EQU	4
 ;
 	DSEG
 ;
@@ -55,6 +62,13 @@ DSTSLC:	DB	05H			; removable, 4 KB blocks
 	DW	16
 	DW	1024
 	DW	2
+DSTFAT:	DB	05H			; removable. FATMGR needs the sector size
+	DW	2044			; and the sectors per track, and takes the
+	DB	8			; rest from the disk
+	DB	2
+	DW	256
+	DW	1024
+	DW	0
 ;
 MXSPH:	DW	1			; one request at a time
 	DW	MXSPH+2
@@ -65,11 +79,15 @@ UNITOK:	DS	MAXUNT			; 0FFH = unit usable
 PARLBA:	DS	4			; first sector of partition 52H
 SLCLBA:	DS	4			; first sector of partition 2EH
 SLCCNT:	DB	0			; its slices, at most MAXUNT-1
+FATOK:	DS	MAXFAT			; 0FFH = FAT unit usable
+FATTAB:	DS	MAXFAT*8		; first sector and size of each
+FATCNT:	DB	0
 UNIT:	DB	0
 WRFLG:	DB	0
 CNT:	DB	0
 TRIES:	DB	0
 SECTOR:	DW	0			; sector on the disk, 0-16383
+SECHI:	DW	0			; upper half, FAT units only
 DMA:	DW	0
 LBA:	DS	4			; sector on the card
 CMDBUF:	DS	6
@@ -122,10 +140,17 @@ READY:	IN0	A,(PDDR)
 	OR	A
 	RET	Z
 	LD	A,(UNIT)
+	LD	HL,FATOK
+	SUB	FATUNT
+	JR	C,RY.CPM
+	CP	MAXFAT
+	JR	NC,RY.NO
+	JR	RY.ADD
+RY.CPM:	ADD	A,FATUNT
 	CP	MAXUNT
 	JR	NC,RY.NO
 	LD	HL,UNITOK
-	ADD	A,L
+RY.ADD:	ADD	A,L
 	LD	L,A
 	JR	NC,RY.1
 	INC	H
@@ -151,6 +176,9 @@ DSTPTR:	LD	A,(UNIT)
 	LD	HL,DSTPAR
 	RET	Z
 	LD	HL,DSTSLC
+	CP	FATUNT
+	RET	C
+	LD	HL,DSTFAT
 	RET
 ;
 RDWR:	LD	(WRFLG),A
@@ -160,12 +188,20 @@ RDWR:	LD	(WRFLG),A
 	LD	A,(IX+PDRSEC+1)		; sector 0-15
 	OR	A
 	JP	NZ,FAIL
-	LD	A,(IX+PDRSEC)
-	CP	16
-	JP	NC,FAIL
-	LD	C,A
+	LD	C,(IX+PDRSEC)
 	LD	L,(IX+PDRTRK)		; track 0-1023
 	LD	H,(IX+PDRTRK+1)
+	CALL	ISFAT
+	JR	C,RW.CPM
+	LD	E,H			; FAT unit: 256 sectors per track
+	LD	D,0
+	LD	(SECHI),DE
+	LD	H,L
+	LD	L,C
+	JR	RW.SEC
+RW.CPM:	LD	A,C
+	CP	16
+	JP	NC,FAIL
 	LD	A,H
 	CP	4
 	JP	NC,FAIL
@@ -175,7 +211,7 @@ RDWR:	LD	(WRFLG),A
 	ADD	HL,HL
 	LD	B,0
 	ADD	HL,BC
-	LD	(SECTOR),HL
+RW.SEC:	LD	(SECTOR),HL
 	LD	L,(IX+PDRDMA)
 	LD	H,(IX+PDRDMA+1)
 	LD	(DMA),HL
@@ -186,8 +222,7 @@ RW.LP:	LD	A,(CNT)
 	RET	Z
 	DEC	A
 	LD	(CNT),A
-	LD	A,(SECTOR+1)		; past the end of the disk?
-	CP	40H
+	CALL	CHKEND			; past the end of the disk?
 	JP	NC,FAIL
 	LD	A,3
 	LD	(TRIES),A
@@ -209,17 +244,67 @@ RW.CHK:	OR	A
 RW.OK:	LD	HL,(SECTOR)
 	INC	HL
 	LD	(SECTOR),HL
+	LD	A,H
+	OR	L
+	JR	NZ,RW.DMA
+	LD	HL,SECHI
+	INC	(HL)
+RW.DMA:
 	LD	HL,(DMA)
 	INC	H
 	INC	H
 	LD	(DMA),HL
 	JR	RW.LP
 ;
+;	ISFAT: carry clear if UNIT is a FAT unit. Then FATENT: DE = its entry in
+;	FATTAB
+;
+ISFAT:	LD	A,(UNIT)
+	CP	FATUNT
+	RET
+FATENT:	LD	A,(UNIT)
+	AND	3
+	ADD	A,A
+	ADD	A,A
+	ADD	A,A
+	LD	E,A
+	LD	D,0
+	PUSH	HL
+	LD	HL,FATTAB
+	ADD	HL,DE
+	EX	DE,HL
+	POP	HL
+	RET
+;
+;	CHKEND: carry if SECTOR is on the disk
+;
+CHKEND:	CALL	ISFAT
+	JR	NC,CE.FAT
+	LD	A,(SECTOR+1)
+	CP	40H
+	RET
+CE.FAT:	CALL	FATENT			; compare with the size
+	LD	HL,4
+	ADD	HL,DE
+	LD	DE,SECTOR		; and SECHI
+	LD	B,4
+	OR	A
+CE.LP:	LD	A,(DE)
+	SBC	A,(HL)
+	INC	DE
+	INC	HL
+	DJNZ	CE.LP
+	RET
+;
 ;	UNTLBA: LBA = start of the unit + SECTOR
 ;
 UNTLBA:	LD	HL,(SECTOR)
-	LD	A,(UNIT)
-	OR	A
+	CALL	ISFAT
+	JR	C,UL.CPM
+	CALL	FATENT
+	LD	BC,(SECHI)
+	JR	UL.ADD
+UL.CPM:	OR	A
 	LD	DE,PARLBA
 	LD	BC,0			; upper 16 bits to add
 	JR	Z,UL.ADD
@@ -259,9 +344,15 @@ MOUNT:	LD	HL,UNITOK
 	LD	B,MAXUNT
 	XOR	A
 	LD	(SLCCNT),A
+	LD	(FATCNT),A
 MT.CLR:	LD	(HL),A
 	INC	HL
 	DJNZ	MT.CLR
+	LD	HL,FATOK
+	LD	B,MAXFAT
+MT.CLF:	LD	(HL),A
+	INC	HL
+	DJNZ	MT.CLF
 	CALL	SDINIT
 	OR	A
 	RET	NZ
@@ -292,13 +383,21 @@ MT.PT:	PUSH	BC
 	ADD	HL,DE			; HL -> first sector, then size
 	CP	52H
 	JR	Z,MT.PAR
+	LD	BC,4
+	CP	1			; FAT12, FAT16 below 32 MB, FAT16, and
+	JR	Z,MT.FAT		; FAT16 (LBA)
+	CP	C
+	JR	Z,MT.FAT
+	CP	6
+	JR	Z,MT.FAT
+	CP	0EH
+	JR	Z,MT.FAT
 	CP	2EH
 	JR	NZ,MT.NX
 	LD	A,(SLCCNT)		; only the first one counts
 	OR	A
 	JR	NZ,MT.NX
 	LD	DE,SLCLBA
-	LD	BC,4
 	LDIR
 	INC	HL			; slices = size / 4000H
 	LD	A,(HL)
@@ -321,6 +420,14 @@ MT.PT:	PUSH	BC
 	JR	C,MT.CNT
 MT.MAX:	LD	A,MAXUNT-1
 MT.CNT:	LD	(SLCCNT),A
+	JR	MT.NX
+MT.FAT:	LD	A,(FATCNT)
+	LD	(UNIT),A
+	INC	A
+	LD	(FATCNT),A
+	CALL	FATENT
+	LD	C,8
+	LDIR
 	JR	MT.NX
 MT.PAR:	LD	A,(UNITOK)
 	OR	A
@@ -345,7 +452,8 @@ MT.NX:	POP	HL
 	LD	DE,16
 	ADD	HL,DE
 	POP	BC
-	DJNZ	MT.PT
+	DEC	B
+	JP	NZ,MT.PT
 ;
 	LD	A,(UNITOK)		; check the directories
 	OR	A
@@ -356,7 +464,7 @@ MT.NX:	POP	HL
 	CALL	DIRCHK
 MT.SLC:	LD	A,(SLCCNT)
 	OR	A
-	JR	Z,MT.X
+	JR	Z,MT.FTS
 	LD	B,A
 MT.SL1:	PUSH	BC
 	LD	A,B
@@ -364,8 +472,52 @@ MT.SL1:	PUSH	BC
 	CALL	DIRCHK
 	POP	BC
 	DJNZ	MT.SL1
+MT.FTS:	LD	A,(FATCNT)		; and the boot sectors
+	OR	A
+	JR	Z,MT.X
+	LD	B,A
+MT.FT1:	PUSH	BC
+	LD	A,B
+	ADD	A,FATUNT-1
+	CALL	BPBCHK
+	POP	BC
+	DJNZ	MT.FT1
 MT.X:	POP	AF
 	LD	(UNIT),A
+	RET
+;
+;	BPBCHK: unit A is usable if its first sector is the boot sector of a
+;	FAT12 or FAT16 disk. FATMGR looks at the rest of it.
+;
+BPBCHK:	LD	(UNIT),A
+	LD	HL,0
+	LD	(SECTOR),HL
+	LD	(SECHI),HL
+	CALL	UNTLBA
+	LD	HL,SECBUF
+	LD	(DMA),HL
+	CALL	SDREAD
+	OR	A
+	RET	NZ
+	LD	HL,(SECBUF+510)
+	LD	DE,0AA55H
+	SBC	HL,DE
+	RET	NZ
+	LD	HL,(SECBUF+11)		; bytes per sector
+	LD	DE,512
+	SBC	HL,DE
+	RET	NZ
+	LD	HL,(SECBUF+22)		; sectors per FAT, 0 = FAT32
+	LD	A,H
+	OR	L
+	RET	Z
+	LD	A,(UNIT)
+	AND	3
+	LD	E,A
+	LD	D,0
+	LD	HL,FATOK
+	ADD	HL,DE
+	LD	(HL),0FFH
 	RET
 ;
 ;	DIRCHK: unit A is usable if sector HL looks like a CP/M directory
