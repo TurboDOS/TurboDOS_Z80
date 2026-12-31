@@ -1,0 +1,111 @@
+; VER.MAC - show the TurboDOS version, the CPU and the network node.
+;
+;   VER
+;
+; Displays one line, as the VER of TurboDOS-Zig does:
+;   TurboDOS 1.4 (Z80, BDOS=0x0031, node=0x0101)
+;
+; Version     T-function 12. The system has no number for the release (1.45),
+;             only the text of its sign-on message.
+; CPU         Z80, Z180 (also HD64180) or eZ80.
+; BDOS, node  C-function 12: the CP/M version that programs see (CPMVER), and
+;             the address of circuit 0. It is 0 in a system without a network.
+;
+; pcsmp/VER.A in TurboDOS86 is the same program for the 8086: keep the two in
+; step.
+	.Z80
+	TITLE	VER
+	NAME	('VER')
+	CSEG
+VER:	LD	SP,STACK
+	LD	DE,BANNER
+	CALL	PRINT
+	LD	C,12			; T-function 12: C = 14H for 1.4
+	CALL	50H
+	LD	A,C
+	PUSH	AF
+	CALL	HIGH4
+	LD	E,'.'
+	CALL	CHAR
+	POP	AF
+	CALL	DIGIT
+	LD	DE,OPEN
+	CALL	PRINT
+	CALL	CPU
+	CALL	PRINT
+	LD	C,12			; C-function 12: HL = BDOS, DE = node
+	CALL	5
+	PUSH	DE
+	PUSH	HL
+	LD	DE,BDOS
+	CALL	PRINT
+	POP	HL
+	CALL	HEX4
+	LD	DE,NODE
+	CALL	PRINT
+	POP	HL
+	CALL	HEX4
+	LD	DE,CLOSE
+	CALL	PRINT
+	JP	0
+
+; CPU - DE = name of the CPU. Uses A, BC, HL. No undefined instructions: TZ80
+; and the trap of the Z180 stop at them.
+;
+; 5BH before LD BC,nn: the eZ80 takes a third byte of the number. For the
+; others it is LD E,E, and the third byte is the next instruction, INC A.
+CPU:	XOR	A
+	DB	5BH,01H,00H,00H,3CH
+	DB	5BH,01H,00H,00H,00H	; the same with a NOP: clears that byte
+	OR	A
+	LD	DE,NEZ80
+	RET	Z
+	LD	A,10H			; RRD with 10H and 0 changes nothing, but
+	LD	HL,ZERO			; sets the flags: from A on the Z80, from
+	RRD				; the byte in memory on the Z180 (Zilog,
+	LD	DE,NZ80			; "Z180 Questions and Answers")
+	RET	NZ
+	LD	DE,NZ180
+	RET
+
+; HEX4 - display HL as four hex digits
+HEX4:	PUSH	HL
+	LD	A,H
+	CALL	HEX2
+	POP	HL
+	LD	A,L
+HEX2:	PUSH	AF
+	CALL	HIGH4
+	POP	AF
+	JR	DIGIT
+
+; HIGH4 - display the high 4 bits of A as a hex digit, DIGIT the low 4 bits
+HIGH4:	RRCA
+	RRCA
+	RRCA
+	RRCA
+DIGIT:	AND	0FH
+	ADD	A,'0'
+	CP	'9'+1
+	JR	C,DIGIT1
+	ADD	A,39			; to 'a'
+DIGIT1:	LD	E,A
+CHAR:	LD	C,2
+	JP	5
+
+PRINT:	LD	C,9
+	JP	5
+
+BANNER:	DB	'TurboDOS $'
+OPEN:	DB	' ($'
+BDOS:	DB	', BDOS=0x$'
+NODE:	DB	', node=0x$'
+CLOSE:	DB	')',13,10,'$'
+NZ80:	DB	'Z80$'
+NZ180:	DB	'Z180$'
+NEZ80:	DB	'eZ80$'
+ZERO:	DB	0
+	DS	64
+STACK:
+
+	END	VER

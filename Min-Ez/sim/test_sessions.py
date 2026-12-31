@@ -120,6 +120,7 @@ def sgl(port):
     b = start('sgl', port, 'TDSGL')
     t = b.t[0]
     assert 'TDMUL' in t.run('DIR *.SYS')
+    assert 'TurboDOS 1.4 (eZ80, BDOS=0x0031, node=0x0000)' in t.run('VER')
     assert 'copied to' in t.run('COPY C:CARD.DAT A: ;N')
     b.flush()
     assert b.ramd()['CARD.DAT'][:30000] == RAND[:30000]
@@ -470,6 +471,8 @@ def net(port):
     n = Net(TOP + '/net-servers')
     b = start('net', port, 'TDBPI', tdfsd=n.port)
     t = b.t[0]
+    r = t.run('VER')
+    assert re.search(r'\(eZ80, .*, node=0x0[0-9a-f]{3}\)', r) and 'node=0x0000' not in r, r
     for x, s in (('D', 'ctrl'), ('H', 'memb')):
         at = int(b.stat()['ticks'])
         assert 'copied to' in t.run(f'COPY {x}:DOWN.BIN A: ;N')

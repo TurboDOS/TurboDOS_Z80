@@ -180,11 +180,12 @@ distribution.
 
 ## Commands
 
-`cmds/` has the source of five commands. `DATE` and `DIR` were disassembled from
+`cmds/` has the source of six commands. `DATE` and `DIR` were disassembled from
 the `.COM` files of release 1.43 and corrected for years after 1999 (see the head
 of each file). `DIR` also takes paths, and shows directories, on FAT drives and on
 drives of tdfsd. `CD`, `MKDIR` and `RMDIR` are for the same drives and were ported
 from TurboDOS86. Write `/` in paths: `\` separates commands at the prompt.
+`VER` shows the TurboDOS version, the CPU (Z80, Z180 or eZ80) and the network node.
 `cmds/build.sh OUTDIR` builds them. It needs `M80.COM` and
 `GEN.COM` in `TOOLSZ80`.
 

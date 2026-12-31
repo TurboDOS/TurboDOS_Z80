@@ -160,6 +160,7 @@ def sgl(check, tmp):
         late = (seconds(t1) + 1 - (time.time() - t0) + 43200) % 86400 - 43200
         check('time of the VDP', abs(late) < 2, f'{late:+.1f} s')
         check('bank 1', '1' in a.cmd('bank'))
+        check('VER', 'TurboDOS 1.4 (eZ80, BDOS=0x0031, node=0x0000)' in a.cmd('ver'))
         a.cmd('copy rand.bin m:')
         a.cmd('copy m:rand.bin d:back.bin')
         for x in 'efghi':                       # with C:, D: and J: 8 open images
@@ -339,6 +340,8 @@ def eth(check, tmp, env={}, files=('DOWN.BIN', 'RAND.BIN', 'UGLY.BIN'), slow=1):
     ctrl = lambda: open(f'{tmp}/ctrl.log').read()
     try:
         check('boots AGETH', 'TurboDOS 1.45' in a.start('tdos c:ageth'))
+        t = a.cmd('ver')
+        check('VER', re.search(r'\(eZ80, .*, node=0x0[0-9a-f]{3}\)', t) and 'node=0x0000' not in t, t)
         check('DIR of the controller', 'DOWN' in a.cmd('dir k:', 30 * slow))
         check('DIR of the member', 'DOWN' in a.cmd('dir o:', 30 * slow))
         for x, to in (('k', 'c'), ('o', 'd')):

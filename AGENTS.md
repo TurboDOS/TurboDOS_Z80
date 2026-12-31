@@ -5,7 +5,7 @@ disassembled from the `.REL` files of release 1.43. Every module of that
 release has source here and assembles with Microsoft M80; all but those
 that 1.44 changes on purpose (`build/changed-1.44.txt`) match the shipped
 objects. `Min-Ez/` holds the drivers and systems for the Min-eZ V1.1M
-(eZ80F91) board, and `cmds/` the sources of DATE and DIR. Read README.md and
+(eZ80F91) board, and `cmds/` the sources of six commands. Read README.md and
 Min-Ez/README.md before changing behaviour.
 
 ## Git workflow (required)
@@ -176,7 +176,7 @@ disagree, tell John before you pick one.
 | `build/build-dist.sh OUTDIR` | assemble all modules and build the packages: a Z80 distribution with no 1986 `.REL` file |
 | `build/verify.sh [OUTDIR]` | assemble every module and compare it with the shipped 1.43 object (`build/relcmp.py`) |
 | `build/changed-1.44.txt` | the modules that differ from 1.43 on purpose |
-| `cmds/` | DATE, DIR, CD, MKDIR and RMDIR sources, `cmds/build.sh OUTDIR` |
+| `cmds/` | DATE, DIR, CD, MKDIR, RMDIR and VER sources, `cmds/build.sh OUTDIR` |
 | `tests/fat/` | runs the same file operations on `FATMGR.MAC` and on TurboDOS86 `pcsmp/FATMGR.A`, and compares results and disks; see its README |
 | `Min-Ez/` | Min-eZ drivers (`.MAC`, CRLF), `.GEN`/`.PAR` for TDSGL, TDBPI, TDMUL (two sessions, no common memory), TDATT (sessions to attach to) and the loader TDLOAD; its README has the memory map, the drives and the differences from the guide |
 | `Agon/` | AgonLight2 (eZ80F92, MOS) drivers (`.MAC`, CRLF), `.GEN`/`.PAR` for AGSGL, AGNET (serial), AGETH (Ethernet; AGATT is the same with ATTACH), AGMUL (AGETH with two sessions), AGALL (AGMUL with ATTACH), AGBIG (two sessions of 63 KB; uses `EZBKMGR` and `EZSES` from `Min-Ez/`), the loader AGLOAD and the command MOSXFER (needs `USRSUP` and `AGMOSF` in the system), `build.sh`, `test/gate.py`; see its README |
