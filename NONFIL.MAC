@@ -14,7 +14,7 @@
 ;   DT3FCN  C-function 155: Get Date and Time
 ;   SRCFCN  C-function 108: Get/Set Return Code
 ;   ROSFCN  T-function 0: Reset Operating System
-;   ROUFCN  T-function 12: Return Serial Number: version and log-on status; the serial number is 0
+;   ROUFCN  T-function 12: Return Serial Number: version, release and log-on status
 ;   EXTFCN  T-function 41: User-Defined Function
 ; External references:
 ;   CKTAST  circuit assignment table (NETTBL)
@@ -164,6 +164,10 @@ ROSFCN::	LD	A,(COMPAT)	; default compatibility flags
 	JP	FREDRV
 ; ----------------------------------------------------------------------
 ; ROUFCN - T-function 12: Return Serial Number
+; HL = 0, DE = the release in BCD, 0145H for 1.45. Up to 1.43 HL was the origin
+; (never 0) and DE the unit number; the first 1.44 and 1.45 return 0 in both. A
+; new release changes this number and the sign-on line in LCLUSR; build-dist.sh
+; compares them.
 ; Uses: RETHLR
 ; ----------------------------------------------------------------------
 ROUFCN::	LD	(IX+47),14H	; PD+47: saved C
@@ -172,9 +176,9 @@ ROUFCN::	LD	(IX+47),14H	; PD+47: saved C
 	JR	Z,LC00AF
 	SET	7,A
 LC00AF:	LD	(IX+48),A	; PD+48: saved B
-	LD	HL,0	; 1.44 has no serial number: unit and origin are 0
-	LD	(IX+49),L	; PD+49: saved E
-	LD	(IX+50),H	; PD+50: saved D
+	LD	(IX+49),45H	; PD+49: saved E, the release
+	LD	(IX+50),01H	; PD+50: saved D
+	LD	HL,0	; no serial number since 1.44
 	JP	RETHLR	; store HL as the caller's returned HL
 ; ----------------------------------------------------------------------
 ; EXTFCN - T-function 41: User-Defined Function

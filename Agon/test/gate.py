@@ -160,7 +160,7 @@ def sgl(check, tmp):
         late = (seconds(t1) + 1 - (time.time() - t0) + 43200) % 86400 - 43200
         check('time of the VDP', abs(late) < 2, f'{late:+.1f} s')
         check('bank 1', '1' in a.cmd('bank'))
-        check('VER', 'TurboDOS 1.4 (eZ80, BDOS=0x0031, node=0x0000)' in a.cmd('ver'))
+        check('VER', 'TurboDOS 1.45 (eZ80, BDOS=0x0031, node=0x0000)' in a.cmd('ver'))
         a.cmd('copy rand.bin m:')
         a.cmd('copy m:rand.bin d:back.bin')
         for x in 'efghi':                       # with C:, D: and J: 8 open images

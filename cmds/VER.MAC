@@ -3,10 +3,11 @@
 ;   VER
 ;
 ; Displays one line, as the VER of TurboDOS-Zig does:
-;   TurboDOS 1.4 (Z80, BDOS=0x0031, node=0x0101)
+;   TurboDOS 1.45 (Z80, BDOS=0x0031, node=0x0101)
 ;
-; Version     T-function 12. The system has no number for the release (1.45),
-;             only the text of its sign-on message.
+; Version     T-function 12: HL = 0 and DE = the release, 0145H for 1.45. A
+;             system from before that change shows the version in C, 1.4: up to
+;             1.43 HL is not 0, the first 1.44 and 1.45 have 0 in DE.
 ; CPU         Z80, Z180 (also HD64180) or eZ80.
 ; BDOS, node  C-function 12: the CP/M version that programs see (CPMVER), and
 ;             the address of circuit 0. It is 0 in a system without a network.
@@ -22,13 +23,29 @@ VER:	LD	SP,STACK
 	CALL	PRINT
 	LD	C,12			; T-function 12: C = 14H for 1.4
 	CALL	50H
-	LD	A,C
+	LD	A,H
+	OR	L
+	JR	NZ,VERSN		; a serial number
+	LD	A,D
+	OR	E
+	JR	Z,VERSN			; no release
+	PUSH	DE
+	LD	A,D			; DE = 0145H: 1, then 45
+	CALL	DIGIT
+	LD	E,'.'
+	CALL	CHAR
+	POP	DE
+	LD	A,E
+	CALL	HEX2
+	JR	VER1
+VERSN:	LD	A,C
 	PUSH	AF
 	CALL	HIGH4
 	LD	E,'.'
 	CALL	CHAR
 	POP	AF
 	CALL	DIGIT
+VER1:
 	LD	DE,OPEN
 	CALL	PRINT
 	CALL	CPU
