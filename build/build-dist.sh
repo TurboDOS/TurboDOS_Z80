@@ -19,6 +19,12 @@ TOOLSZ80=${TOOLSZ80:-$HOME/src/turbodos_z80}
 export EMU=${EMU:-$HOME/src/emu2-cpm86/emu2}
 TZ80=${TZ80:-$HOME/src/turbodos86/TZ80.CMD}
 [ $# = 1 ] || { sed -n '2,/^set/p' "$0" | sed '$d'; exit 2; }
+# VER takes the release from T-function 12, so it must be that of the sign-on line
+signon=$(sed -n "s/.*'TurboDOS \([0-9]\)\.\([0-9][0-9]\), .*/0\1\2/p" "$src/LCLUSR.MAC")
+number=$(sed -n 's/^\tLD\t(IX+50),\([0-9]*\)H.*/\1/p' "$src/NONFIL.MAC" | tail -1)$(
+    sed -n 's/^\tLD\t(IX+49),\([0-9]*\)H.*release.*/\1/p' "$src/NONFIL.MAC")
+[ -n "$signon" ] && [ "$signon" = "$number" ] ||
+    { echo "LCLUSR.MAC says release '$signon', NONFIL.MAC '$number'" >&2; exit 1; }
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 [ -z "$(ls -A "$out")" ] || { echo "$out is not empty" >&2; exit 2; }

@@ -62,7 +62,7 @@ The disk for PCs (8086) is in
 | `CONTBL`, `DSPCHR`, `LCLUSR` | Room for several user sessions: `CONAST` has four entries, the dispatcher calls the optional `SESSWP`, and `CONNUM` is the user's entry in `CONAST`. Without a module like `Agon/AGSES.MAC` nothing changes |
 | `AUTLOD`, `BNKMGR`, `CMDINT`, `CONMGR`, `DOMGR`, `FANLED` | Public labels around the state of the local user, for the same. The code is unchanged |
 | `NETREQ` | T-function 41 routed by a drive, printer or queue passes its number on the other processor in B, as the 8086 version does. It passed the local number, so `CD D:` and `DIR` of a path failed if tdfsd has the drive under another letter |
-| `NONFIL` | T-function 12 returns 0 for the origin and the unit number. The version byte stays 14H |
+| `NONFIL` | T-function 12 returns 0 for the origin number, and the release in the place of the unit number: 0145H for 1.45. The version byte stays 14H |
 | `OSLOAD` | The copyright line of the loader no longer ends with the serial number |
 | all | `?ORIG?` and `?UNIT?` are gone. GEN accepts modules without a serial number, also together with the modules of a serialized 1.43 set |
 

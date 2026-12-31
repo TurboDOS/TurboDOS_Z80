@@ -120,7 +120,7 @@ def sgl(port):
     b = start('sgl', port, 'TDSGL')
     t = b.t[0]
     assert 'TDMUL' in t.run('DIR *.SYS')
-    assert 'TurboDOS 1.4 (eZ80, BDOS=0x0031, node=0x0000)' in t.run('VER')
+    assert 'TurboDOS 1.45 (eZ80, BDOS=0x0031, node=0x0000)' in t.run('VER')
     assert 'copied to' in t.run('COPY C:CARD.DAT A: ;N')
     b.flush()
     assert b.ramd()['CARD.DAT'][:30000] == RAND[:30000]
