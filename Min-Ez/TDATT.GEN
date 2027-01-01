@@ -60,6 +60,7 @@ EZDSKSD		; microSD card (driver C)
 EZMEMDSK	; common routines for EZDSKRAM, EZDSKROM and EZDSKSD
 EZCKTU1		; UART1 (COM1, 460800 8N1) tdfsd link
 USRSUP		; User-defined functions, for EZATT
+DRVTBL		; Drives, user areas and search drive of each session
 EZATT		; Consoles of the sessions to attach to: console driver B
 ;
 ;	*** END OF GEN FILE ***

@@ -23,7 +23,16 @@ HDWNIT::
 	CALL	DSKINA##		; RAM disk and MRAM (EZDSKRAM, A)
 	CALL	DSKINB##		; ROM disk (EZDSKROM, B)
 	CALL	DSKINC##		; SD card (EZDSKSD, C)
-	RET
+;
+;	The loader's process area and buffers go over the start-up code from
+;	HDWNIT on, which has done its work now, not behind it: 1 KB more for the
+;	system that is loaded. STDLOADR must come before this module in the .GEN
+;	file, because the loader still needs its own start-up code (DSKNIT).
+	LD	HL,HDWNIT
+	LD	DE,?END?##
+	OR	A
+	SBC	HL,DE			; ALLOC# with a negative size moves the
+	JP	ALLOC##			; start of the free memory back
 ;
 ;	ASKCPM: get the disk parameter block of CP/M's RAM disk, drive A:, from
 ;	the BIOS (function SELDSK) and leave the values that describe the disk

@@ -1,0 +1,435 @@
+;======================================================================
+;  DRVTBL - Drives, user areas and search drive of a session
+;======================================================================
+;  The table DSKAST is the drive table of the machine: the disk modules,
+;  the network server and all processes but the sessions use it. Each
+;  session (the local user, LCLUSR; several with EZSES) has a table of its
+;  own here, and a map of the user areas that a normal user may change to.
+;  It is a copy of DSKAST from the first time that the session uses it. A
+;  log-off takes the session back to DSKAST and no extra user areas.
+;
+;  The calls are those of the System Manager (SYSMGR.MAC, Lodden
+;  Technology, 1985: functions 2, 7 and 5), for DIR, MOUNT and LOGON. New:
+;  the checks are in the module, not in the programs.
+;
+;  Install: add DRVTBL after USRSUP in the .GEN file. Nothing in .PAR.
+;  Without a network also SESREQ, see there.
+;
+;  T-function 41, B = 0 (this machine). L = 0 with 'DRVTBL  ' in the
+;  record returns the number of the first function in A (0: not here). Then,
+;  with the DMA address = the record:
+;
+;  L = first      Drives. The record is 16 drives of 3 bytes: 80H + drive
+;                 on the other machine, 0FFH = offline, else a local drive;
+;                 then a word: node (low byte) and circuit
+;     H = 0  reads those of this session
+;         1  sets those of this session
+;         2  makes them those of the machine again
+;         3  reads those of the machine
+;         4  sets those of the machine, for sessions that log on later
+;         5  the same, as they were when the system started
+;  L = first + 1  User areas for a normal user, 32 bytes: number or 0FFH
+;     H = 0  reads, 1  sets
+;  L = first + 2  Search drive for commands, 1 byte as SRHDRV
+;     H = 0  reads, 1  sets
+;
+;  A = 0  done
+;      1  refused: a normal user is logged on, or has just logged off
+;      2  refused: the call is not from a session of this machine
+;      3  refused, nothing changed: an entry is not valid, or would put
+;         another drive in the place of a local one. Only a session can have
+;         a local drive offline: in DSKAST it would keep the buffers of that
+;         drive from being written
+;      4  refused, nothing changed: a do-file or a print job that is open
+;         uses the drive
+;   0FFH  no such function
+;
+;  Changes are for privileged users and, but for H = 4 and 5, for the time
+;  when nobody is logged on: LOGON sets the drives of a user before
+;  T-function 14.
+;
+;  12/31/26 jrl   Created from DISKTBL in SYSMGR.MAC
+;----------------------------------------------------------------------
+	.Z80
+	TITLE	DRVTBL
+	NAME	('DRVTBL')
+	PUBLIC	SESDRV,SESLCL,SESDIF,SESARE,SESLGN,SESLGF
+	PUBLIC	DRVDSG,DRVDSE
+	EXTRN	DSKAST,LCLPD,SRHDRV,DOUSED,DOCNCL
+
+TBLLEN	EQU	16*3
+;	Process descriptor
+SAVEH	EQU	52	; H of the call
+SPLDRV	EQU	85	; drive for print files
+MODE	EQU	91	; bit 5 = a print job is open
+FLAGS	EQU	92	; bit 7 privileged, 6 logged off, 5 logged on
+
+	DSEG
+
+;	State of the local user: EZSES swaps it, from DRVDSG to DRVDSE
+DRVDSG::
+SESINI:	DB	0		; 0 = copy DSKAST when it is first used
+SESTBL:	REPT	TBLLEN
+	DB	0
+	ENDM
+SESMAP:	DB	0,0,0,0		; user areas, bit 0 of the first byte = 0
+DRVDSE::
+
+MODID:	DB	'DRVTBL  '	; module name for USRSUP
+SAVTBL:	DS	TBLLEN		; DSKAST as the system started
+SAVSRH:	DB	0		; the same for SRHDRV
+
+	COMMON	/?INIT?/
+
+;------------------------------------------------------------
+;  USRIN@ - Called by USRNIT at start-up: A = functions, HL = name
+;------------------------------------------------------------
+USRIN@::	LD	HL,DSKAST
+	LD	DE,SAVTBL
+	LD	BC,TBLLEN
+	LDIR
+	LD	A,(SRHDRV)
+	LD	(SAVSRH),A
+	LD	HL,MODID
+	LD	A,3
+	RET
+
+	CSEG
+
+;------------------------------------------------------------
+;  SESDRV - HL = drive table for the process IX. Keeps BC and DE. The
+;  callers load HL with DSKAST first: without this module that remains.
+;------------------------------------------------------------
+SESDRV::	CALL	ISLOC
+	LD	HL,DSKAST
+	RET	NZ
+;  SESLCL - the same for the local user, whatever IX is
+SESLCL::	LD	A,(SESINI)
+	OR	A
+	LD	HL,SESTBL
+	RET	NZ
+	PUSH	BC
+	PUSH	DE
+	LD	HL,DSKAST
+	LD	DE,SESTBL
+	LD	BC,TBLLEN
+	LDIR
+	EX	DE,HL		; SESMAP
+	XOR	A
+	LD	B,4
+CLRMAP:	LD	(HL),A
+	INC	HL
+	DJNZ	CLRMAP
+	INC	A
+	LD	(SESINI),A
+	POP	DE
+	POP	BC
+	LD	HL,SESTBL
+	RET
+
+;  ISLOC - Z if the process IX is the local user. Keeps all but the flags
+ISLOC:	PUSH	HL
+	PUSH	DE
+	PUSH	IX
+	POP	HL
+	LD	DE,(LCLPD)
+	OR	A
+	SBC	HL,DE
+	POP	DE
+	POP	HL
+	RET
+
+;------------------------------------------------------------
+;  SESDIF - A = not 0 if drive C is another one for the process IX than for
+;  the machine: then no other process may be sent to it. Keeps BC.
+;------------------------------------------------------------
+SESDIF::	CALL	SESDRV
+	LD	DE,DSKAST
+	PUSH	BC
+	LD	B,0
+	ADD	HL,BC
+	ADD	HL,BC
+	ADD	HL,BC
+	EX	DE,HL
+	ADD	HL,BC
+	ADD	HL,BC
+	ADD	HL,BC
+	POP	BC
+
+;  CMP3 - A = 0 and Z if the entries at DE and HL are the same. Keeps BC, DE, HL
+CMP3:	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	LD	B,3
+C3.LOP:	LD	A,(DE)
+	SUB	(HL)
+	JR	NZ,C3.END
+	INC	DE
+	INC	HL
+	DJNZ	C3.LOP
+C3.END:	POP	HL
+	POP	DE
+	POP	BC
+	OR	A
+	RET
+
+;------------------------------------------------------------
+;  SESARE - A = not 0 if a normal user may change to user area C.
+;  Called by C-function 32. Keeps BC.
+;------------------------------------------------------------
+SESARE::	CALL	SESDRV
+	XOR	A
+	CALL	ISLOC
+	RET	NZ
+	CALL	MAPPTR
+	AND	(HL)
+	RET
+
+;  SESLGN - log-on in user area C: that one is allowed, for the way back
+SESLGN::	CALL	SESDRV
+	CALL	ISLOC
+	RET	NZ
+SETARE:	CALL	MAPPTR
+	OR	(HL)
+	LD	(HL),A
+	RET
+
+;  MAPPTR - HL = byte and A = bit of user area C. Keeps BC and DE
+MAPPTR:	PUSH	BC
+	LD	A,C
+	RRCA
+	RRCA
+	RRCA
+	AND	3
+	LD	L,A
+	LD	H,0
+	LD	A,C
+	LD	BC,SESMAP
+	ADD	HL,BC
+	AND	7
+	LD	B,A
+	INC	B
+	LD	A,80H
+MP.LOP:	RLCA
+	DJNZ	MP.LOP
+	POP	BC
+	RET
+
+;------------------------------------------------------------
+;  SESLGF - log-off: as the machine again. A do-file on a drive that goes
+;  is closed first, with all others.
+;------------------------------------------------------------
+SESLGF::	CALL	SESDRV
+	CALL	ISLOC
+	RET	NZ
+	LD	DE,DSKAST
+	CALL	INUSE
+	OR	A
+	CALL	NZ,DOCNCL
+	XOR	A
+	LD	(SESINI),A
+	LD	A,(SAVSRH)
+	LD	(SRHDRV),A
+	RET
+
+;  INUSE - A = 4 if a drive that is another one in the table at DE than in
+;  that at HL is in use, else 0
+INUSE:	LD	BC,1000H
+IU.LOP:	CALL	CMP3
+	JR	Z,IU.NXT
+	BIT	5,(IX+MODE)
+	JR	Z,IU.DOF
+	LD	A,(IX+SPLDRV)
+	CP	C
+	JR	Z,IU.YES
+IU.DOF:	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	CALL	DOUSED
+	POP	HL
+	POP	DE
+	POP	BC
+	OR	A
+	JR	NZ,IU.YES
+IU.NXT:	INC	HL
+	INC	HL
+	INC	HL
+	INC	DE
+	INC	DE
+	INC	DE
+	INC	C
+	DJNZ	IU.LOP
+	XOR	A
+	RET
+IU.YES:	LD	A,4
+	RET
+
+;------------------------------------------------------------
+;  USRFC@ - T-function 41: L = function, H = what to do, BC = record;
+;  returns A
+;------------------------------------------------------------
+USRFC@::	LD	E,C
+	LD	D,B		; DE = record
+	LD	A,H
+	OR	A
+	JR	Z,ALLOW		; these only read
+	CP	3
+	JR	Z,ALLOW
+	CALL	ISLOC
+	LD	C,2
+	JP	NZ,REFUSE
+	BIT	7,(IX+FLAGS)
+	JR	NZ,ALLOW	; privileged
+	DEC	C
+	CP	4
+	JP	NC,REFUSE
+	LD	A,(IX+FLAGS)
+	AND	60H
+	JP	NZ,REFUSE	; logged on or logged off
+ALLOW:	LD	A,H
+	DEC	L
+	JP	Z,AREAS
+	DEC	L
+	JP	Z,SEARCH
+	LD	HL,DSKAST
+	CP	3
+	JR	Z,COPY
+	OR	A
+	JR	Z,READ
+	CP	2
+	JR	Z,OWN
+	CP	5
+	JR	Z,START
+	JR	NC,NOFCN
+
+;  Look at all entries first, then set them together
+	PUSH	DE
+	LD	B,16
+CHECK:	LD	A,(DE)
+	BIT	7,(HL)
+	JR	NZ,REMOTE
+	INC	A		; a local drive: as it is
+	JR	NZ,SAME
+	LD	A,(IX+SAVEH)	; or offline, but not for the machine
+	CP	4
+	JR	NZ,NEXT
+SAME:	CALL	CMP3
+	JR	Z,NEXT
+	JR	WRONG
+REMOTE:	CP	0FFH
+	JR	Z,NEXT
+	CP	80H
+	JR	C,WRONG
+	CP	90H
+	JR	NC,WRONG
+NEXT:	INC	HL
+	INC	HL
+	INC	HL
+	INC	DE
+	INC	DE
+	INC	DE
+	DJNZ	CHECK
+	POP	HL
+	LD	A,(IX+SAVEH)
+	CP	4
+	JR	NZ,OWN
+MACHIN:	LD	DE,DSKAST
+	JR	COPY
+START:	LD	HL,SAVTBL
+	JR	MACHIN
+
+;  The table at HL is for the session
+OWN:	EX	DE,HL
+	CALL	SESDRV
+	EX	DE,HL
+	BIT	5,(IX+FLAGS)	; LOGON can come from a do-file, and sets the
+	JR	Z,COPY		; drives before the log-on
+	PUSH	DE
+	PUSH	HL
+	CALL	INUSE
+	POP	HL
+	POP	DE
+	OR	A
+	RET	NZ
+	JR	COPY
+READ:	CALL	SESDRV
+COPY:	LD	BC,TBLLEN
+	LDIR
+	XOR	A
+	RET
+WRONG:	POP	DE
+	LD	C,3
+REFUSE:	LD	A,C
+	RET
+NOFCN:	LD	A,0FFH
+	RET
+
+;------------------------------------------------------------
+;  AREAS - user areas: A = what to do, DE = record
+;------------------------------------------------------------
+AREAS:	CP	2
+	JR	NC,NOFCN
+	LD	C,0
+	OR	A
+	JR	NZ,AR.SET
+AR.GET:	CALL	SESARE
+	OR	A
+	LD	A,0FFH
+	JR	Z,AR.PUT
+	LD	A,C
+AR.PUT:	LD	(DE),A
+	CALL	NXTARE
+	JR	NZ,AR.GET
+	RET
+AR.SET:	PUSH	DE
+	CALL	SESDRV
+AR.CHK:	LD	A,(DE)
+	CP	0FFH
+	JR	Z,AR.OK
+	CP	C
+	JR	NZ,WRONG
+AR.OK:	CALL	NXTARE
+	JR	NZ,AR.CHK
+	POP	DE
+	LD	HL,0
+	LD	(SESMAP),HL
+	LD	(SESMAP+2),HL
+AR.LOP:	LD	A,(DE)
+	INC	A
+	CALL	NZ,SETARE
+	CALL	NXTARE
+	JR	NZ,AR.LOP
+	RET
+
+;  NXTARE - the next user area; after the last Z, A = 0 and C = 0 again
+NXTARE:	INC	DE
+	INC	C
+	LD	A,C
+	AND	1FH
+	LD	C,A
+	RET
+
+;------------------------------------------------------------
+;  SEARCH - search drive: A = what to do, DE = record. SRHDRV is in the
+;  state of the local user already (CMDINT)
+;------------------------------------------------------------
+SEARCH:	CP	2
+	JR	NC,NOFCN
+	LD	HL,SRHDRV
+	OR	A
+	JR	NZ,SR.SET
+	LD	A,(HL)
+	LD	(DE),A
+	XOR	A
+	RET
+SR.SET:	LD	A,(DE)
+	CP	0FFH
+	JR	Z,SR.PUT
+	CP	17
+	LD	C,3
+	JR	NC,REFUSE
+SR.PUT:	LD	(HL),A
+	XOR	A
+	RET
+
+	END

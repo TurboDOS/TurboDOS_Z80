@@ -1,0 +1,135 @@
+;======================================================================
+;  SESREQ - Drives of a session in a system without a network
+;======================================================================
+;  NETREQ looks up the drive of every function call in the table of the
+;  session (DRVTBL). A system without NETREQ (TDMUL) has this module in its
+;  place: it does only that, and lets no call through to a drive that the
+;  session does not have. The answers are those of NETREQ.
+;
+;  Install: in the .GEN file, with DRVTBL. Not together with NETREQ.
+;
+;  12/31/26 jrl   Created
+;----------------------------------------------------------------------
+	.Z80
+	TITLE	SESREQ
+	NAME	('SESREQ')
+	PUBLIC	NETREQ
+	EXTRN	DSKAST,DSKERR,ERRXIT,GET78F,GETFD,SESDRV
+
+;	Process descriptor: C, B and E of the call, A for the answer, flags
+SAVEA	EQU	46
+SAVEC	EQU	47
+SAVEB	EQU	48
+SAVEE	EQU	49
+SAVED	EQU	50
+FLAGS	EQU	92	; bit 4 = C-function
+
+	CSEG
+
+;  Functions with a drive: in the FCB (1), in E (2), or in E and with an
+;  error code instead of the error message (3)
+CFCNS:	DB	15,16,17,18,19,20,21,22,23,30,33,34,35,36,40,42,43
+CLEN	EQU	$-CFCNS
+TFCNS:	DB	15,44,45,46,47,48,49
+TLEN	EQU	$-TFCNS
+TDRV:	DB	11,19,20,42,21,25,26
+DLEN	EQU	$-TDRV
+
+;------------------------------------------------------------
+;  NETREQ - called for every function: carry = done, else go on with it
+;------------------------------------------------------------
+NETREQ::	LD	A,(IX+SAVEC)
+	LD	HL,CFCNS
+	LD	BC,CLEN
+	BIT	4,(IX+FLAGS)
+	JR	NZ,CFCN
+	CP	41
+	JR	Z,USRFUN
+	LD	HL,TFCNS
+	LD	C,TLEN
+	CPIR
+	JR	Z,INFCB
+	LD	HL,TDRV
+	LD	C,DLEN
+	CPIR
+	JR	Z,INE
+	OR	A
+	RET
+CFCN:	CPIR
+	JR	Z,INFCB
+	OR	A
+	RET
+
+INFCB:	CP	18		; search next: with the FCB of the search
+	JR	NZ,FCB
+	BIT	4,(IX+FLAGS)
+	JR	Z,FCB
+	CALL	GET78F
+	LD	(IX+SAVEE),L
+	LD	(IX+SAVED),H
+FCB:	CALL	GETFD
+	LD	C,A
+	JR	CHECK
+
+INE:	LD	C,(IX+SAVEE)
+	CP	21
+	JR	Z,STATUS
+	CP	25
+	JR	C,CHECK
+	CP	42
+	JR	NZ,ERROR
+
+;  A message for the user, with Retry, Ignore and Abort
+CHECK:	CALL	HASDRV
+	RET	NC
+	LD	(IX+0),2	; not ready
+	PUSH	BC
+	LD	A,C
+	AND	0FH
+	LD	DE,0FFFFH
+	CALL	DSKERR
+	POP	BC
+	OR	A
+	JR	Z,CHECK
+	INC	A
+	JR	NZ,CHECK
+	JP	ERRXIT
+
+;  Status of a drive: not ready is no error. The answer is in HL
+STATUS:	CALL	HASDRV
+	RET	NC
+	XOR	A
+	LD	(IX+51),A
+	LD	(IX+52),A
+	SCF
+	RET
+
+ERROR:	CALL	HASDRV
+	RET	NC
+	LD	(IX+SAVEA),0FFH
+	RET
+
+;  T-function 41: B = 10H + drive is for the module FATDIR of that drive
+USRFUN:	LD	A,(IX+SAVEB)
+	LD	C,A
+	AND	0F0H
+	CP	10H
+	JR	Z,ERROR
+	OR	A
+	RET
+
+;  HASDRV - carry if the session has no drive C. Keeps C
+HASDRV:	LD	HL,DSKAST
+	CALL	SESDRV
+	LD	A,C
+	AND	0FH
+	LD	E,A
+	LD	D,0
+	ADD	HL,DE
+	ADD	HL,DE
+	ADD	HL,DE
+	LD	A,(HL)
+	RLA			; offline, or on a network that is not there
+	RET
+
+	END

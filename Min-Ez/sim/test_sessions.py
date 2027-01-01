@@ -4,7 +4,7 @@
     test_sessions.py BOARD OUTDIR COMDIR [test]...
 
 BOARD    the simulator (cargo build --release in board/)
-OUTDIR   TDLOAD.COM, TDMUL.SYS, TDSGL.SYS, TDBPI.SYS, TDATT.SYS and TSTSES.COM
+OUTDIR   TDLOAD.COM, TDMUL.SYS, TDLGN.SYS (TDMUL without automatic log-on), TDSGL.SYS, TDBPI.SYS, TDATT.SYS, TSTSES.COM and TSTDRV.COM
 COMDIR   folder with the TurboDOS commands (COPY.COM, DIR.COM, M80.COM, ...)
 
 sgl      TDSGL, the single-user system: shows that the simulator is right
@@ -12,6 +12,8 @@ fcn      TDMUL: function calls of a program, on both terminals
 both     two sessions at work at the same time: commands with file names, DO files,
          copies between all disks, M80, and a calculation in the other session
 locks    record locks between the two sessions
+drives   TDMUL: drives, user areas and search drive of each session (DRVTBL), what a user
+         without privileges may do, and a drive that goes offline with data in the buffers
 keys     attention and abort keys, pasted text, a terminal that is not connected
 fat      TDSGL, TDBPI and TDMUL: a FAT16 partition on the SD card as O:, with
          directories, programs loaded from it and two sessions at work on it
@@ -45,7 +47,7 @@ def find(name):
     return open(os.path.join(out, f), 'rb').read()
 
 
-for n in ('TDMUL.SYS', 'TDSGL.SYS', 'TDBPI.SYS', 'TDATT.SYS', 'TSTSES.COM'):
+for n in ('TDMUL.SYS', 'TDLGN.SYS', 'TDSGL.SYS', 'TDBPI.SYS', 'TDATT.SYS', 'TSTSES.COM', 'TSTDRV.COM'):
     COM[0, n] = find(n)
 LOADER = next(os.path.join(out, n) for n in os.listdir(out) if n.upper() == 'TDLOAD.COM')
 RAND = random.Random(1).randbytes(64 * 1024)
@@ -105,7 +107,7 @@ def start(name, port, system='TDMUL', mram=(), fat=None, size=None, **kw):
     os.makedirs(tmp)
     b = Board(exe, LOADER, tmp, port, 'M:' + system, mram={**COM, **dict(mram)}, 
               card=card(tmp + '/card.img') if fat is None else fatcard(tmp + '/card.img', *fat, **(size or {})), **kw)
-    for t in b.t[:2 if system == 'TDMUL' else 1]:
+    for t in b.t[:2 if system in ('TDMUL', 'TDLGN') else 1]:
         t.wait(PROMPT)
     return b
 
@@ -230,6 +232,88 @@ def locks(port):
         t.wait(PROMPT)
     end(b)
     assert got == ['00', '08', '00', '00', '08', '00', '00'], got
+
+
+def drives(port):
+    """Steps of TSTDRV: function, H, and what to change in the record"""
+    prog = {(u, n): COM[0, n] for u in (3, 5, 31) for n in ('TSTDRV.COM', 'DIR.COM')}
+    b = start('drives', port, 'TDLGN', mram={**prog, (3, 'USER3.TXT'): b'in user 3\r\n\x1a', (0, 'OUT.DO'): b'DO A:IN\r\n',
+                                    (0, 'IN.DO'): b'TSTDRV 0 1 0 FF,0 1 6 FF\r\n'})
+    p, q = b.t
+
+    def tst(t, steps, *want):
+        r = t.run('TSTDRV ' + steps)
+        assert '=' + ' ='.join(want) in ' '.join(r.split()), (steps, r)
+        return r
+
+    def offline(t):
+        t.buf = b''
+        t.send('DIR C:\r')
+        t.wait(rb'Not ready error, Drive: C \(Retry, Abort\) *$')
+        return 'CARD' not in t.run('A')
+    for t in b.t:                                       # nobody is logged on yet
+        tst(t, 'P', '00')
+    machine = tst(p, '0 0', '00')
+    c = machine.split('=00 ')[1].split()[2]
+    assert int(c[:2], 16) < 0x80, machine               # C: is a local disk
+    # offline in one session, as before in the other
+    tst(p, '0 1 6 FF', '00')
+    assert offline(p)
+    assert 'CARD' in q.run('DIR C:')
+    tst(p, '0 0', '00 ' + ' '.join(machine.split('=00 ')[1].split()[:2]) + ' FF')
+    # entries that are not possible: another local drive, a remote one in its place, a wrong number
+    for wrong in ('6 FE', '6 80 01 01', '2D 05', '2D 90'):
+        tst(p, '0 1 ' + wrong, '03')
+    tst(p, '0 4 6 FF', '03')                            # not for the machine, that would lose data
+    tst(p, '0 2', '00')
+    assert 'CARD' in p.run('DIR C:')
+    # the machine's table is for sessions that log on later
+    tst(p, '0 4 2D 80 02 01,0 0', '00', '00 ' + ' '.join(machine.split('=00 ')[1].split()[:15]))
+    assert '800102' in tst(p, '0 3', '00')
+    assert '800102' not in tst(q, '0 0', '00')
+    # a do-file keeps its drive, others can go
+    p.run('COPY IN.DO A: ;N')
+    p.buf = b''
+    p.send('DO OUT\r')
+    p.wait(rb'=04 =00 ')
+    time.sleep(1)
+    assert offline(p)
+    tst(p, '0 2', '00')
+    # search drive
+    p.run('A:')
+    found = lambda: '=00' in p.run('TSTDRV 2 0')
+    p.run('M:')
+    p.run('COPY TSTDRV.COM C: ;N')
+    p.run('A:')
+    p.run('C:TSTDRV 2 1 0 00')
+    assert not found()
+    assert '=00' in p.run('C:TSTDRV 2 1 0 03')
+    assert found()
+    assert '=03' in p.run('C:TSTDRV 2 1 0 11')
+    p.run('M:')
+    # LOGON limits a user, who can't take that back; the log-off does
+    tst(q, 'O,0 1 6 FF', '00', '01')                    # a program that has logged off gets nothing
+    tst(q, '0 1 6 FF,1 1 3 03,2 1 0 01,N,0 1 6 00,0 2,1 1 0 00,2 1 0 03,0 4,0 5', *['00'] * 4, *['01'] * 6)
+    tst(q, '1 0', '00 03 05')
+    assert offline(q)
+    for area, prompt in (('0', '5M>'), ('7', '5M>'), ('3', '3M>')):
+        r = q.run(area + ':')
+        assert prompt in r, r
+    assert 'USER3' in q.run('DIR USER3.TXT')
+    assert '5M>' in q.run('5:')
+    tst(q, 'O', '00')
+    tst(q, 'P', '00')
+    assert '800102' in tst(q, '0 0', '00')              # a new session gets the machine's table
+    assert 'CARD' in q.run('DIR C:')
+    tst(p, '0 5,0 2', '00', '00')
+    # data that is still in the buffers when the drive goes offline
+    tst(p, 'W,0 1 6 FF', '00', '00')
+    b.flush()
+    img = os.path.join(b.tmp, 'after.img')
+    b.cmd('sd ' + img)
+    c = files(open(img, 'rb').read()[2048 * 512:], 8192, 1024, 768)
+    assert c['KEPT.DAT'][:1024] == b'W' * 1024
+    end(b)
 
 
 def keys(port):
@@ -653,7 +737,7 @@ def slow(port):
 
 
 TDFSD = os.environ.get('TDFSD')
-TESTS = [sgl, fcn, both, locks, keys, fat, size, ram, slow] + ([net, attach, load] if TDFSD else [])
+TESTS = [sgl, fcn, both, locks, drives, keys, fat, size, ram, slow] + ([net, attach, load] if TDFSD else [])
 
 
 def one(n):

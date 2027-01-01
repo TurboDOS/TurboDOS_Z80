@@ -61,6 +61,7 @@
 	PUBLIC	RESRRN,INCRRN,INCRRC,GETFD,GETSFA,GETF5A
 	PUBLIC	GETFXA,GETS1A,GETS2A,GETRCA,GETCRA,GETABS
 	PUBLIC	GET78F,SET78F,GET78D,SET78D,GET78C,SET78C
+	EXTRN	SESARE,SESDRV,SESLGF,SESLGN
 	EXTRN	DEXLAT,DSKAST,EXITA,EXITL,GETDER,GETDMA
 	EXTRN	GETFA,SETDMA,SYSDSK,XTNTRY
 
@@ -104,10 +105,14 @@ SRUFCN::	LD	A,(IX+49)	; PD+49: saved E
 	JR	NZ,LC0027
 	LD	A,(IX+64)
 	JR	LC0035
-LC0027:	BIT	7,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+LC0027:	AND	1FH
+	LD	C,A
+	BIT	7,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+	JR	NZ,LC002F
+	CALL	SESARE	; a normal user: may the session use area C? (DRVTBL)
+	OR	A
 	JR	Z,LC0033
-	AND	1FH
-	LD	(IX+64),A
+LC002F:	LD	(IX+64),C
 	RET
 LC0033:	LD	A,0FFH
 LC0035:	JP	EXITL	; return A in the caller's L register
@@ -171,13 +176,16 @@ LOGFCN::	BIT	6,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-func
 	PUSH	AF
 	AND	1FH
 	LD	(IX+64),A
+	LD	C,A
+	CALL	SESLGN	; the way back to this area is allowed (DRVTBL)
 	POP	AF
 	RLA	
 	JR	NC,LC0092
 	SET	7,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
 LC0092:	SET	5,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
 	RET
-LC0097:	RES	5,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
+LC0097:	CALL	SESLGF	; the drives of the machine again (DRVTBL)
+	RES	5,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
 	RES	7,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
 	SET	6,(IX+92)	; PD+92: process flags (bit 4: 1 = C-function, 0 = T-function in progress)
 	LD	A,(LOGUSR)
@@ -203,6 +211,7 @@ DSKERR::	LD	C,A
 	INC	A
 	JR	Z,LC00C9
 	LD	HL,DSKAST	; disk assignment table (DSKTBL)
+	CALL	SESDRV	; or that of the session (DRVTBL)
 	CALL	DEXLAT	; translate a (drive/unit) id through a 16-entry table; A=index or FFH
 	LD	C,A
 LC00C9:	LD	(IX+1),C

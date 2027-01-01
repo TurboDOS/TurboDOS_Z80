@@ -32,7 +32,7 @@
 ;	log-on, so they start in user area 31 and show what WARMSTRT.AUT there
 ;	does, normally LOGON. With 0FE they have the AUTUSR of session 1.
 ;
-;	.GEN: with STDMASTR's modules, EZBKMGR, EZBNK2 and EZTSL. On the AgonLight2
+;	.GEN: with STDMASTR's modules, DRVTBL, EZBKMGR, EZBNK2 and EZTSL. On the AgonLight2
 ;	AGBNK2 and AGTSL2 in place of the last two.
 ;
 	.Z80
@@ -74,6 +74,7 @@ SEGTAB:	DW	MEMRES##,LCLDSE##
 	DW	AUTDSG##,AUTDSE##
 	DW	AUTUSR##,AUTUSR##+1
 	DW	TSBEG##,TSEND##		; EZTSL
+	DW	DRVDSG##,DRVDSE##	; DRVTBL: a system with EZSES needs it
 SEGBAS:	DW	0,1			; base page, from the end of SESNIT on:
 	DW	5CH,0A4H		; drive and user, file names, command tail
 	DW	0

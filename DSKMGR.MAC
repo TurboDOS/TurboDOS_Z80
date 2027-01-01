@@ -25,6 +25,7 @@
 	NAME	('DSKMGR')
 	PUBLIC	DSTPT,DSKNIT,PDAFCN,SELDRV
 	PUBLIC	DSKMGR,GETXDR
+	EXTRN	SESDIF
 	EXTRN	DSKAST,DSKERR,ERRXIT,EXITA,GETDER,SHL7HL
 
 	DSEG
@@ -85,8 +86,14 @@ PDAFCN::	CALL	GETDER	; get the caller's saved DE register (same entry as GETFA)
 	CALL	LC01CD
 	LD	A,(IX+1)
 	LD	(IX+26),A
+	AND	0FH
+	LD	C,A
+	CALL	SESDIF	; a session without that drive? (DRVTBL)
+	OR	A
+	LD	A,0
+	JR	NZ,LC0030
 	CALL	LC01DF
-	LD	(IX+46),A	; PD+46: saved A (function result/return code)
+LC0030:	LD	(IX+46),A	; PD+46: saved A (function result/return code)
 	OR	A
 	RET	Z
 	LD	A,(IX+0)

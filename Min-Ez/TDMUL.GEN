@@ -38,6 +38,8 @@ COMSUB		; Common subroutines
 SYSNIT		; Cold start
 FATMGR		; FAT12 and FAT16 disks (O:)
 USRSUP		; User-defined functions, for the directories of FATMGR
+DRVTBL		; Drives, user areas and search drive of each session
+SESREQ		; The same without a network, in place of NETREQ
 ; Min-eZ
 EZBKMGR		; Bank manager without common memory, in place of BNKMGR
 EZBNK2		; Bank driver for it, in place of EZBNK
