@@ -1,0 +1,299 @@
+	TITLE	Test program for DRVTBL: drives, user areas and search drive
+;
+;	TSTDRV.MAC
+;	For test_sessions.py. Runs steps from the command line, which are separated
+;	by commas, in one program, as LOGON would. Prints the answer of each step.
+;	All numbers are hexadecimal.
+;
+;	TSTDRV f h {offset byte...}	calls function f (0 drives, 1 user areas,
+;			2 search drive) of DRVTBL with h in H (1 = set). With an offset,
+;			the record is read first and the bytes are changed in it. After
+;			h = 0 and 3 it prints the record: the drives as byte and word,
+;			or the bytes that are not 0FFH
+;	TSTDRV N	logs on in user area 5, not privileged
+;	TSTDRV P	logs on in user area 0, privileged
+;	TSTDRV O	logs off
+;	TSTDRV W	writes the 1 KB file C:KEPT.DAT
+;	TSTDRV L d	prints JOB to a print file on drive d (0 = A:), in no queue,
+;			and leaves it open
+;
+	.Z80
+	NAME	('TSTDRV')
+	CSEG
+;
+BDOS	EQU	5
+TFCN	EQU	50H
+TAIL	EQU	80H
+;
+START:	LD	SP,STACK
+	LD	HL,TAIL
+	LD	C,(HL)			; the command tail, with a 0 after it
+	LD	B,0
+	INC	HL
+	LD	DE,LINE
+	LD	A,C
+	OR	A
+	JR	Z,ST.1
+	LDIR
+ST.1:	XOR	A
+	LD	(DE),A
+	LD	DE,REC
+	LD	C,26
+	CALL	BDOS
+	LD	HL,NAME
+	LD	DE,REC
+	LD	BC,8
+	LDIR
+	LD	HL,0
+	CALL	USER
+	LD	(BASE),A
+	LD	DE,NONE
+	LD	C,9
+	OR	A
+	JP	Z,BDOS			; no DRVTBL: say so and end
+	LD	HL,LINE
+STEP:	CALL	SKIP
+	INC	HL
+	LD	DE,5			; user area 5
+	CP	'N'
+	JR	Z,LOGON
+	LD	E,80H			; user area 0, privileged
+	CP	'P'
+	JR	Z,LOGON
+	LD	E,0FFH
+	CP	'O'
+	JR	Z,LOGON
+	CP	'W'
+	JP	Z,WRITE
+	CP	'L'
+	JP	Z,LIST
+	DEC	HL
+	CALL	NUMBER
+	JR	QUIT			; the end of the line, or an error
+	LD	(FCN),A
+	CALL	NUMBER
+	JR	QUIT
+	LD	(HOW),A
+	CALL	NUMBER
+	JR	CALLIT			; nothing to change
+	LD	(OFFS),A
+	PUSH	HL
+	LD	A,(HOW)
+	CP	4			; 3 reads the table that 4 sets
+	LD	H,3
+	JR	Z,ST.2
+	LD	H,0
+ST.2:	CALL	FUNCT
+	POP	HL
+	LD	A,(OFFS)
+	LD	E,A
+	LD	D,0
+	PUSH	HL
+	LD	HL,REC
+	ADD	HL,DE
+	EX	DE,HL
+	POP	HL
+POKE:	CALL	NUMBER
+	JR	CALLIT
+	LD	(DE),A
+	INC	DE
+	JR	POKE
+;
+QUIT:	JP	0
+;
+CALLIT:	PUSH	HL
+	LD	A,(HOW)
+	LD	H,A
+	CALL	FUNCT
+	CALL	ANSWER
+	LD	A,(HOW)
+	OR	A
+	JR	Z,CL.1
+	CP	3
+CL.1:	CALL	Z,SHOW
+NEXT:	POP	HL
+NX.1:	LD	A,(HL)			; to the next comma
+	OR	A
+	JP	Z,0
+	INC	HL
+	CP	','
+	JR	NZ,NX.1
+	JP	STEP
+;
+LOGON:	PUSH	HL
+	LD	D,0FFH			; the drive stays
+	LD	C,14
+	CALL	TFCN
+	CALL	ANSWER
+	JR	NEXT
+;
+WRITE:	PUSH	HL
+	LD	HL,REC
+	LD	DE,REC+1
+	LD	BC,127
+	LD	(HL),'W'
+	LDIR
+	LD	DE,FCB
+	LD	C,22
+	CALL	BDOS
+	LD	B,8
+WR.1:	PUSH	BC
+	LD	DE,FCB
+	LD	C,21
+	CALL	BDOS
+	POP	BC
+	DJNZ	WR.1
+	LD	DE,FCB
+	LD	C,16
+	CALL	BDOS
+	CALL	ANSWER
+	JR	NEXT
+;
+LIST:	CALL	NUMBER
+	JR	LI.1
+	PUSH	HL
+	LD	B,A
+	LD	DE,1			; to a file, no queue
+	LD	C,27
+	CALL	TFCN
+	LD	E,'J'
+	CALL	PUT
+	LD	E,'O'
+	CALL	PUT
+	LD	E,'B'
+	CALL	PUT
+	JP	NEXT
+LI.1:	JP	QUIT
+PUT:	LD	C,5
+	JP	BDOS
+;
+;	Function FCN of DRVTBL with H
+;
+FUNCT:	LD	A,(FCN)
+	LD	L,A
+	LD	A,(BASE)
+	ADD	A,L
+	LD	L,A
+USER:	LD	BC,41			; T-function 41, B = 0 for this machine
+	JP	TFCN
+;
+;	The next number of the step in A, and skip the two bytes after the call.
+;	They are executed if there is none
+;
+NUMBER:	CALL	SKIP
+	CALL	DIGIT
+	RET	C
+	LD	C,A
+	INC	HL
+	LD	A,(HL)
+	CALL	DIGIT
+	JR	C,NU.1
+	INC	HL
+	LD	B,A
+	LD	A,C
+	ADD	A,A
+	ADD	A,A
+	ADD	A,A
+	ADD	A,A
+	OR	B
+	LD	C,A
+NU.1:	LD	A,C
+	EX	(SP),HL
+	INC	HL
+	INC	HL
+	EX	(SP),HL
+	RET
+SKIP:	LD	A,(HL)
+	CP	' '
+	RET	NZ
+	INC	HL
+	JR	SKIP
+DIGIT:	SUB	'0'			; carry if it is none
+	RET	C
+	CP	10
+	CCF
+	RET	NC
+	SUB	7
+	CP	10
+	RET	C
+	CP	16
+	CCF
+	RET
+;
+ANSWER:	PUSH	AF
+	LD	A,'='
+	CALL	PRINT
+	POP	AF
+	CALL	HEXA
+BLANK:	LD	A,' '
+PRINT:	PUSH	HL
+	PUSH	DE
+	PUSH	BC
+	LD	E,A
+	LD	C,2
+	CALL	BDOS
+	POP	BC
+	POP	DE
+	POP	HL
+	RET
+HEXA:	PUSH	AF
+	RRCA
+	RRCA
+	RRCA
+	RRCA
+	CALL	HEXD
+	POP	AF
+HEXD:	AND	0FH
+	ADD	A,90H
+	DAA
+	ADC	A,40H
+	DAA
+	JR	PRINT
+;
+SHOW:	LD	HL,REC
+	LD	A,(FCN)
+	OR	A
+	JR	NZ,BYTES
+	LD	B,16
+SH.1:	LD	A,(HL)
+	CALL	HEXA
+	INC	HL
+	LD	E,(HL)
+	INC	HL
+	LD	A,(HL)
+	INC	HL
+	CALL	HEXA
+	LD	A,E
+	CALL	HEXA
+	CALL	BLANK
+	DJNZ	SH.1
+	RET
+BYTES:	LD	B,32
+	DEC	A
+	JR	Z,BY.1
+	LD	B,1
+BY.1:	LD	A,(HL)
+	INC	HL
+	INC	A
+	JR	Z,BY.2
+	DEC	A
+	CALL	HEXA
+	CALL	BLANK
+BY.2:	DJNZ	BY.1
+	RET
+;
+NAME:	DB	'DRVTBL  '
+NONE:	DB	'NO DRVTBL$'
+FCB:	DB	3,'KEPT    DAT'
+	REPT	24
+	DB	0
+	ENDM
+BASE:	DB	0
+FCN:	DB	0
+HOW:	DB	0
+OFFS:	DB	0
+LINE:	DS	128
+REC:	DS	128
+	DS	64
+STACK:
+	END	START

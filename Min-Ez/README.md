@@ -44,7 +44,7 @@ The Min-eZ's own source files start with `EZ`, so that they are not confused wit
 | `EZMEMDSK.MAC` | Common module, not a driver: the copy and request routines that `EZDSKRAM`, `EZDSKROM` and `EZDSKSF` share |
 | `EZNITSGL.MAC` | Hardware init (`HDWNIT`) for `TDSGL` |
 | `EZNITNET.MAC` | Hardware init (`HDWNIT`) for `TDBPI` |
-| `EZNITLDR.MAC` | Hardware init (`HDWNIT`) for `TDLOAD`; also asks CP/M's BIOS for the size of the RAM disk |
+| `EZNITLDR.MAC` | Hardware init (`HDWNIT`) for `TDLOAD`; also asks CP/M's BIOS for the size of the RAM disk, and puts the loader's buffers over its own start-up code |
 | `EZBNK.MAC` | eZ80F91 bank-select driver (`SELBNK` / `BNKINA`): switches `MBASE` (`20h` / last 64 KB of the RAM) + `RAM_ADDR_U` in ADL mode with 8 KB GP SRAM common (`E000h–FFFFh`, `RAM_CTL = 80h`) |
 | `EZCKTU1.MAC` | `UART1` circuit driver for `tdfsd` (460,800 bps default `CKTBRG = 7`; 27 for 115,200). A receive interrupt fills a buffer of 512 bytes, so nothing is lost while a program calculates. With `EZTSL`, the end of a message also ends that program's turn |
 | `EZCKTEMC.MAC` | eZ80F91 EMAC + `KSZ8081MNX` ARP/IPv4/UDP circuit driver (for boards with working Ethernet) |
@@ -54,7 +54,7 @@ The Min-eZ's own source files start with `EZ`, so that they are not confused wit
 | `TDMUL.GEN` / `.PAR` | Two sessions on the two serial ports, no network: see [Two sessions](#two-sessions) |
 | `EZBKMGR.MAC` | Bank manager without common memory, in place of `BNKMGR` (`TDMUL`, and `AGBIG` in `Agon/`) |
 | `EZBNK2.MAC` | Bank driver for `EZBKMGR`, in place of `EZBNK`: the way into and out of a program's bank, and copies between the banks |
-| `EZSES.MAC` | Several user sessions: swaps the state of the local user (`TDMUL`, `TDATT`, and `AGBIG` in `Agon/`) |
+| `EZSES.MAC` | Several user sessions: swaps the state of the local user (`TDMUL`, `TDATT`, and `AGBIG` in `Agon/`). It needs `DRVTBL` in the system |
 | `EZTSL.MAC` | Time slice: stops a program that calculates, so that the other sessions run (`TDMUL`, `TDATT`): at every clock tick, and when a message from the network has arrived |
 | `EZCON2.MAC` | Console driver for `UART0` and `UART1`, in place of `EZCON` (`TDMUL`, and `TDATT` with `NMBCON = 1` for `UART0` alone). Its output is interrupt-driven too: with `EZCON` a program that calculates in another session would slow it down to 120 characters a second |
 | `EZNITSES.MAC` | Hardware init (`HDWNIT`) for `TDMUL` |
@@ -130,6 +130,7 @@ EMU=... TZ80=... TOOLSZ80=... TDFSD=... Min-Ez/sim/sessions.sh DIST COMDIR
 | `sim/board/` | The board: memory map with the on-chip RAM, interrupts, Timer 1, both UARTs (as TCP ports), the clock and the SD card |
 | `sim/board.py` | Runs it, makes the disks and reads them back |
 | `sim/TSTSES.MAC` | Test program: function calls with buffers at the end of the TPA, disk error and abort routines, locks, and a long calculation that checks all registers |
+| `sim/TSTDRV.MAC` | Test program: changes the drives, user areas and search drive of a session (`DRVTBL`), as `LOGON` would |
 | `sim/test_sessions.py` | The tests, listed at its top |
 
 It counts CPU cycles, but without wait states, and CP/M's BIOS is only a stand-in for the call that `TDLOAD` makes. The network, the serial flash and the real USB ports, card and clock chip are not in it.
@@ -144,6 +145,8 @@ It counts CPU cycles, but without wait states, and CP/M's BIOS is only a stand-i
 | `TDLOAD C:TDSGL` | `C:TDSGL.SYS`, from the SD card |
 
 The drive that the system is loaded from becomes the system disk, where TurboDOS looks for commands that are not on the current drive. To go back to CP/M, press RESET.
+
+**`TDLOAD` and the systems belong together.** With `DRVTBL`, `TDBPI` reaches into the place where `TDLOAD` had its disk buffers until now, and with an older `TDLOAD` it stops without a message. The new `TDLOAD` puts them about 1 KB lower, over start-up code that it no longer needs. `TDBPI` then has about 400 bytes left before it meets them. So replace `TDLOAD.COM` first, or together with the systems; it also loads the older ones.
 
 The CP/M BIOS leaves the 8 KB internal GP SRAM mapped at `20,E000h–20,FFFFh`. `EZNITLDR` moves it away (`RAM_ADDR_U = 0FFh`, `RAM_CTL = 40h`), so the high part of the system reaches the external SRAM, from where `BNKINA` copies it.
 
@@ -166,6 +169,7 @@ The CP/M BIOS leaves the 8 KB internal GP SRAM mapped at `20,E000h–20,FFFFh`. 
 - A program with interrupts off, or in ADL mode, is not stopped by the time slice.
 - The disk error routine of a program (T-function 7) must not call TurboDOS, as the *Programmer's Guide* says. It has a small stack of its own.
 - Without a terminal program on its port, a session waits at its next output. The other one goes on.
+- **Each session has its own drives, allowed user areas and search drive** (`DRVTBL`, and `SESREQ` in place of `NETREQ`): see the [main README](../README.md#drives-of-a-session).
 
 ## Sessions over the network
 

@@ -10,6 +10,7 @@ MSGFMT		; Message formatter (needed by NETREQ)
 BNKREQ		; Banked NETLOD, NETRDF, NETWRF (tdfsd drives)
 FATMGR		; FAT12 and FAT16 disks (O:)
 USRSUP		; User-defined functions, for the directories of FATMGR
+DRVTBL		; Drives, user areas and search drive of each session
 EZNITNET	; Min-eZ init, with network
 EZRTC		; Timer 1 60 Hz (MADL=1 RETI.L, banked-safe) + BCD RTC
 PATCH		; Patch area for 1.43 OPNFIL fix

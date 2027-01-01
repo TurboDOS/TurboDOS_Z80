@@ -828,6 +828,7 @@ LO.DRV:	AND	0FH
 	LD	C,A
 	LD	B,0
 	LD	HL,DSKAST##
+	CALL	SESLCL##		; or that of the session (DRVTBL)
 	ADD	HL,BC
 	ADD	HL,BC
 	ADD	HL,BC

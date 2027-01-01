@@ -3,10 +3,10 @@
 The TurboDOS Z80 1.45 operating-system modules as M80 source (`*.MAC`). They
 were disassembled from the shipped `.REL` files of release 1.43, and every
 module of that release has source here: 61 files, which assemble with Microsoft
-M80. 47 of them match the shipped objects in code and data, relocation,
-external references, public symbols and start address. The other 14 were
-changed since 1.43, and there are three new modules, `FANLED`, `ATTACH` and
-`FATMGR`.
+M80. 44 of them match the shipped objects in code and data, relocation,
+external references, public symbols and start address. The other 17 were
+changed since 1.43, and there are five new modules, `FANLED`, `ATTACH`,
+`FATMGR`, `DRVTBL` and `SESREQ`.
 
 ## Release 1.45: ready to run
 
@@ -54,6 +54,7 @@ The disk for PCs (8086) is in
 |---|---|
 | `ATTACH` | New, optional: use the console from another machine (see below) |
 | `CMDINT` | The address of the command line buffer is public, as `CLBPTR`, for `FANLED` |
+| `DRVTBL`, `SESREQ` | New, optional: drives, user areas and search drive of each session (see below) |
 | `FANLED` | New: line editor with recall of the last command, in the place of `INPLN` (see below) |
 | `FATMGR` | New, optional: FAT12 and FAT16 disks (see below) |
 | `FILMGR`, `BUFMGR`, `TPCSUP` | They call `FATMGR` first, if it is in the system |
@@ -62,6 +63,7 @@ The disk for PCs (8086) is in
 | `CONTBL`, `DSPCHR`, `LCLUSR` | Room for several user sessions: `CONAST` has four entries, the dispatcher calls the optional `SESSWP`, and `CONNUM` is the user's entry in `CONAST`. Without a module like `Agon/AGSES.MAC` nothing changes |
 | `AUTLOD`, `BNKMGR`, `CMDINT`, `CONMGR`, `DOMGR`, `FANLED` | Public labels around the state of the local user, for the same. The code is unchanged |
 | `NETREQ` | T-function 41 routed by a drive, printer or queue passes its number on the other processor in B, as the 8086 version does. It passed the local number, so `CD D:` and `DIR` of a path failed if tdfsd has the drive under another letter |
+| `NETREQ`, `FILCOM`, `DSKMGR`, `DSPOOL`, `BNKMGR`, `DOMGR`, `LCLUSR` | They ask `DRVTBL` for the drives and user areas of the session, if it is in the system. Without it they work as before |
 | `NONFIL` | T-function 12 returns 0 for the origin number, and the release in the place of the unit number: 0145H for 1.45. The version byte stays 14H |
 | `OSLOAD` | The copyright line of the loader no longer ends with the serial number |
 | all | `?ORIG?` and `?UNIT?` are gone. GEN accepts modules without a serial number, also together with the modules of a serialized 1.43 set |
@@ -124,6 +126,44 @@ A program waits when the output of an attached console is not fetched; after
 500 ticks (`ATTTMO`) such a session ends by itself. The first system with it is
 `AGATT` for the AgonLight2. `TDATT` for the Min-eZ has a driver of its own for this,
 `Min-Ez/EZATT.MAC`, with several sessions to attach to.
+
+### Drives of a session
+
+`DSKAST` is one table for the whole machine. With two sessions, a program that
+changes it for one user changes it for the other too, and a local drive that it
+marks as offline loses what is still in the disk buffers. With `DRVTBL` each
+session has a table of its own, a list of the user areas that a normal user may
+change to, and a search drive. `DSKAST` stays the table of the machine.
+
+```
+USRSUP                  in the .GEN file
+DRVTBL
+SESREQ                  only in a system without NETREQ
+```
+
+* **Who may change them:** privileged users, and any program while nobody is
+  logged on. So `LOGON` can set the limits of a user before T-function 14, and
+  the user can't undo them. A log-off puts everything back. (The `LOGON` of today
+  doesn't use it, and there is no command yet.)
+* **A session starts with the drives of the machine.** It can have a local drive
+  offline, but `DRVTBL` refuses that for `DSKAST`, and it refuses another drive in
+  the place of a local one.
+* **A user area** that isn't the user's own can be allowed: C-function 32 and the
+  prompt (`3:`) then go there and back.
+* **Files:** a drive with a do-file or a print job that is open can't be changed.
+  A program that changes a drive while it has files open on it goes on with the
+  files of the same name on the new drive. A log-off closes do-files and ends the
+  print job first, if it takes away their drive.
+* **Printing:** a file can only be queued from a drive that is the same one for the
+  machine, because the de-spooler uses `DSKAST`.
+
+The calls (T-function 41) are at the top of `DRVTBL.MAC`. They go back to the
+System Manager of Lodden Technology (1985). `DRVTBL.A` in
+[TurboDOS86](https://github.com/TurboDOS/TurboDOS86) and the TurboDOS-Zig kernel
+have the same. `DRVTBL` takes 740 to 910 bytes of the memory of the system, with
+`SESREQ`. `TDSGL`, `TDMUL`, `TDATT` and `TDBPI` for the Min-eZ have it, and `AGBIG`
+for the AgonLight2. `EZSES`, which keeps the sessions apart in `TDMUL`, `TDATT`
+and `AGBIG`, needs it.
 
 ### FAT disks
 

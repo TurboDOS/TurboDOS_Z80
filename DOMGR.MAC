@@ -27,6 +27,7 @@
 	TITLE	DOMGR
 	NAME	('DOMGR')
 	PUBLIC	DOCONI,ADFFCN,CKDOST,DODSG,DODSE
+	PUBLIC	DOUSED,DOCNCL
 	EXTRN	ALLOC,CLRCLB,DEALOC,EXITA,GETDMA,GETFA
 	EXTRN	LNKBEG,SAVCLB,SETCBF,SETDMA,UNLINK,XCNTRY
 
@@ -176,6 +177,10 @@ LC00F9:	CALL	ALLOC	; allocate a memory segment from the dynamic pool (MEMMGR)
 	INC	HL
 	OR	A
 	RET
+; ----------------------------------------------------------------------
+; DOCNCL - closes all do-files
+; ----------------------------------------------------------------------
+DOCNCL::
 LC0102:	CALL	LC0124
 LC0105:	CALL	LC0167
 	RET	Z
@@ -232,6 +237,50 @@ LC015F:	POP	HL
 CKDOST::	LD	HL,(LD0004)
 	LD	A,H
 	OR	L
+	RET
+; ----------------------------------------------------------------------
+; DOUSED - A = 0FFH if a do-file is open on drive C, else 0
+; ----------------------------------------------------------------------
+DOUSED::	LD	HL,(LD0004)
+	LD	A,H
+	OR	L
+	RET	Z
+	CALL	LC0181
+	RET	NZ
+	LD	HL,(LD0000)	; those that wait: buffer and FCB of each
+LC0180:	LD	DE,LD0000
+	OR	A
+	SBC	HL,DE
+	LD	A,0
+	RET	Z
+	ADD	HL,DE
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	EX	DE,HL
+	PUSH	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	INC	HL
+	CALL	LC0181
+	POP	HL
+	RET	NZ
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)
+	EX	DE,HL
+	JR	LC0180
+LC0181:	LD	A,(HL)
+	AND	1FH
+	DEC	A
+	JP	P,LC0182
+	LD	A,(IX+61)
+LC0182:	SUB	C
+	JR	NZ,LC0183
+	DEC	A
+	RET
+LC0183:	XOR	A
 	RET
 LC0167:	LD	HL,LD0000
 	LD	E,(HL)
