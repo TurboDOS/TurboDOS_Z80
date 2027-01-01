@@ -576,6 +576,10 @@ def net(port):
             assert free <= 131068 or abs(shown - min(free, 0xFFFFFFFF)) < 1 << 20, (free, line)
     b.flush()
     assert b.ramd()['DOWN.BIN'] == RAND
+    # a log-off ends a print job on a drive that only the session has
+    assert '=00 =00' in ' '.join(t.run('M:TSTDRV 0 1 2D 80 01 01,L F,O').split())
+    job = [f for f in os.listdir(f'{n.tmp}/ctrl') if f.upper().startswith('-PRINT-')]
+    assert len(job) == 1 and n.file('ctrl', job[0]).startswith(b'JOB'), job
     end(b)
     n.close()
     return f'{speed:.0f} KB/s from tdfsd'

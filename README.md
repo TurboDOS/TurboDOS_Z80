@@ -152,7 +152,8 @@ SESREQ                  only in a system without NETREQ
   prompt (`3:`) then go there and back.
 * **Files:** a drive with a do-file or a print job that is open can't be changed.
   A program that changes a drive while it has files open on it goes on with the
-  files of the same name on the new drive.
+  files of the same name on the new drive. A log-off closes do-files and ends the
+  print job first, if it takes away their drive.
 * **Printing:** a file can only be queued from a drive that is the same one for the
   machine, because the de-spooler uses `DSKAST`.
 

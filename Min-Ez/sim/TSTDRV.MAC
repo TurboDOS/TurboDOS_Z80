@@ -14,6 +14,8 @@
 ;	TSTDRV P	logs on in user area 0, privileged
 ;	TSTDRV O	logs off
 ;	TSTDRV W	writes the 1 KB file C:KEPT.DAT
+;	TSTDRV L d	prints JOB to a print file on drive d (0 = A:), in no queue,
+;			and leaves it open
 ;
 	.Z80
 	NAME	('TSTDRV')
@@ -63,6 +65,8 @@ STEP:	CALL	SKIP
 	JR	Z,LOGON
 	CP	'W'
 	JP	Z,WRITE
+	CP	'L'
+	JP	Z,LIST
 	DEC	HL
 	CALL	NUMBER
 	JR	QUIT			; the end of the line, or an error
@@ -144,6 +148,24 @@ WR.1:	PUSH	BC
 	CALL	BDOS
 	CALL	ANSWER
 	JR	NEXT
+;
+LIST:	CALL	NUMBER
+	JR	LI.1
+	PUSH	HL
+	LD	B,A
+	LD	DE,1			; to a file, no queue
+	LD	C,27
+	CALL	TFCN
+	LD	E,'J'
+	CALL	PUT
+	LD	E,'O'
+	CALL	PUT
+	LD	E,'B'
+	CALL	PUT
+	JP	NEXT
+LI.1:	JP	QUIT
+PUT:	LD	C,5
+	JP	BDOS
 ;
 ;	Function FCN of DRVTBL with H
 ;

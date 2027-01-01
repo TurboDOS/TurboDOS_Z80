@@ -146,7 +146,7 @@ It counts CPU cycles, but without wait states, and CP/M's BIOS is only a stand-i
 
 The drive that the system is loaded from becomes the system disk, where TurboDOS looks for commands that are not on the current drive. To go back to CP/M, press RESET.
 
-**`TDLOAD` and the systems belong together.** With `DRVTBL`, `TDBPI` reaches into the place where `TDLOAD` had its disk buffers until now, and with an older `TDLOAD` it stops without a message. The new `TDLOAD` puts them about 1 KB lower, over start-up code that it no longer needs. `TDBPI` then has 421 bytes left before it meets them. So replace `TDLOAD.COM` first, or together with the systems; it also loads the older ones.
+**`TDLOAD` and the systems belong together.** With `DRVTBL`, `TDBPI` reaches into the place where `TDLOAD` had its disk buffers until now, and with an older `TDLOAD` it stops without a message. The new `TDLOAD` puts them about 1 KB lower, over start-up code that it no longer needs. `TDBPI` then has about 400 bytes left before it meets them. So replace `TDLOAD.COM` first, or together with the systems; it also loads the older ones.
 
 The CP/M BIOS leaves the 8 KB internal GP SRAM mapped at `20,E000h–20,FFFFh`. `EZNITLDR` moves it away (`RAM_ADDR_U = 0FFh`, `RAM_CTL = 40h`), so the high part of the system reaches the external SRAM, from where `BNKINA` copies it.
 

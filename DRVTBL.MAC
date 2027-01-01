@@ -55,7 +55,7 @@
 	NAME	('DRVTBL')
 	PUBLIC	SESDRV,SESLCL,SESDIF,SESARE,SESLGN,SESLGF
 	PUBLIC	DRVDSG,DRVDSE
-	EXTRN	DSKAST,LCLPD,SRHDRV,DOUSED,DOCNCL
+	EXTRN	DSKAST,LCLPD,SRHDRV,DOUSED,DOCNCL,EOPFCN
 
 TBLLEN	EQU	16*3
 ;	Process descriptor
@@ -216,8 +216,9 @@ MP.LOP:	RLCA
 	RET
 
 ;------------------------------------------------------------
-;  SESLGF - log-off: as the machine again. A do-file on a drive that goes
-;  is closed first, with all others.
+;  SESLGF - log-off: as the machine again. If a drive that goes has a do-file
+;  or a print job that is open, all do-files are closed first and the print
+;  job ends.
 ;------------------------------------------------------------
 SESLGF::	CALL	SESDRV
 	CALL	ISLOC
@@ -225,8 +226,10 @@ SESLGF::	CALL	SESDRV
 	LD	DE,DSKAST
 	CALL	INUSE
 	OR	A
-	CALL	NZ,DOCNCL
-	XOR	A
+	JR	Z,LF.1
+	CALL	EOPFCN
+	CALL	DOCNCL
+LF.1:	XOR	A
 	LD	(SESINI),A
 	LD	A,(SAVSRH)
 	LD	(SRHDRV),A
