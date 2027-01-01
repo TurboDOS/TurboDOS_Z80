@@ -12,6 +12,7 @@ EMU       the emu2 emulator (TurboDOS/emu2-cpm86-TurboDOS)
 TZ80      TZ80.CMD, the Z80 emulator of 8086 TurboDOS
 TE, MESCC clones of github.com/MiguelVis/te and github.com/MiguelVis/mescc, for the
           editor and its source; needed if board.ini has the folder EDITOR
+SDCC      the C compiler, for DIR and MOUNT: see cmds/build.sh
 EZ80ASM   the assembler ez80asm (AgonPlatform/agon-ez80asm), if board.ini has [ez80asm]
 DOCTOOLS  docs/tools of TurboDOS86, for the PDF and Word files of the guide (its
           README has the requirements); without it only the Markdown file goes in
@@ -118,7 +119,12 @@ def os_folder(folder):
     do = []
     mods = sorted(f for f in os.listdir(ROOT) if f.endswith('.MAC'))
     pkgs = sorted(f for f in os.listdir(f'{ROOT}/pkg') if f.endswith('.PKG'))
-    cmds = sorted(f for f in os.listdir(f'{ROOT}/cmds') if f.endswith(('.MAC', '.GEN')))
+    # DIR and MOUNT are C, which TurboDOS can't compile: their source, and the programs from Linux
+    subprocess.run([f'{ROOT}/cmds/build.sh', '--c', folder], check=True)
+    for f in os.listdir(f'{ROOT}/cmds'):
+        if f.endswith(('.c', '.h', '.s')):
+            text(f'{ROOT}/cmds/{f}', f'{folder}/{f.upper()}')
+    cmds = sorted(f for f in os.listdir(f'{ROOT}/cmds') if f.endswith(('.MAC', '.GEN')) and not f.startswith('DIR.'))
     for sub, names in (('', mods), ('pkg/', pkgs), ('cmds/', cmds)):
         for f in names:
             text(f'{ROOT}/{sub}{f}', f'{folder}/{f}')

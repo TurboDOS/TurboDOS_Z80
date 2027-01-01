@@ -459,7 +459,7 @@ def attach(check, tmp):
         s = td.Session(td.Link('127.0.0.1', port), node)
         check('attach at <CR> to Continue', s.on)
         keys(s, '\r')
-        check('and answer it', 'REMAIN' in gather(s, PROMPT).upper())
+        check('and answer it', 'K free' in gather(s, PROMPT))
         s.lock()
         a.buf = b''
         keys(s, 'date\r')

@@ -236,7 +236,7 @@ def locks(port):
 
 def drives(port):
     """Steps of TSTDRV: function, H, and what to change in the record"""
-    prog = {(u, n): COM[0, n] for u in (3, 5, 31) for n in ('TSTDRV.COM', 'DIR.COM')}
+    prog = {(u, n): COM[0, n] for u in (3, 5, 31) for n in ('TSTDRV.COM', 'DIR.COM', 'MOUNT.COM', 'TYPE.COM')}
     b = start('drives', port, 'TDLGN', mram={**prog, (3, 'USER3.TXT'): b'in user 3\r\n\x1a', (0, 'OUT.DO'): b'DO A:IN\r\n',
                                     (0, 'IN.DO'): b'TSTDRV 0 1 0 FF,0 1 6 FF\r\n'})
     p, q = b.t
@@ -248,9 +248,10 @@ def drives(port):
 
     def offline(t):
         t.buf = b''
-        t.send('DIR C:\r')
+        t.send('TYPE C:CARD.DAT\r')
         t.wait(rb'Not ready error, Drive: C \(Retry, Abort\) *$')
-        return 'CARD' not in t.run('A')
+        t.run('A')
+        return 'Invalid drive' in t.run('DIR C:')
     for t in b.t:                                       # nobody is logged on yet
         tst(t, 'P', '00')
     machine = tst(p, '0 0', '00')
@@ -264,6 +265,7 @@ def drives(port):
     # entries that are not possible: another local drive, a remote one in its place, a wrong number
     for wrong in ('6 FE', '6 80 01 01', '2D 05', '2D 90'):
         tst(p, '0 1 ' + wrong, '03')
+    assert 'C: offline' in p.run('MOUNT DISPLAY') and 'C: local' in q.run('MOUNT DISPLAY')
     tst(p, '0 4 6 FF', '03')                            # not for the machine, that would lose data
     tst(p, '0 2', '00')
     assert 'CARD' in p.run('DIR C:')
@@ -295,6 +297,10 @@ def drives(port):
     tst(q, 'O,0 1 6 FF', '00', '01')                    # a program that has logged off gets nothing
     tst(q, '0 1 6 FF,1 1 3 03,2 1 0 01,N,0 1 6 00,0 2,1 1 0 00,2 1 0 03,0 4,0 5', *['00'] * 4, *['01'] * 6)
     tst(q, '1 0', '00 03 05')
+    for change in ('RESTORE', 'C: OFFLINE', 'P: AS A: ON 0101 ;M'):
+        assert 'Only a privileged user' in q.run('MOUNT ' + change)
+    assert 'C: offline' in q.run('MOUNT DISPLAY')
+    assert 'Non-privileged user' in q.run('DIR 7M:') and 'USER3' in q.run('DIR 3M:')
     assert offline(q)
     for area, prompt in (('0', '5M>'), ('7', '5M>'), ('3', '3M>')):
         r = q.run(area + ':')
@@ -356,7 +362,7 @@ def ram(port):
         b.flush()
         assert b.mram()['NEW.DAT'][:20000] == b.ramd()['OLD.DAT'][:20000] == RAND[:20000]
         assert b.ramd()['M80.COM'] == b.mram()['M80.COM']
-        r.append(t.run('DIR A:').split('REMAINING')[0].split()[-1])
+        r.append(re.search(r'([\d,]+K) free', t.run('DIR A:'))[1])
         end(b)
     return 'free on A: ' + ' '.join(r)
 
@@ -364,10 +370,10 @@ def ram(port):
 def fatfiles(t):
     """What one user does on O:, a drive with directories"""
     r = t.run('DIR O:')
-    assert '<DIR>' in r and '1 SUBDIRECTORY' in r and 'REMAINING' in r, r
+    assert re.search(r'Directory of O:/ +FAT +local\r', r) and '<DIR>' in r and '1 SUBDIRECTORY, 4 FILES ' in r and 'K free' in r, r
     assert 'O:\\\r' in t.run('CD O:')
     r = t.run('DIR O:SUB')
-    assert 'Directory O:\\SUB' in r and 'DEEP' in r and 'FILE' in r and 'LONGER' in r, r
+    assert 'Directory of O:/SUB ' in r and 'DEEP' in r and 'FILE' in r and 'LONGER' in r, r
     r = t.run('DIR O:/SUB/*.TXT')
     assert 'FILE' in r and 'LONGER' not in r, r
     assert 'Directory not found' in t.run('DIR O:/NONE/*.TXT')
@@ -537,14 +543,12 @@ def size(port):
     r = []
     for i, k in enumerate((32768, 999000, 1010000, 1500000, 2097000)):
         b = start(f'size{k}', port + 2 * i, 'TDSGL', fat=[('A.TXT', b'x')], size=dict(size=k, cut=1 << 20))
-        head = b.t[0].run('DIR O:').split('REMAINING')[0]
+        line = b.t[0].run('DIR O:')
         out = subprocess.run(['fsck.fat', '-n', '-v', b.tmp + '/card.img.fat'], capture_output=True, text=True).stdout
         used, all_ = map(int, re.search(r'(\d+)/(\d+) clusters', out).groups())
         free = (all_ - used) * int(re.search(r'(\d+) bytes per cluster', out)[1]) // 1024
         want = f'{free:,}K'
-        assert head.split()[-1] == want, (head, want)
-        line = head.splitlines()[-1].rstrip()
-        assert len(line) == 69, line            # the line always has the same length
+        assert f', {want} free\r' in line, (line, want)
         r.append(want)
         end(b)
         os.remove(b.tmp + '/card.img.fat')
@@ -572,8 +576,20 @@ def net(port):
             v = os.statvfs(f'{n.tmp}/{s}')
             free = v.f_bavail * v.f_frsize // 1024
             line = t.run(f'DIR {user}{x}:')
-            shown = int(re.search(r'([\d,]+)K REMAINING', line)[1].replace(',', ''))
+            shown = int(re.search(r'([\d,]+)K free', line)[1].replace(',', ''))
             assert free <= 131068 or abs(shown - min(free, 0xFFFFFFFF)) < 1 << 20, (free, line)
+    # where a drive is, and other places for the letter E:
+    assert re.search(r'Directory of D:/ +TDFSD +remote 0101 A:\r', t.run('DIR D:'))
+    assert re.search(r'Directory of M: +CP/M +local\r', t.run('DIR M:'))
+    assert 'E: remote 0101 A:, TDFSD, ' in t.run('MOUNT E: AS A: ON B1')
+    assert 'DOWN' in t.run('DIR E:')
+    for wrong, why in (('M: AS A: ON 0101', 'That is a local drive'), ('E: AS A: ON 01', 'Invalid node'),
+                       ('E: AS A:', 'MOUNT DISPLAY'), ('E: AS Q: ON 0101', 'MOUNT DISPLAY')):
+        assert why in t.run('MOUNT ' + wrong), wrong
+    assert 'E: offline' in t.run('MOUNT E: OFFLINE') and 'Invalid drive' in t.run('DIR E:')
+    assert "the machine's" in t.run('MOUNT RESTORE')
+    r = t.run('MOUNT DISPLAY')
+    assert 'D: remote 0101 A:\r' in r and 'M: local\r' in r and len(re.findall(r'[A-P]: (?:local|remote|offline)', r)) == 16, r
     b.flush()
     assert b.ramd()['DOWN.BIN'] == RAND
     # a log-off ends a print job on a drive that only the session has

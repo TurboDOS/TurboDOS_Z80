@@ -220,14 +220,24 @@ distribution.
 
 ## Commands
 
-`cmds/` has the source of six commands. `DATE` and `DIR` were disassembled from
-the `.COM` files of release 1.43 and corrected for years after 1999 (see the head
-of each file). `DIR` also takes paths, and shows directories, on FAT drives and on
-drives of tdfsd. `CD`, `MKDIR` and `RMDIR` are for the same drives and were ported
-from TurboDOS86. Write `/` in paths: `\` separates commands at the prompt.
+`cmds/` has the source of seven commands. `DATE` was disassembled from the `.COM`
+file of release 1.43 and corrected for years after 1999 (see its head). `CD`,
+`MKDIR` and `RMDIR` are for FAT drives and drives of tdfsd and were ported from
+TurboDOS86. Write `/` in paths: `\` separates commands at the prompt.
 `VER` shows the TurboDOS version, the CPU (Z80, Z180 or eZ80) and the network node.
 `cmds/build.sh OUTDIR` builds them. It needs `M80.COM` and
-`GEN.COM` in `TOOLSZ80`.
+`GEN.COM` in `TOOLSZ80`, and SDCC (`apt install sdcc`).
+
+`DIR` and `MOUNT` are in C, one source for the Z80, the 8086 and TurboDOS-Zig.
+`DIR` says what file system a drive has and whether it is local or remote, and takes
+paths on FAT drives and drives of tdfsd. `MOUNT` changes the
+[drives of a session](#drives-of-a-session). `dir.c`, `mount.c` and `tdos.h` are
+copies: their master is
+[`cmds/` of TurboDOS86](https://github.com/TurboDOS/TurboDOS86/tree/main/cmds), and a
+change is made there first. `sys.h` and `crt.s` are for the Z80 only. Without SDCC,
+`build.sh` makes the older `DIR` from `DIR.MAC`, and no `MOUNT`. The standalone
+packages need SDCC: TurboDOS can't compile C, so there these two are the programs
+that Linux made, with their source beside them.
 
 ## Boards
 
