@@ -127,7 +127,7 @@ Press RESET and start TurboDOS again.
 
 **Two files are outside drive C**: "agload.com" and "tdos.bin". You need new ones only if you change the loader or TDOS.ASM. For the loader, type "MOSXFER AGLOAD.COM MOS:/tdos/agload.com" in user area 4, and keep a copy of the old one on your PC. TDOS.ASM needs the assembler ez80asm: "ez80asm TDOS.ASM tdos.bin".
 
-Only DATE, DIR, CD, MKDIR, RMDIR and VER have source. The other commands are the programs of the original release.
+Only DATE, DIR, CD, MKDIR, RMDIR and VER have source. DIR is written in C and comes from a compiler on Linux, so BUILDOS does not make it. The other commands are the programs of the original release.
 
 ## The Editor TE
 

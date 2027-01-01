@@ -16,6 +16,7 @@ the same files.
 export EMU=.../emu2 TZ80=.../TZ80.CMD      # the emulators, as for build/build-dist.sh
 export TE=.../te MESCC=.../mescc           # clones of github.com/MiguelVis/te and .../mescc
 export EZ80ASM=.../ez80asm                 # for the AgonLight2
+# SDCC (apt install sdcc) for DIR and MOUNT, which are in C
 export DOCTOOLS=.../TurboDOS86/docs/tools  # for the PDF and Word files of the guide
 package/mkpackage.py Min-Ez OUTDIR         # OUTDIR must be new
 package/simtest.py Min-Ez OUTDIR/turbodos-1.45-minez .../altairz80

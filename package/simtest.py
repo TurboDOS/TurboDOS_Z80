@@ -40,7 +40,7 @@ for n, u in users.items():
     files = os.listdir(f'{pkg}/{n}')
     sources = any(f.endswith('.MAC') for f in files)    # a folder that the DO files build
     for f in files:
-        if not (sources and f.endswith(BUILT)):
+        if not (sources and f.endswith(BUILT) and f[:-4] + '.C' not in files):
             shutil.copy(f'{pkg}/{n}/{f}', d)
     areas.append(f'{u}={d}')
 cpmdisk.make('hd1k', f'{tmp}/c.img', areas)

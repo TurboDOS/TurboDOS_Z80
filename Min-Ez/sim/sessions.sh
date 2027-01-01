@@ -6,7 +6,7 @@
 #
 # DIST      output of build/build-dist.sh (TurboDOS modules and packages)
 # COMDIR    folder with the TurboDOS commands: RUN of the package zip, with the commands of
-#           cmds/build.sh of this version copied over it (the tests need VER and the new DIR)
+#           cmds/build.sh of this version copied over it (the tests need VER, MOUNT and the new DIR)
 # TOOLSZ80  folder with M80.COM and GEN.COM
 # EMU       the emu2 emulator (TurboDOS/emu2-cpm86-TurboDOS)
 # TZ80      TZ80.CMD, the Z80 emulator of 8086 TurboDOS

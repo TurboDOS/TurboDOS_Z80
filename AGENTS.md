@@ -176,7 +176,7 @@ disagree, tell John before you pick one.
 | `build/build-dist.sh OUTDIR` | assemble all modules and build the packages: a Z80 distribution with no 1986 `.REL` file |
 | `build/verify.sh [OUTDIR]` | assemble every module and compare it with the shipped 1.43 object (`build/relcmp.py`) |
 | `build/changed-1.44.txt` | the modules that differ from 1.43 on purpose |
-| `cmds/` | DATE, DIR, CD, MKDIR, RMDIR and VER sources, `cmds/build.sh OUTDIR` |
+| `cmds/` | DATE, CD, MKDIR, RMDIR and VER sources, and DIR and MOUNT in C (copies of TurboDOS86 `cmds/`, change them there first), `cmds/build.sh OUTDIR` |
 | `tests/fat/` | runs the same file operations on `FATMGR.MAC` and on TurboDOS86 `pcsmp/FATMGR.A`, and compares results and disks; see its README |
 | `Min-Ez/` | Min-eZ drivers (`.MAC`, CRLF), `.GEN`/`.PAR` for TDSGL, TDBPI, TDMUL (two sessions, no common memory), TDATT (sessions to attach to) and the loader TDLOAD; its README has the memory map, the drives and the differences from the guide |
 | `Agon/` | AgonLight2 (eZ80F92, MOS) drivers (`.MAC`, CRLF), `.GEN`/`.PAR` for AGSGL, AGNET (serial), AGETH (Ethernet; AGATT is the same with ATTACH), AGMUL (AGETH with two sessions), AGALL (AGMUL with ATTACH), AGBIG (two sessions of 63 KB; uses `EZBKMGR` and `EZSES` from `Min-Ez/`), the loader AGLOAD and the command MOSXFER (needs `USRSUP` and `AGMOSF` in the system), `build.sh`, `test/gate.py`; see its README |
@@ -192,6 +192,8 @@ Needs emu2 (from emu2-cpm86-TurboDOS), `TZ80.CMD`, and `M80.COM`,
 EMU=... TZ80=... Z80DIR=... build/verify.sh        # after any change to a module
 EMU=... TZ80=... TOOLSZ80=... build/build-dist.sh OUTDIR
 ```
+
+`cmds/build.sh` also needs SDCC (`apt install sdcc`) for the commands in C.
 
 `verify.sh` prints a line per module and exits with 1 if a module fails to
 assemble or differs where it shouldn't. A deliberate change goes into

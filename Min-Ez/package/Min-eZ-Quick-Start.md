@@ -19,7 +19,7 @@ Each folder of the zip file is also a user area on the card image.
 | Folder | User | Contents |
 |---|---|---|
 | RUN | 0 | The loader TDLOAD.COM, the system TDSGL.SYS, all TurboDOS commands and the editor TE |
-| OS | 3 | The source of every TurboDOS module, the package lists, the source of DATE, DIR, CD, MKDIR, RMDIR and VER, and the .REL files made from them |
+| OS | 3 | The source of every TurboDOS module, the package lists, the source of DATE, DIR, MOUNT, CD, MKDIR, RMDIR and VER, and the .REL files made from them |
 | MINEZ | 4 | The Min-eZ drivers, and the .GEN and .PAR files of TDSGL and TDLOAD |
 | NETWORK | 5 | Network drivers and example systems. You don't need them for the single-user system |
 | EDITOR | 6 | The source and the license of the editor TE |
@@ -117,7 +117,7 @@ For example, to change the prompt from ">" to "}":
 
 Press RESET and start TurboDOS again.
 
-Only DATE, DIR, CD, MKDIR, RMDIR and VER have source. The other commands are the programs of the original release.
+Only DATE, DIR, MOUNT, CD, MKDIR, RMDIR and VER have source. DIR and MOUNT are written in C and come from a compiler on Linux, so BUILDOS does not make them. The other commands are the programs of the original release.
 
 ## The Editor TE
 
