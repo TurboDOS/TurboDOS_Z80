@@ -184,6 +184,8 @@ sectors. `Min-Ez/EZDSKSD.MAC` does so for the partitions of an SD card, and says
 how at its top. `TDSGL`, `TDBPI` and `TDMUL` for the Min-eZ have FATMGR.
 
 * **Files** belong to user 0. Names are 8.3; long names of Windows are not shown.
+  Deleting, renaming or moving such a file, or removing such a directory, removes
+  the long name from the disk as well; the new name is the short one only.
   A file keeps its exact length until a program writes to it, and then grows by
   records of 128 bytes.
 * **Free space.** T-function 19 can't say more than 1 GB, and 128 MB on a drive of
