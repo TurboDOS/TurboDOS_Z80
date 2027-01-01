@@ -2325,10 +2325,8 @@ DE.LP:	XOR	A
 	LD	A,(WATTR)
 	RRA			; read-only?
 	JR	C,DE.NX
-	XOR	A
-	CALL	ENT
-	LD	(HL),0E5H
-	CALL	DIRTY
+	CALL	DELENT
+	JR	C,DE.DN
 	LD	(WCNT),A
 	CALL	FORGOF
 	LD	HL,(WFSTCL)
@@ -2356,6 +2354,8 @@ DOREN:	LD	A,17		; new name to WNAM2
 	JP	C,OC.NF
 	LD	A,(WATTR)
 	RRA			; read-only?
+	JP	C,OC.NF
+	CALL	DELLFN
 	JP	C,OC.NF
 	XOR	A
 	CALL	ENT
@@ -3610,11 +3610,60 @@ PUTCL2:	LD	A,EFSTCL	; cluster DE
 	LD	(HL),D
 	JP	DIRTY
 
-;  DELENT - mark the directory entry as deleted
-DELENT:	XOR	A
+;  DELENT - mark entry BC of WCWD, which DIRAT has got, and its long name as
+;  deleted. C = error, else A = 1. Keeps BC.
+DELENT:	CALL	DELLFN
+	RET	C
+	XOR	A
 	CALL	ENT
 	LD	(HL),0E5H
-	JP	DIRTY
+	CALL	DIRTY
+	OR	A
+	RET
+
+;  DELLFN - mark the long name of entry BC of WCWD, which DIRAT has got, as
+;  deleted: the entries before it with the checksum of its short name. Call it
+;  before the short name changes. Gets entry BC again: C = error. Keeps BC.
+DELLFN:	PUSH	BC
+	XOR	A
+	CALL	ENT
+	LD	B,11
+	XOR	A
+DL.SUM:	RRCA
+	ADD	A,(HL)
+	INC	HL
+	DJNZ	DL.SUM
+	LD	(WRES),A
+	POP	BC
+	PUSH	BC
+DL.LP:	LD	A,B
+	OR	C
+	JR	Z,DL.END
+	DEC	BC
+	CALL	DIRAT
+	JR	C,DL.END
+	LD	A,EATTR
+	CALL	ENT
+	LD	A,(HL)
+	CP	0FH
+	JR	NZ,DL.END
+	INC	HL
+	INC	HL
+	LD	A,(WRES)
+	CP	(HL)		; checksum
+	JR	NZ,DL.END
+	XOR	A
+	CALL	ENT
+	LD	A,(HL)
+	CP	0E5H
+	JR	Z,DL.END
+	LD	(HL),0E5H
+	LD	E,A
+	CALL	DIRTY
+	BIT	6,E		; the last part comes first
+	JR	Z,DL.LP
+DL.END:	POP	BC
+	JP	DIRAT
 
 ;------------------------------------------------------------
 ;  DORMD - RMDIR, path at BC. A = 0, 3 = path not found, 5 = denied: not
@@ -3676,6 +3725,11 @@ RM.LP:	CALL	DIRAT
 	JR	Z,RM.NX
 	CP	'.'
 	JR	Z,RM.NX
+	LD	A,EATTR
+	CALL	ENT
+	LD	A,(HL)
+	CP	0FH		; left of a long name, no file
+	JR	Z,RM.NX
 	POP	HL		; not empty
 RM.DEN:	LD	A,5
 	RET
@@ -3686,12 +3740,13 @@ RM.NX:	INC	BC
 	JR	RM.LP
 RM.EMP:	POP	HL
 	LD	(WCWD),HL
-	LD	HL,(WFSTCL)
-	CALL	FREECH
 	LD	BC,(WDIRIX)
 	CALL	DIRAT
 	JR	C,RM.DEN
 	CALL	DELENT
+	JR	C,RM.DEN
+	LD	HL,(WFSTCL)
+	CALL	FREECH
 	XOR	A
 	RET
 
@@ -3880,6 +3935,7 @@ MV.1:	CALL	FLUSHAL		; the entry moves: write open lengths first
 	CALL	CPHLDE
 	JR	NZ,MV.MOV
 	CALL	DIRAT		; the same directory: only the name
+	CALL	NC,DELLFN
 	LD	A,5
 	RET	C
 	XOR	A
