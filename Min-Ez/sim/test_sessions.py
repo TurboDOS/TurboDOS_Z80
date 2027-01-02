@@ -374,6 +374,8 @@ def fatfiles(t):
     assert 'O:\\\r' in t.run('CD O:')
     r = t.run('DIR O:SUB')
     assert 'Directory of O:/SUB ' in r and 'DEEP' in r and 'FILE' in r and 'LONGER' in r, r
+    # in whole blocks; SDCC 4.5.0 once made 16,711,682K of the first one
+    assert re.search(r'FILE +\.TXT +2K', r) and re.search(r'LONGER +\.DAT +6K', r) and '2 FILES 8K, ' in r, r
     r = t.run('DIR O:/SUB/*.TXT')
     assert 'FILE' in r and 'LONGER' not in r, r
     assert 'Directory not found' in t.run('DIR O:/NONE/*.TXT')

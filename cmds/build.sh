@@ -30,7 +30,8 @@ if command -v "$SDCC" > /dev/null; then
     "$bin/sdasz80" -o crt.rel "$src/crt.s"
     for c in dir mount; do
         # 85: a parameter that is not used in C, but by the function in crt.s
-        "$SDCC" -mz80 --std-sdcc11 --opt-code-size --max-allocs-per-node 50000 --disable-warning 85 --Werror \
+        # --reserve-regs-iy: with IY, SDCC 4.5.0 makes wrong code (sizes in DIR)
+        "$SDCC" -mz80 --reserve-regs-iy --std-sdcc11 --opt-code-size --max-allocs-per-node 50000 --disable-warning 85 --Werror \
             -I"$src" -c "$src/$c.c" -o $c.rel
         "$SDCC" -mz80 --no-std-crt0 --code-loc 0x100 --data-loc 0 crt.rel $c.rel -o $c.ihx
         python3 -I - $c.ihx "$out/${c^^}.COM" <<'PY'
